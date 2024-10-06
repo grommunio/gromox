@@ -262,7 +262,7 @@ class GX_EXPORT context {
 	inline void updateProps(Structures::tItem&, Structures::sShape&, const TPROPVAL_ARRAY&) const {}
 	void updateProps(Structures::tCalendarItem&, Structures::sShape&, const TPROPVAL_ARRAY&) const;
 
-	PROPERTY_NAME *getPropertyName(const std::string &, propid_t) const;
+	property_name getPropertyName(const std::string &, propid_t) const;
 
 	detail::ContextKey m_ctx_id = -1;
 	identity m_auth_info;

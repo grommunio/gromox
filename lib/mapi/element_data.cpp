@@ -284,23 +284,6 @@ message_content *message_content::dup() const
 	return dst;
 }
 
-PROPERTY_XNAME::PROPERTY_XNAME(const PROPERTY_NAME &o) :
-	kind(o.kind), lid(o.lid), guid(o.guid)
-{
-	if (o.kind == MNID_STRING && o.pname != nullptr)
-		name = o.pname;
-}
-
-PROPERTY_XNAME::operator PROPERTY_NAME() const
-{
-	PROPERTY_NAME z;
-	z.kind = kind;
-	z.guid = guid;
-	z.lid = lid;
-	z.pname = const_cast<char *>(name.c_str());
-	return z;
-}
-
 size_t proptag_cspan::indexof(proptag_t tag) const
 {
 	for (size_t i = 0; i < size(); ++i)

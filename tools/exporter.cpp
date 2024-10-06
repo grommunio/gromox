@@ -76,13 +76,13 @@ static bool cu_get_propids(std::span<const property_name> names, PROPID_ARRAY *i
 	       false, names, ids);
 }
 
-static BOOL cu_get_propname(propid_t propid, PROPERTY_NAME **name) try
+static bool cu_get_propname(propid_t propid, property_name *name) try
 {
 	PROPNAME_ARRAY names = {};
 	if (!exmdb_client_remote::get_named_propnames(g_storedir,
 	    {&propid, 1}, &names) || names.size() != 1)
 		return false;
-	*name = &names.ppropname[0];
+	*name = std::move(names[0]);
 	return TRUE;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "E-2238: ENOMEM");
@@ -238,8 +238,8 @@ static int emit_message_gxmt(const message_content &ctnt,
 		fprintf(stderr, "get_all_named_propids failed\n");
 		return -1;
 	}
-	for (size_t i = 0; i < tags.size() && i < propnames.count; ++i) {
-		const auto &p = propnames.ppropname[i];
+	for (size_t i = 0; i < tags.size() && i < propnames.size(); ++i) {
+		const auto &p = propnames[i];
 		if (p.kind > MNID_STRING)
 			continue;
 		if (!static_namedprop_map.emplace_2(tags[i], p).second)
@@ -271,7 +271,7 @@ static int emit_message_gxmt(const message_content &ctnt,
 				proptag, g, static_cast<unsigned int>(p.lid));
 		else if (p.kind == MNID_STRING)
 			fprintf(stderr, "Recorded namedprop: %08xh -> {MNID_STRING, %s, %s}\n",
-				proptag, g, p.pname);
+				proptag, g, p.name.c_str());
 	}
 	EXT_PUSH ep;
 	if (!ep.init(nullptr, 0, EXT_FLAG_WCOUNT))

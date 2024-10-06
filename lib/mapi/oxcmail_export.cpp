@@ -641,7 +641,7 @@ static GX_WUR ec_error_t omv_export_mail_head(const message_content &mct,
 
 	const PROPERTY_NAME namequeries[] = {
 		{MNID_ID, PSETID_Common, PidLidInfoPathFromName},
-		{MNID_STRING, PS_PUBLIC_STRINGS, 0, deconst(PidNameKeywords)},
+		{MNID_STRING, PS_PUBLIC_STRINGS, 0, PidNameKeywords},
 		{MNID_ID, PSETID_Common, PidLidClassified},
 		{MNID_ID, PSETID_Common, PidLidClassification},
 		{MNID_ID, PSETID_Common, PidLidClassificationKeep},
@@ -843,16 +843,16 @@ static GX_WUR ec_error_t omv_export_mail_head(const message_content &mct,
 		if (PROP_TYPE(proptag) != PT_STRING8 &&
 		    PROP_TYPE(proptag) != PT_UNICODE)
 			continue;
-		PROPERTY_NAME *ppropname = nullptr;
-		if (!get_propname(PROP_ID(proptag), &ppropname))
+		property_name bf, *propname = &bf;
+		if (!get_propname(PROP_ID(proptag), &bf))
 			return ecRpcFailed;
-		if (ppropname->guid != guid)
+		if (propname->guid != guid)
 			continue;
-		if (ppropname->kind != MNID_STRING ||
-		    strcasecmp(ppropname->pname, "Content-Type") == 0)
+		if (propname->kind != MNID_STRING ||
+		    strcasecmp(propname->name.c_str(), "Content-Type") == 0)
 			continue;
 		str = static_cast<const char *>(mct.proplist.ppropval[i].pvalue);
-		auto field = vhead.getField(ppropname->pname);
+		auto field = vhead.getField(propname->name.c_str());
 		passthrough_value pv(str);
 		auto hff = vmime::headerFieldFactory::getInstance();
 		if (hff->isValueTypeValid(*field, pv)) {

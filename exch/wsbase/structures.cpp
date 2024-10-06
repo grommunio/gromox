@@ -2162,7 +2162,7 @@ void sShape::putExtended(std::vector<tExtendedProperty>& extprops) const
 		    (access == Access::full || recurId == 0 ||
 		    PROP_ID(prop.first) != recurId))
 			extprops.emplace_back(*prop.second.prop,
-				prop.second.name ? *prop.second.name : NONAME);
+				prop.second.name ? *prop.second.name : property_name{});
 }
 
 /**
@@ -2909,8 +2909,9 @@ tCalendarEvent::tCalendarEvent(const freebusy_event& fb_event,
  */
 RESTRICTION* tCalendarView::datefilter(const sTimePoint& time, enum relop op, const sGetNameId& getId)
 {
-	static const PROPERTY_NAME startName = {MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole, nullptr},
-		endName = {MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole, nullptr};
+	static const property_name
+		startName = {MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole},
+		endName   = {MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole};
 	// Counterintuitive: the window start is tested against the end of
 	// the event and vice versa
 	const PROPERTY_NAME &tagName = op == relop::ge ? endName : startName;
@@ -2965,10 +2966,11 @@ RESTRICTION *tCalendarView::recurfilter(const sTimePoint *StartDate,
 {
 	/* A day for ClipEnd granularity, a day for the zone, and some leeway */
 	static constexpr uint64_t slack = 7ULL * 86400 * 10000000;
-	static const PROPERTY_NAME recurName = {MNID_ID, PSETID_Appointment, PidLidRecurring, nullptr},
-		blobName = {MNID_ID, PSETID_Appointment, PidLidAppointmentRecur, nullptr},
-		clipEndName = {MNID_ID, PSETID_Appointment, PidLidClipEnd, nullptr},
-		startName = {MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole, nullptr};
+	static const property_name
+		recurName   = {MNID_ID, PSETID_Appointment, PidLidRecurring},
+		blobName    = {MNID_ID, PSETID_Appointment, PidLidAppointmentRecur},
+		clipEndName = {MNID_ID, PSETID_Appointment, PidLidClipEnd},
+		startName   = {MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole};
 	if (!StartDate && !EndDate)
 		return nullptr;
 
@@ -3808,7 +3810,7 @@ tExtendedFieldURI::tExtendedFieldURI(proptype_t type, const PROPERTY_NAME &propn
 	if (propname.kind == MNID_ID)
 		PropertyId = propname.lid;
 	else if (propname.kind == MNID_STRING)
-		PropertyName = propname.pname;
+		PropertyName = propname.name;
 
 	auto it = std::find_if(std::begin(propsetIds), std::end(propsetIds),
 	          [&](const GUID *propsetId) { return *propsetId == propname.guid; });
@@ -3847,19 +3849,18 @@ proptag_t tExtendedFieldURI::tag(const sGetNameId &getId) const
  */
 PROPERTY_NAME tExtendedFieldURI::name() const
 {
-	static constexpr PROPERTY_NAME NONAME{KIND_NONE, {}, 0, nullptr};
 	if (!PropertySetId && !DistinguishedPropertySetId)
-		return NONAME;
+		return {};
 	PROPERTY_NAME name{};
 	name.guid = PropertySetId ? *PropertySetId : *propsetIds[DistinguishedPropertySetId->index()];
 	if (PropertyName) {
 		name.kind = MNID_STRING;
-		name.pname = deconst(PropertyName->c_str());
+		name.name = *PropertyName;
 	} else if (PropertyId) {
 		name.kind = MNID_ID;
 		name.lid = *PropertyId;
 	} else {
-		return NONAME;
+		return {};
 	}
 	return name;
 }

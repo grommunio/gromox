@@ -1624,25 +1624,16 @@ ec_error_t znotification_array_to_php(const ZNOTIFICATION_ARRAY &pnotifications,
 ec_error_t php_to_propname_array(zval *pzval_names, zval *pzval_guids,
     PROPNAME_ARRAY *ppropnames)
 {
-	int i;
 	HashTable *pnameshash;
 	
 	pnameshash = Z_ARRVAL_P(pzval_names);
 	auto pguidhash = pzval_guids != nullptr ? Z_ARRVAL_P(pzval_guids) : nullptr;
-	ppropnames->count = zend_hash_num_elements(pnameshash);
-	if (NULL != pguidhash && ppropnames->count !=
-		zend_hash_num_elements(pguidhash)) {
+	auto count = zend_hash_num_elements(pnameshash);
+	if (pguidhash != nullptr && count != zend_hash_num_elements(pguidhash))
 		return ecInvalidParam;
-	}
-	if (0 == ppropnames->count) {
-		ppropnames->ppropname = NULL;
+	ppropnames->clear();
+	if (count == 0)
 		return ecSuccess;
-	}
-	ppropnames->ppropname = sta_malloc<PROPERTY_NAME>(ppropnames->count);
-	if (NULL == ppropnames->ppropname) {
-		ppropnames->count = 0;
-		return ecMAPIOOM;
-	}
 	zend_hash_internal_pointer_reset(pnameshash);
 	if (pguidhash != nullptr)
 		zend_hash_internal_pointer_reset(pguidhash);
@@ -1650,33 +1641,29 @@ ec_error_t php_to_propname_array(zval *pzval_names, zval *pzval_guids,
 	zend_hash_internal_pointer_reset_ex(pnameshash, &thpos);
 	if (pguidhash != nullptr)
 		zend_hash_internal_pointer_reset_ex(pguidhash, &ghpos);
-	for (i=0; i<ppropnames->count; i++) {
+	for (size_t i = 0; i < count; ++i) try {
 		auto entry = zend_hash_get_current_data_ex(pnameshash, &thpos);
 		zval *guidentry = nullptr;
 		if (pguidhash != nullptr)
 			guidentry = zend_hash_get_current_data_ex(pguidhash, &ghpos);
-		ppropnames->ppropname[i].guid = PSETID_Appointment; // compat with Zarafa
+		auto &out = ppropnames->emplace_back();
+		out.guid = PSETID_Appointment; // compat with Zarafa
 		if (pguidhash != nullptr && guidentry != nullptr &&
 		    Z_TYPE_P(guidentry) == IS_STRING &&
 		    Z_STRLEN_P(guidentry) == sizeof(GUID))
-			memcpy(&ppropnames->ppropname[i].guid, Z_STRVAL_P(guidentry), sizeof(GUID));
+			memcpy(&out.guid, Z_STRVAL_P(guidentry), sizeof(GUID));
 		switch (Z_TYPE_P(entry)) {
 		case IS_LONG:
-			ppropnames->ppropname[i].kind = MNID_ID;
-			ppropnames->ppropname[i].lid = zval_get_long(entry);
-			ppropnames->ppropname[i].pname = NULL;
+			out.kind = MNID_ID;
+			out.lid  = zval_get_long(entry);
 			break;
 		case IS_STRING:
-			ppropnames->ppropname[i].kind = MNID_STRING;
-			ppropnames->ppropname[i].lid = 0;
-			ppropnames->ppropname[i].pname = estrdup(Z_STRVAL_P(entry));
-			if (ppropnames->ppropname[i].pname == nullptr)
-				return ecMAPIOOM;
+			out.kind = MNID_STRING;
+			out.name = Z_STRVAL_P(entry);
 			break;
 		case IS_DOUBLE:
-			ppropnames->ppropname[i].kind = MNID_ID;
-			ppropnames->ppropname[i].lid = zval_get_long(entry);
-			ppropnames->ppropname[i].pname = NULL;
+			out.kind = MNID_ID;
+			out.lid = zval_get_long(entry);
 			break;
 		default:
 			return ecInvalidParam;
@@ -1684,6 +1671,8 @@ ec_error_t php_to_propname_array(zval *pzval_names, zval *pzval_guids,
 		zend_hash_move_forward_ex(pnameshash, &thpos);
 		if (pguidhash != nullptr)
 			zend_hash_move_forward_ex(pguidhash, &ghpos);
+	} catch (const std::bad_alloc &) {
+		return ecMAPIOOM;
 	}
 	return ecSuccess;
 }

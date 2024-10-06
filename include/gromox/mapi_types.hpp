@@ -266,9 +266,8 @@ struct GX_EXPORT PERMISSION_DATA {
 };
 
 struct GX_EXPORT PROPIDNAME_ARRAY {
-	uint16_t count = 0;
-	uint16_t *ppropid = nullptr;
-	PROPERTY_NAME *ppropname = nullptr;
+	std::vector<uint16_t> ppropid;
+	std::vector<property_name> ppropname;
 };
 
 struct GX_EXPORT MESSAGE_READ_STAT {
@@ -750,7 +749,7 @@ static_assert(static_cast<unsigned int>(ALLOCATED_EID_RANGE) > static_cast<unsig
 
 using GET_PROPIDS = std::function<bool(std::span<const property_name>, PROPID_ARRAY *)>;
 /* if it returns TRUE, PROPERTY_NAME must be available */
-using GET_PROPNAME = std::function<BOOL(gromox::propid_t, PROPERTY_NAME **)>;
+using GET_PROPNAME = std::function<bool(gromox::propid_t, property_name *)>;
 using GET_USER_IDS = bool (*)(const char *, unsigned int *, unsigned int *, enum display_type *);
 using GET_DOMAIN_IDS = bool (*)(const char *, unsigned int *, unsigned int *);
 using GET_USERNAME = ec_error_t (*)(unsigned int, std::string &);

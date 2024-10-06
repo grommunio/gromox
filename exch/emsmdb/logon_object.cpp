@@ -35,7 +35,7 @@ static bool propname_to_packed(const PROPERTY_NAME &n, std::string &dst)
 	if (n.kind == MNID_ID)
 		dst = guid + ":lid:"s + std::to_string(n.lid);
 	else if (n.kind == MNID_STRING)
-		dst = guid + ":name:"s + n.pname;
+		dst = guid + ":name:"s + n.name;
 	else
 		return false;
 	HX_strlower(dst.data());
@@ -117,33 +117,27 @@ ec_error_t logon_object::get_named_propname(propid_t propid,
 ec_error_t logon_object::get_named_propnames(std::span<const propid_t> propids,
     PROPNAME_ARRAY *ppropnames) try
 {
+	auto &outnames = *ppropnames;
+	outnames.clear();
+	if (propids.empty())
+		return ecSuccess;
+
+	propids = propids.subspan(0, std::min(propids.size(), static_cast<size_t>(INT_MAX)));
+	outnames.resize(propids.size());
 	PROPID_ARRAY tmp_propids;
 	PROPNAME_ARRAY tmp_propnames;
-	
-	if (propids.empty()) {
-		ppropnames->count = 0;
-		return ecSuccess;
-	}
-	auto pindex_map = cu_alloc<int>(propids.size());
-	if (pindex_map == nullptr)
-		return ecServerOOM;
-	ppropnames->ppropname = cu_alloc<PROPERTY_NAME>(propids.size());
-	if (ppropnames->ppropname == nullptr)
-		return ecServerOOM;
-	ppropnames->count = propids.size();
+	std::vector<int> pindex_map(propids.size());
 	auto plogon = this;
 	for (size_t i = 0; i < propids.size(); ++i) {
 		if (!is_nameprop_id(propids[i])) {
-			ppropnames->ppropname[i].guid = PS_MAPI;
-			ppropnames->ppropname[i].kind = MNID_ID;
-			ppropnames->ppropname[i].lid = propids[i];
+			outnames[i] = {MNID_ID, PS_MAPI, propids[i]};
 			pindex_map[i] = i;
 			continue;
 		}
 		auto iter = propid_hash.find(propids[i]);
 		if (iter != propid_hash.end()) {
 			pindex_map[i] = i;
-			ppropnames->ppropname[i] = static_cast<PROPERTY_NAME>(iter->second);
+			outnames[i] = iter->second;
 		} else {
 			tmp_propids.emplace_back(propids[i]);
 			pindex_map[i] = -static_cast<int>(tmp_propids.size());
@@ -158,11 +152,10 @@ ec_error_t logon_object::get_named_propnames(std::span<const propid_t> propids,
 	for (size_t i = 0; i < propids.size(); ++i) {
 		if (pindex_map[i] >= 0)
 			continue;
-		ppropnames->ppropname[i] = tmp_propnames.ppropname[-pindex_map[i]-1];
-		if (ppropnames->ppropname[i].kind == MNID_ID ||
-		    ppropnames->ppropname[i].kind == MNID_STRING)
-			logon_object_cache_propname(plogon,
-				propids[i], ppropnames->ppropname[i]);
+		outnames[i] = std::move(tmp_propnames[-pindex_map[i]-1]);
+		if (outnames[i].kind == MNID_ID ||
+		    outnames[i].kind == MNID_STRING)
+			logon_object_cache_propname(plogon, propids[i], outnames[i]);
 	}
 	return ecSuccess;
 } catch (const std::bad_alloc &) {
@@ -202,19 +195,16 @@ ec_error_t logon_object::get_named_propids(BOOL b_create,
     std::span<const property_name> names, PROPID_ARRAY *ppropids) try
 {
 	auto &propids = *ppropids;
-	
-	if (names.empty()) {
-		ppropids->clear();
+	propids.clear();
+	if (names.empty())
 		return ecSuccess;
-	}
-	auto pindex_map = cu_alloc<int>(names.size());
-	if (pindex_map == nullptr)
-		return ecServerOOM;
-	PROPID_ARRAY tmp_propids;
+
+	names = names.subspan(0, std::min(names.size(), static_cast<size_t>(INT_MAX)));
 	propids.resize(names.size());
-	PROPNAME_ARRAY tmp_propnames = {0, cu_alloc<PROPERTY_NAME>(names.size())};
-	if (tmp_propnames.ppropname == nullptr)
-		return ecServerOOM;
+	PROPID_ARRAY tmp_propids;
+	PROPNAME_ARRAY tmp_propnames;
+	tmp_propnames.reserve(names.size());
+	std::vector<int> pindex_map(names.size());
 	auto plogon = this;
 	for (size_t i = 0; i < names.size(); ++i) {
 		if (names[i].guid == PS_MAPI) {
@@ -233,11 +223,11 @@ ec_error_t logon_object::get_named_propids(BOOL b_create,
 			pindex_map[i] = i;
 			propids[i] = iter->second;
 		} else {
-			tmp_propnames.ppropname[tmp_propnames.count++] = names[i];
-			pindex_map[i] = -tmp_propnames.count;
+			tmp_propnames.emplace_back(names[i]);
+			pindex_map[i] = -static_cast<int>(tmp_propnames.size());
 		}
 	}
-	if (tmp_propnames.count == 0)
+	if (tmp_propnames.empty())
 		return ecSuccess;
 
 	if (!exmdb_client->get_named_propids(plogon->dir, b_create,

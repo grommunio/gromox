@@ -1328,7 +1328,7 @@ BOOL exmdb_server::clear_submit(const char *dir,
 
 static bool message_read_message(const db_conn &, cpid_t, uint64_t, MESSAGE_CONTENT **);
 static bool message_get_propids(std::span<const property_name>, PROPID_ARRAY *);
-static BOOL message_get_propname(propid_t, PROPERTY_NAME **);
+static bool message_get_propname(propid_t, property_name *);
 
 /**
  * Re-check at send time that actor may represent delegator. send_as=true for
@@ -2389,8 +2389,7 @@ static bool message_get_propids(std::span<const property_name> names,
 	return common_util_get_named_propids(psqlite, false, names, ppropids);
 }
 
-static BOOL message_get_propname(propid_t propid,
-	PROPERTY_NAME **pppropname) try
+static bool message_get_propname(propid_t propid, property_name *name) try
 {
 	PROPNAME_ARRAY propnames;
 	
@@ -2400,8 +2399,8 @@ static BOOL message_get_propname(propid_t propid,
 	if (!common_util_get_named_propnames(psqlite, {&propid, 1}, &propnames) ||
 	    propnames.size() != 1)
 		return FALSE;
-	*pppropname = propnames.ppropname;
-	return TRUE;
+	*name = std::move(propnames[0]);
+	return true;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
 	return false;

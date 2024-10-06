@@ -79,7 +79,7 @@ BOOL exmdb_client_shm::get_named_propname(const char *dir, propid_t propid,
 	if (!exmdb_client->get_named_propnames(dir, {&propid, 1}, &tmp_propnames) ||
 	    tmp_propnames.size() != 1)
 		return FALSE;	
-	*ppropname = *tmp_propnames.ppropname;
+	*ppropname = std::move(tmp_propnames[0]);
 	return TRUE;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);

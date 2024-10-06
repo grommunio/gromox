@@ -286,7 +286,7 @@ static int ftstream_producer_write_propdef(fxstream_producer *pstream,
 			return -1;
 		break;
 	case MNID_STRING:
-		if (ext_push.p_wstr(propname.pname) != pack_result::ok)
+		if (ext_push.p_wstr(propname.name.c_str()) != pack_result::ok)
 			return -1;
 		break;
 	default:

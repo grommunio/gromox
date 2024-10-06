@@ -416,7 +416,7 @@ struct zcreq_getnamedpropids final : public zcreq {
 	using view_t = zcreq_getnamedpropids_v;
 	GUID hsession{};
 	uint32_t hstore = 0;
-	PROPNAME_ARRAY *ppropnames = nullptr;
+	PROPNAME_ARRAY ppropnames{};
 };
 
 struct zcreq_getpropnames_v final : public zcreq {

@@ -1144,10 +1144,7 @@ static pack_result zrpc_pull(EXT_PULL &x, zcreq_getnamedpropids &d)
 {
 	QRF(x.g_guid(&d.hsession));
 	QRF(x.g_uint32(&d.hstore));
-	d.ppropnames = x.anew<PROPNAME_ARRAY>();
-	if (d.ppropnames == nullptr)
-		return pack_result::alloc;
-	QRF(x.g_propname_a(d.ppropnames));
+	QRF(x.g_propname_a(&d.ppropnames));
 	return pack_result::ok;
 }
 

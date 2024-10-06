@@ -1369,15 +1369,15 @@ static bool common_util_get_propids(std::span<const property_name> names,
 	       names, ppropids);
 }
 
-static BOOL common_util_get_propname(propid_t propid, PROPERTY_NAME **pppropname) try
+static bool common_util_get_propname(propid_t propid, property_name *name) try
 {
 	PROPNAME_ARRAY propnames;
 	
 	if (!exmdb_client->get_named_propnames(common_util_get_dir(),
 	    {&propid, 1}, &propnames) || propnames.size() != 1)
 		return FALSE;
-	*pppropname = propnames.ppropname;
-	return TRUE;
+	*name = std::move(propnames[0]);
+	return true;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
 	return false;

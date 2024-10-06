@@ -5093,15 +5093,13 @@ bool common_util_get_named_propids(sqlite3 *psqlite, bool b_create,
 }
 
 BOOL common_util_get_named_propnames(sqlite3 *psqlite,
-    std::span<const propid_t> propids, PROPNAME_ARRAY *ppropnames)
+    std::span<const propid_t> propids, PROPNAME_ARRAY *ppropnames) try
 {
+	auto &propnames = *ppropnames;
 	char *ptoken;
 	char temp_name[1024];
 	
-	ppropnames->ppropname = cu_alloc<PROPERTY_NAME>(propids.size());
-	if (ppropnames->ppropname == nullptr)
-		return FALSE;
-	ppropnames->count = propids.size();
+	propnames.resize(propids.size());
 	auto pstmt = gx_sql_prep(psqlite, "SELECT name_string "
 	             "FROM named_properties WHERE propid=?");
 	if (pstmt == nullptr)
@@ -5120,34 +5118,34 @@ BOOL common_util_get_named_propnames(sqlite3 *psqlite,
 		if (ptoken == nullptr)
 			goto NOT_FOUND_PROPNAME;
 		*ptoken++ = '\0';
-		if (!ppropnames->ppropname[i].guid.from_str(temp_name + 5))
+		if (!propnames[i].guid.from_str(&temp_name[5]))
 			goto NOT_FOUND_PROPNAME;
 		if (0 == strncasecmp(ptoken, "LID=", 4)) {
-			ppropnames->ppropname[i].kind = MNID_ID;
-			ppropnames->ppropname[i].lid = strtol(ptoken + 4, nullptr, 0);
-			if (ppropnames->ppropname[i].lid == 0)
+			propnames[i].kind = MNID_ID;
+			propnames[i].lid = strtol(&ptoken[4], nullptr, 0);
+			if (propnames[i].lid == 0)
 				goto NOT_FOUND_PROPNAME;
-			ppropnames->ppropname[i].pname = NULL;
+			propnames[i].name.clear();
 			continue;
 		} else if (0 == strncasecmp(ptoken, "NAME=", 5)) {
-			ppropnames->ppropname[i].kind = MNID_STRING;
+			propnames[i].kind = MNID_STRING;
 			HX_strrtrim(ptoken + 5);
 			HX_strltrim(ptoken + 5);
 			if (ptoken[5] == '\0')
 				goto NOT_FOUND_PROPNAME;
-			ppropnames->ppropname[i].pname =
-					common_util_dup(ptoken + 5);
-			if (ppropnames->ppropname[i].pname == nullptr)
-				return FALSE;
-			ppropnames->ppropname[i].lid = 0;
+			propnames[i].name = &ptoken[5];
+			propnames[i].lid = 0;
 			continue;
 		}
  NOT_FOUND_PROPNAME:
-		ppropnames->ppropname[i].kind = KIND_NONE;
-		ppropnames->ppropname[i].lid = 0;
-		ppropnames->ppropname[i].pname = NULL;
+		propnames[i].kind = KIND_NONE;
+		propnames[i].lid = 0;
+		propnames[i].name.clear();
 	}
 	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "E-2413: ENOMEM");
+	return false;
 }
 
 BOOL cu_is_folder_present(sqlite3 *psqlite,

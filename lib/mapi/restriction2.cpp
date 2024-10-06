@@ -744,7 +744,7 @@ std::string PROPERTY_NAME::repr(unsigned int base) const
 			snprintf(&txt[41], std::size(txt) - 41, ",LID=%u", lid);
 	} else if (kind == MNID_STRING) {
 		memcpy(&txt[41], ",NAME=", 7);
-		return std::string(txt) + pname;
+		return std::string(txt) + name;
 	} else if (kind == KIND_NONE) {
 		memcpy(&txt[41], ",NONE", 6);
 	} else {

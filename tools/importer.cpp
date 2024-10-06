@@ -606,13 +606,7 @@ static int exm_packet(const void *buf, size_t bufsize)
 		PROPERTY_NAME propname{};
 		if (ep.g_propname(&propname) != pack_result::success)
 			throw YError("PG-1138");
-		try {
-			g_src_name_map.insert_or_assign(obd.nid, propname);
-		} catch (const std::bad_alloc &) {
-			free(propname.pname);
-			throw;
-		}
-		free(propname.pname);
+		g_src_name_map.insert_or_assign(obd.nid, std::move(propname));
 		return 0;
 	}
 	obd.mapitype = static_cast<enum mapi_object_type>(type);

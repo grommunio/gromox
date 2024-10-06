@@ -171,12 +171,11 @@ static BOOL tnef_serialize_internal(tnef_push &, const char *log_id, BOOL b_embe
 bool TNEF_PROPLIST::emplace_back(proptag_t tag, const void *d, GET_PROPNAME gpn)
 {
 	auto propid = PROP_ID(tag);
-	PROPERTY_NAME *oldstyle = nullptr;
+	PROPERTY_NAME oldstyle;
 	if (is_nameprop_id(propid) && !gpn(propid, &oldstyle))
 		return false;
 	auto &el = base_t::emplace_back(PROP_TYPE(tag), propid);
-	if (oldstyle != nullptr)
-		el.propname = *oldstyle;
+	el.propname = std::move(oldstyle);
 	el.pvalue = deconst(d);
 	return true;
 }
@@ -933,18 +932,11 @@ static void propname_to_packed(const PROPERTY_XNAME &name, std::string &dst)
 	HX_strlower(dst.data());
 }
 
-static BOOL tnef_convert_to_propname(const std::string &input_tag,
-	PROPERTY_NAME *ppropname, EXT_BUFFER_ALLOC alloc)
+static bool tnef_convert_to_propname(const std::string &input_tag,
+    PROPERTY_NAME *ppropname) try
 {
-	std::string working_tag;
-	try {
-		working_tag = input_tag;
-	} catch (const std::bad_alloc &) {
-		mlog(LV_ERR, "E-1567: ENOMEM");
-		return false;
-	}
+	std::string working_tag = input_tag;
 	char *tag_string = working_tag.data();
-	int len;
 	char *ptr;
 	
 	ptr = strchr(tag_string, ':');
@@ -956,20 +948,19 @@ static BOOL tnef_convert_to_propname(const std::string &input_tag,
 	ptr ++;
 	if (0 == strncmp(ptr, "lid:", 4)) {
 		ppropname->kind = MNID_ID;
-		ppropname->pname = NULL;
+		ppropname->name.clear();
 		ppropname->lid = strtol(ptr + 4, nullptr, 0);
 		return TRUE;
 	} else if (0 == strncmp(ptr, "name:", 5)) {
 		ppropname->kind = MNID_STRING;
 		ppropname->lid = 0;
-		len = strlen(ptr + 5) + 1;
-		ppropname->pname = static_cast<char *>(alloc(len));
-		if (ppropname->pname == nullptr)
-			return FALSE;
-		strcpy(ppropname->pname, ptr + 5);
+		ppropname->name = &ptr[5];
 		return TRUE;
 	}
 	return FALSE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "E-1567: ENOMEM");
+	return false;
 }
 
 static void tnef_replace_propid(TPROPVAL_ARRAY *pproplist,
@@ -1518,16 +1509,13 @@ static MESSAGE_CONTENT* tnef_deserialize_internal(const void *pbuff,
 		}
 	}
  FETCH_PROPNAME:
-	propnames.count = 0;
-	propnames.ppropname = static_cast<PROPERTY_NAME *>(alloc(sizeof(PROPERTY_NAME) * phash.size()));
-	if (propnames.ppropname == nullptr)
-		return NULL;
+	propnames.clear();
 	for (const auto &[name, propid] : phash) {
-		if (!tnef_convert_to_propname(name,
-		    propnames.ppropname + propnames.count, alloc))
+		PROPERTY_NAME pxname;
+		if (!tnef_convert_to_propname(name, &pxname))
 			return NULL;
 		propids.emplace_back(propid);
-		propnames.count ++;
+		propnames.emplace_back(std::move(pxname));
 	}
 	phash.clear();
 	

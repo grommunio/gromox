@@ -1282,7 +1282,7 @@ void context::remapNamedProps(const std::string &src, const std::string &dst,
 		return;
 	PROPNAME_ARRAY names{};
 	if (!m_be.exmdb.get_named_propnames(src.c_str(), ids, &names) ||
-	    names.count != ids.size())
+	    names.size() != ids.size())
 		throw mb_error::ItemSave(E3591);
 	auto nids = getNamedPropIds(dst, names, true);
 	if (nids.size() != ids.size())
@@ -1704,7 +1704,7 @@ std::string context::exportContent(const std::string &dir,
 	                  	*ids = getNamedPropIds(dir, names);
 	                  	return true;
 	                  };
-	cvt.get_propname = [&](propid_t id, PROPERTY_NAME **name) {
+	cvt.get_propname = [&](propid_t id, property_name *name) {
 	                   	*name = getPropertyName(dir, id);
 	                   	return TRUE;
 	                   };
@@ -1807,16 +1807,14 @@ void context::getNamedTags(const std::string &dir, sShape &shape,
  *
  * @param      dir     Home directory of user or domain
  * @param      id      Id of the property
- *
- * @return     Property name
  */
-PROPERTY_NAME *context::getPropertyName(const std::string &dir, propid_t id) const
+property_name context::getPropertyName(const std::string &dir, propid_t id) const
 {
 	PROPNAME_ARRAY propnames{};
 	if (!m_be.exmdb.get_named_propnames(dir.c_str(), {&id, 1}, &propnames) ||
 	    propnames.size() != 1)
 		throw DispatchError(E3070);
-	return propnames.ppropname;
+	return std::move(propnames[0]);
 }
 
 /**
@@ -5636,9 +5634,9 @@ void context::send(const std::string &dir, uint64_t log_msg_id,
 	                  	*ids = getNamedPropIds(dir, names);
 	                  	return true;
 	                  };
-	cvt.get_propname = [&](propid_t id, PROPERTY_NAME **name) {
+	cvt.get_propname = [&](propid_t id, property_name *name) {
 	                   	*name = getPropertyName(dir, id);
-	                   	return TRUE;
+	                   	return true;
 	                   };
 	if (log_msg_id != 0)
 		log_id = dir + ":m" + std::to_string(log_msg_id);

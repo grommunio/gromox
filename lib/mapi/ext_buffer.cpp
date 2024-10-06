@@ -1207,38 +1207,37 @@ pack_result EXT_PULL::g_propname(PROPERTY_NAME *r)
 	TRY(g_uint8(&r->kind));
 	TRY(g_guid(&r->guid));
 	r->lid = 0;
-	r->pname = NULL;
 	if (r->kind == MNID_ID) {
 		TRY(g_uint32(&r->lid));
+		r->name.clear();
 	} else if (r->kind == MNID_STRING) {
 		TRY(g_uint8(&name_size));
 		if (name_size < 1)
 			return pack_result::format;
 		uint32_t offset = m_offset + name_size;
-		TRY(g_wstr(&r->pname));
+		r->lid = 0;
+		TRY(g_wstr(&r->name));
 		if (m_offset > offset)
 			return pack_result::format;
 		m_offset = offset;
+	} else {
+		r->lid = 0;
+		r->name.clear();
 	}
 	return pack_result::ok;
 }
 
-pack_result EXT_PULL::g_propname_a(PROPNAME_ARRAY *r)
+pack_result EXT_PULL::g_propname_a(PROPNAME_ARRAY *r) try
 {
-	TRY(g_uint16(&r->count));
-	if (r->count == 0) {
-		r->ppropname = NULL;
-		return pack_result::ok;
-	}
-	CLAMP16(r->count);
-	r->ppropname = anew<PROPERTY_NAME>(r->count);
-	if (r->ppropname == nullptr) {
-		r->count = 0;
-		return pack_result::alloc;
-	}
-	for (size_t i = 0; i < r->count; ++i)
-		TRY(g_propname(&r->ppropname[i]));
+	uint16_t count = 0;
+	TRY(g_uint16(&count));
+	CLAMP16(count);
+	r->resize(count);
+	for (size_t i = 0; i < count; ++i)
+		TRY(g_propname(&(*r)[i]));
 	return pack_result::ok;
+} catch (const std::bad_alloc &) {
+	return pack_result::alloc;
 }
 
 pack_result EXT_PULL::g_tpropval_a(TPROPVAL_ARRAY *r)
@@ -1490,37 +1489,29 @@ pack_result EXT_PULL::g_ext_rule_actions(EXT_RULE_ACTIONS *r)
 	return pack_result::ok;
 }
 
-pack_result EXT_PULL::g_namedprop_info(PROPIDNAME_ARRAY *r)
+pack_result EXT_PULL::g_namedprop_info(PROPIDNAME_ARRAY *rp) try
 {
-	uint32_t size;
-	
-	TRY(g_uint16(&r->count));
-	if (r->count == 0) {
-		r->ppropid = NULL;
-		r->ppropname = NULL;
+	auto &r = *rp;
+	uint16_t count;
+	TRY(g_uint16(&count));
+	r.ppropid.resize(count);
+	r.ppropname.resize(count);
+	if (count == 0)
 		return pack_result::ok;
-	}
-	CLAMP16(r->count);
-	r->ppropid = anew<uint16_t>(r->count);
-	if (r->ppropid == nullptr) {
-		r->count = 0;
-		return pack_result::alloc;
-	}
-	r->ppropname = anew<PROPERTY_NAME>(r->count);
-	if (r->ppropname == nullptr) {
-		r->count = 0;
-		return pack_result::alloc;
-	}
-	for (size_t i = 0; i < r->count; ++i)
-		TRY(g_uint16(&r->ppropid[i]));
+	for (size_t i = 0; i < count; ++i)
+		TRY(g_uint16(&r.ppropid[i]));
+
+	uint32_t size;
 	TRY(g_uint32(&size));
 	uint32_t offset = m_offset + size;
-	for (size_t i = 0; i < r->count; ++i)
-		TRY(g_propname(&r->ppropname[i]));
+	for (size_t i = 0; i < count; ++i)
+		TRY(g_propname(&r.ppropname[i]));
 	if (offset < m_offset)
 		return pack_result::format;
 	m_offset = offset;
 	return pack_result::ok;
+} catch (const std::bad_alloc &) {
+	return pack_result::alloc;
 }
 
 pack_result EXT_PULL::g_flagged_pv(proptype_t type, FLAGGED_PROPVAL *r)
@@ -2673,8 +2664,10 @@ pack_result EXT_PUSH::p_propname(const PROPERTY_NAME &r)
 	} else if (r.kind == MNID_STRING) {
 		uint32_t offset = m_offset;
 		TRY(advance(sizeof(uint8_t)));
-		TRY(p_wstr(r.pname));
-		uint8_t name_size = m_offset - (offset + sizeof(uint8_t));
+		TRY(p_wstr(r.name.c_str()));
+		size_t name_size = m_offset - (offset + sizeof(uint8_t));
+		if (name_size > 255)
+			return pack_result::format;
 		uint32_t offset1 = m_offset;
 		m_offset = offset;
 		TRY(p_uint8(name_size));

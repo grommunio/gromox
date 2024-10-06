@@ -131,10 +131,10 @@ static GET_DOMAIN_IDS oxcmail_get_domain_ids;
 static ec_error_t namemap_add(namemap &phash, uint32_t id, PROPERTY_NAME &&el) try
 {
 	/* Avoid uninitialized read when the copy/transfer is made */
-	if (el.kind == MNID_ID)
-		el.pname = nullptr;
-	else
+	if (el.kind != MNID_ID)
 		el.lid = 0;
+	if (el.kind != MNID_STRING)
+		el.name.clear();
 	if (phash.size() >= namemap_limit)
 		return ecNPQuotaExceeded;
 	if (!phash.emplace(id, std::move(el)).second)
@@ -1234,11 +1234,7 @@ static BOOL oxcmail_enum_mail_head(const char *key, const char *field, void *ppa
 		strcasecmp(key, "X-MS-Exchange-Organization-AuthSource") == 0 ||
 		strcasecmp(key, "X-Mailer") == 0 ||
 		strcasecmp(key, "User-Agent") == 0) {
-		PROPERTY_NAME propname = {MNID_STRING, PS_INTERNET_HEADERS, 0,
-		                         static_cast<char *>(penum_param->alloc(strlen(key) + 1))};
-		if (propname.pname == nullptr)
-			return FALSE;
-		strcpy(propname.pname, key);
+		property_name propname = {MNID_STRING, PS_INTERNET_HEADERS, 0, key};
 		if (namemap_add(penum_param->phash, penum_param->last_propid,
 		    std::move(propname)) != ecSuccess)
 			return FALSE;
@@ -1659,13 +1655,9 @@ static BOOL oxcmail_fetch_propname(MESSAGE_CONTENT *pmsg, namemap &phash,
 	PROPID_ARRAY propids1;
 	PROPNAME_ARRAY propnames;
 	
-	propnames.count = 0;
-	propnames.ppropname = static_cast<PROPERTY_NAME *>(alloc(sizeof(PROPERTY_NAME) * phash.size()));
-	if (propnames.ppropname == nullptr)
-		return FALSE;
 	for (const auto &pair : phash) {
 		propids.emplace_back(pair.first);
-		propnames.ppropname[propnames.count++] = pair.second;
+		propnames.emplace_back(pair.second);
 	}
 	if (!get_propids(propnames, &propids1) ||
 	    propids1.size() != propnames.size())

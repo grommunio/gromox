@@ -7,7 +7,6 @@
 #include <gromox/mapi_types.hpp>
 
 struct attachment_content;
-struct PROPERTY_XNAME;
 
 struct GX_EXPORT attachment_list {
 	void remove(uint16_t index);

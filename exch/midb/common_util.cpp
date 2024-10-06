@@ -249,15 +249,15 @@ bool cu_get_propids_create(std::span<const property_name> names, PROPID_ARRAY *i
 	       TRUE, names, ids);
 }
 
-BOOL cu_get_propname(propid_t propid, PROPERTY_NAME **pppropname) try
+bool cu_get_propname(propid_t propid, property_name *name) try
 {
 	PROPNAME_ARRAY propnames;
 	
 	if (!exmdb_client->get_named_propnames(cu_get_maildir(),
 	    {&propid, 1}, &propnames) || propnames.size() != 1)
 		return FALSE;	
-	*pppropname = propnames.ppropname;
-	return TRUE;
+	*name = std::move(propnames[0]);
+	return true;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "E-2228: ENOMEM");
 	return false;

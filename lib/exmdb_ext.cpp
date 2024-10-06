@@ -68,10 +68,7 @@ static pack_result exmdb_push(EXT_PUSH &x, const exreq_listen_notification::view
 static pack_result exmdb_pull(EXT_PULL &x, exreq_get_named_propids &d)
 {
 	TRY(x.g_bool(&d.b_create));
-	d.ppropnames = cu_alloc<PROPNAME_ARRAY>();
-	if (d.ppropnames == nullptr)
-		return pack_result::alloc;
-	return x.g_propname_a(d.ppropnames);
+	return x.g_propname_a(&d.ppropnames);
 }
 
 static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_named_propids::view_t &d)

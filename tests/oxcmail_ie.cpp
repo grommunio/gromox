@@ -1358,14 +1358,11 @@ static int ical_reply_identity()
 	oxcmail_converter mcvt;
 	mcvt.alloc = g_alloc;
 	mcvt.get_propids = ee_get_propids;
-	mcvt.get_propname = [](uint16_t id, PROPERTY_NAME **out) -> BOOL {
+	mcvt.get_propname = [](uint16_t id, PROPERTY_NAME *out) -> bool {
 		auto entry = static_namedprop_map.fwd.find(PROP_TAG(PT_UNSPECIFIED, id));
 		if (entry == static_namedprop_map.fwd.end())
 			return false;
-		*out = static_cast<PROPERTY_NAME *>(g_alloc(sizeof(PROPERTY_NAME)));
-		if (*out == nullptr)
-			return false;
-		**out = static_cast<PROPERTY_NAME>(entry->second);
+		*out = entry->second;
 		return true;
 	};
 	auto out = vmime::make_shared<vmime::message>();
@@ -2463,15 +2460,15 @@ static TPROPVAL_ARRAY *ve_new_rcpt(MESSAGE_CONTENT *mct, uint32_t type,
 	return row;
 }
 
-static BOOL ve_get_propname(propid_t propid, PROPERTY_NAME **name)
+static bool ve_get_propname(propid_t propid, property_name *name)
 {
 	auto xn = ee_get_propname(propid);
 	if (xn == nullptr)
 		return false;
 	/* deque for address stability; TNEF keeps the pointers around */
 	static std::deque<PROPERTY_NAME> keep;
-	keep.emplace_back(static_cast<PROPERTY_NAME>(*xn));
-	*name = &keep.back();
+	keep.emplace_back(*xn);
+	*name = *xn;
 	return TRUE;
 }
 
@@ -3236,14 +3233,11 @@ static int openpgp_roundtrip2(const pgp_block &ct_info)
 	oxcmail_converter cvt;
 	cvt.alloc = g_alloc;
 	cvt.get_propids = ee_get_propids;
-	cvt.get_propname = [](uint16_t id, PROPERTY_NAME **out) STATIC_IN_CXX23 -> BOOL {
+	cvt.get_propname = [](uint16_t id, property_name *out) STATIC_IN_CXX23 -> bool {
 		auto entry = static_namedprop_map.fwd.find(PROP_TAG(PT_UNSPECIFIED, id));
 		if (entry == static_namedprop_map.fwd.end())
 			return false;
-		*out = static_cast<PROPERTY_NAME *>(g_alloc(sizeof(PROPERTY_NAME)));
-		if (*out == nullptr)
-			return false;
-		**out = static_cast<PROPERTY_NAME>(entry->second);
+		*out = entry->second;
 		return true;
 	};
 	auto mc = cvt.inet_to_mapi(source);

@@ -30,4 +30,4 @@ extern BINARY *cu_pcl_append(const BINARY *pcl, const BINARY *change_key);
 extern BOOL cu_create_folder(const char *dir, int user_id, uint64_t parent_id, const char *folder_name, uint64_t *folder_id);
 extern bool cu_get_propids(std::span<const property_name>, PROPID_ARRAY *);
 extern bool cu_get_propids_create(std::span<const property_name>, PROPID_ARRAY *);
-extern BOOL cu_get_propname(gromox::propid_t, PROPERTY_NAME **);
+extern bool cu_get_propname(gromox::propid_t, property_name *);

@@ -384,8 +384,6 @@ class GX_EXPORT sShape {
 	void collectExtendedProperty(const tFieldURI&);
 	void collectExtendedProperty(const tIndexedFieldURI&);
 
-	static constexpr PROPERTY_NAME NONAME{KIND_NONE, {}, 0, nullptr};
-
 	enum class Access : uint8_t { fbsimple, fbdetail, full };
 
 	bool readable(proptag_t, Access) const;
@@ -1087,7 +1085,7 @@ struct GX_EXPORT tExtendedFieldURI {
  */
 struct GX_EXPORT tExtendedProperty {
 	explicit tExtendedProperty(const tinyxml2::XMLElement *);
-	explicit tExtendedProperty(const TAGGED_PROPVAL&, const PROPERTY_NAME& = PROPERTY_NAME{KIND_NONE, {}, 0, nullptr});
+	explicit tExtendedProperty(const TAGGED_PROPVAL &, const property_name & = {});
 
 	tExtendedFieldURI ExtendedFieldURI;
 	TAGGED_PROPVAL propval{};

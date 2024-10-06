@@ -150,10 +150,13 @@ static pack_result rop_ext_push(EXT_PUSH &x, const PROBLEM_ARRAY &r)
 
 static pack_result rop_ext_push(EXT_PUSH &x, const PROPIDNAME_ARRAY &r)
 {
-	TRY(x.p_uint16(r.count));
-	for (size_t i = 0; i < r.count; ++i)
+	auto count = r.ppropid.size();
+	if (count != r.ppropname.size() || count > UINT16_MAX)
+		return pack_result::format;
+	TRY(x.p_uint16(count));
+	for (size_t i = 0; i < count; ++i)
 		TRY(x.p_uint16(r.ppropid[i]));
-	for (size_t i = 0; i < r.count; ++i)
+	for (size_t i = 0; i < count; ++i)
 		TRY(x.p_propname(r.ppropname[i]));
 	return pack_result::ok;
 }

@@ -127,7 +127,7 @@ static BOOL oxvcard_check_compatible(const vcard *pvcard)
 
 static bool oxvcard_get_propids(PROPID_ARRAY *ppropids, GET_PROPIDS get_propids)
 {
-	const PROPERTY_NAME bf[25] = {
+	const PROPERTY_NAME bf[] = {
 	/* 0x0 */
 		{MNID_ID, PSETID_Address, PidLidWorkAddressPostOfficeBox},
 		{MNID_ID, PSETID_Address, PidLidWorkAddressStreet},
@@ -148,12 +148,12 @@ static bool oxvcard_get_propids(PROPID_ARRAY *ppropids, GET_PROPIDS get_propids)
 		{MNID_ID, PSETID_Address, PidLidContactUserField4},
 	/* 0x10 */
 		{MNID_ID, PSETID_Address, PidLidFreeBusyLocation},
-		{MNID_STRING, PSETID_Gromox, 0, deconst("vcarduid")},
+		{MNID_STRING, PSETID_Gromox, 0, "vcarduid"},
 		{MNID_ID, PSETID_Address, PidLidEmail1AddressType},
 		{MNID_ID, PSETID_Address, PidLidEmail2AddressType},
 		{MNID_ID, PSETID_Address, PidLidEmail3AddressType},
 		{MNID_ID, PSETID_Address, PidLidHasPicture},
-		{MNID_STRING, PS_PUBLIC_STRINGS, 0, deconst("Keywords")},
+		{MNID_STRING, PS_PUBLIC_STRINGS, 0, "Keywords"},
 		{MNID_ID, PSETID_Address, PidLidFileAs},
 	/* 0x18 */
 		{MNID_ID, PSETID_Address, PidLidFileUnderId},

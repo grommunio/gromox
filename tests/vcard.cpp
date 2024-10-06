@@ -358,7 +358,7 @@ static int t_clip_one(const char *dtstart, const char *rrule,
 	cvt.username_to_entryid = oxcmail_username_to_entryid;
 	auto msg = cvt.ical_to_mapi_single(icalin);
 	assert(msg != nullptr);
-	PROPERTY_NAME names[] = {
+	const PROPERTY_NAME names[] = {
 		{MNID_ID, PSETID_Appointment, PidLidClipStart},
 		{MNID_ID, PSETID_Appointment, PidLidClipEnd},
 	};

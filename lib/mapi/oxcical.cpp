@@ -52,9 +52,9 @@ static constexpr size_t appt_max_exceptions = 1024;
 static ec_error_t namemap_add(namemap &phash, uint32_t id, PROPERTY_NAME &&el) try
 {
 	/* Avoid uninitialized read when the copy/transfer is made */
-	if (el.kind == MNID_ID)
-		el.pname = nullptr;
-	else
+	if (el.kind != MNID_STRING)
+		el.name.clear();
+	if (el.kind != MNID_ID)
 		el.lid = 0;
 	if (phash.size() >= namemap_limit)
 		return ecNPQuotaExceeded;
@@ -1882,13 +1882,9 @@ static bool oxcical_fetch_propname(MESSAGE_CONTENT *pmsg, namemap &phash,
 	PROPID_ARRAY propids1;
 	PROPNAME_ARRAY propnames;
 
-	propnames.count = 0;
-	propnames.ppropname = static_cast<PROPERTY_NAME *>(alloc(sizeof(PROPERTY_NAME) * phash.size()));
-	if (propnames.ppropname == nullptr)
-		return false;
 	for (const auto &pair : phash) {
 		propids.emplace_back(pair.first);
-		propnames.ppropname[propnames.count++] = pair.second;
+		propnames.emplace_back(pair.second);
 	}
 	if (!get_propids(propnames, &propids1) ||
 	    propids1.size() != propnames.size())
@@ -4258,13 +4254,13 @@ static std::string oxcical_export_internal(const char *method, const char *tzid,
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentSubType},
 		{MNID_ID, PSETID_Appointment, PidLidExceptionReplaceTime},
 		{MNID_ID, PSETID_Task, PidLidTaskStartDate},
-		{MNID_STRING, PS_PUBLIC_STRINGS, 0, deconst(PidNameKeywords)},
+		{MNID_STRING, PS_PUBLIC_STRINGS, 0, PidNameKeywords},
 		{MNID_ID, PSETID_Meeting, PidLidAttendeeCriticalChange},
 		{MNID_ID, PSETID_Meeting, PidLidOwnerCriticalChange},
 		{MNID_ID, PSETID_Appointment, PidLidBusyStatus},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentSequence},
 		{MNID_ID, PSETID_Appointment, PidLidLocation},
-		{MNID_STRING, PS_PUBLIC_STRINGS, 0, deconst(PidNameLocationUrl)},
+		{MNID_STRING, PS_PUBLIC_STRINGS, 0, PidNameLocationUrl},
 		{MNID_ID, PSETID_Appointment, PidLidIntendedBusyStatus},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentNotAllowPropose},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentStateFlags},

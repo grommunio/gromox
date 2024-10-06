@@ -152,13 +152,7 @@ void gi_name_map_read(const void *buf, size_t bufsize, gi_name_map &map)
 		if (ep.g_uint32(&proptag) != pack_result::ok ||
 		    ep.g_propname(&propname) != pack_result::ok)
 			throw YError("PG-1109");
-		try {
-			map.insert_or_assign(proptag, propname);
-		} catch (const std::bad_alloc &) {
-			free(propname.pname);
-			throw;
-		}
-		free(propname.pname);
+		map.insert_or_assign(proptag, std::move(propname));
 	}
 }
 

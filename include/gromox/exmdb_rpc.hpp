@@ -71,7 +71,7 @@ struct exreq_get_named_propids_v final : public exreq {
 struct exreq_get_named_propids final : public exreq {
 	using view_t = exreq_get_named_propids_v;
 	BOOL b_create = false;
-	PROPNAME_ARRAY *ppropnames = nullptr;
+	std::vector<property_name> ppropnames;
 };
 
 struct exreq_get_named_propnames_v final : public exreq {

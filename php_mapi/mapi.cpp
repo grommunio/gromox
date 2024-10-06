@@ -2821,20 +2821,20 @@ static ZEND_FUNCTION(mapi_getnamesfromids)
 	if (result != ecSuccess)
 		pthrow(result);
 	zarray_init(return_value);
-	for (unsigned int i = 0; i < propnames.count; ++i) {
-		if (propnames.ppropname[i].kind == KIND_NONE)
+	for (size_t i = 0; i < propnames.size(); ++i) {
+		if (propnames[i].kind == KIND_NONE)
 			continue;
 		snprintf(num_buff, 20, "%i", proptag_to_phptag(proptags.pproptag[i]));
 		zval prop, *pzprop = &prop;
 		zarray_init(pzprop);
 		add_assoc_stringl(pzprop, "guid",
-			(char*)&propnames.ppropname[i].guid,
+			(char*)&propnames[i].guid,
 			sizeof(GUID));
-		if (propnames.ppropname[i].kind == MNID_ID)
-			add_assoc_long(pzprop, "id", propnames.ppropname[i].lid);
+		if (propnames[i].kind == MNID_ID)
+			add_assoc_long(pzprop, "id", propnames[i].lid);
 		else
 			add_assoc_string(pzprop, "name",
-				propnames.ppropname[i].pname);
+				propnames[i].name.c_str());
 		add_assoc_zval(return_value, num_buff, pzprop);
 	}
 	MAPI_G(hr) = ecSuccess;
