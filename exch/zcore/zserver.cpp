@@ -5182,7 +5182,7 @@ ec_error_t zs_link_messages(GUID hsession, BINARY search_entryid,
 	auto handle = info->ptree->get_store_handle(b_private, account_id);
 	if (zh_is_error(handle))
 		return zh_error(handle);
-	if (info->user_id < 0)
+	if (info->user_id <= 0)
 		return ecAccessDenied;
 
 	zs_objtype mapi_type{};
