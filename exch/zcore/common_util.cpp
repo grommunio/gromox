@@ -293,18 +293,6 @@ void cu_reduce_proptags(PROPTAG_ARRAY *pproptags_minuend,
 	}
 }
 
-BOOL common_util_essdn_to_uid(const char *pessdn, int *puid)
-{
-	char tmp_essdn[1024];
-	auto tmp_len = gx_snprintf(tmp_essdn, std::size(tmp_essdn),
-	               "/o=%s/" EAG_RCPTS "/cn=", g_org_name);
-	if (strncasecmp(pessdn, tmp_essdn, tmp_len) != 0 ||
-	    pessdn[tmp_len+16] != '-')
-		return FALSE;
-	*puid = eight_LE_hexchars_to_int(&pessdn[tmp_len+8]);
-	return TRUE;
-}
-
 BOOL common_util_essdn_to_ids(const char *pessdn,
 	int *pdomain_id, int *puser_id)
 {
@@ -1370,8 +1358,7 @@ void common_util_notify_receipt(store_object &store, unsigned int type,
 static MOVECOPY_ACTION *cu_cvt_from_zmovecopy(const store_object &store,
     const ZMOVECOPY_ACTION &src)
 {
-	int db_id;
-	int user_id;
+	int user_id = 0, db_id;
 	BOOL b_private;
 	SVREID *psvreid;
 	EXT_PULL ext_pull;
@@ -1393,7 +1380,7 @@ static MOVECOPY_ACTION *cu_cvt_from_zmovecopy(const store_object &store,
 		dst->pfolder_eid = deconst(&src.folder_eid);
 		return dst;
 	}
-	if (!common_util_essdn_to_uid(pstore_entryid->pmailbox_dn, &user_id))
+	if (!common_util_essdn_to_ids(pstore_entryid->pmailbox_dn, nullptr, &user_id))
 		return NULL;	
 	if (!store.b_private || user_id != store.account_id) {
 		dst->same_store = 0;

@@ -1372,7 +1372,7 @@ ec_error_t zs_loadstoretable(GUID hsession, uint32_t *phobject)
 
 ec_error_t zs_openstore(GUID hsession, BINARY entryid, uint32_t *phobject)
 {
-	int user_id;
+	int user_id = 0;
 	EXT_PULL ext_pull;
 	STORE_ENTRYID store_entryid = {};
 	
@@ -1404,7 +1404,7 @@ ec_error_t zs_openstore(GUID hsession, BINARY entryid, uint32_t *phobject)
 		*phobject = pinfo->ptree->get_store_handle(false, pinfo->domain_id);
 		return zh_error(*phobject);
 	}
-	if (!common_util_essdn_to_uid(store_entryid.pmailbox_dn, &user_id))
+	if (!common_util_essdn_to_ids(store_entryid.pmailbox_dn, nullptr, &user_id))
 		return ecNotFound;
 	if (pinfo->user_id == user_id) {
 		*phobject = pinfo->ptree->get_store_handle(TRUE, user_id);
