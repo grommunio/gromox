@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: 2022-2026 grommunio GmbH
 // This file is part of Gromox.
 #define _GNU_SOURCE 1 /* strcasestr */
-#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <tinyxml2.h>
 #include <utility>
 #include <unordered_map>
@@ -19,7 +19,8 @@
 
 using namespace gromox;
 
-static std::atomic<unsigned int> wintz_loaded;
+static std::once_flag wintz_once;
+static errno_t wintz_load_err;
 static gromox::archive tzd_archive;
 static std::unordered_map<std::string, std::string> iana_to_wzone;
 static std::unordered_map<std::string, std::string> wzone_to_tzdef;
@@ -99,11 +100,8 @@ static void wintz_load_links()
 	}
 }
 
-static errno_t wintz_load_once()
+static errno_t wintz_load_tables()
 {
-	unsigned int exp = 0;
-	if (!wintz_loaded.compare_exchange_strong(exp, 1))
-		return 0;
 	static constexpr char pak[] = PKGDATADIR "/timezone.pak";
 	auto err = tzd_archive.open(pak);
 	if (err == ENOENT) {
@@ -116,6 +114,17 @@ static errno_t wintz_load_once()
 	if (err == 0)
 		wintz_load_links();
 	return err;
+}
+
+/*
+ * The tables are read without a lock, so a caller that comes while another
+ * thread loads has to wait for the complete tables. All callers get the
+ * result of the one load.
+ */
+static errno_t wintz_load_once()
+{
+	std::call_once(wintz_once, [] { wintz_load_err = wintz_load_tables(); });
+	return wintz_load_err;
 }
 
 namespace gromox {
