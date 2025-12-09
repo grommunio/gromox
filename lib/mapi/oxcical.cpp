@@ -3751,8 +3751,8 @@ static bool oxcical_export_rrule(const ical_component *ptz_component,
 				piline->append_value("BYMONTHDAY", "-1");
 			else
 				piline->append_value("BYMONTHDAY", std::to_string(apr->recur_pat.pts.dayofmonth));
-			ical_get_itime_from_yearday(1601, apr->recur_pat.firstdatetime / 1440 + 1, &itime);
-			piline->append_value("BYMONTH", std::to_string(itime.month));
+			piline->append_value("BYMONTH", std::to_string(
+				ical_firstdatetime_month(apr->recur_pat.firstdatetime)));
 		}
 		break;
 	}
@@ -3780,8 +3780,8 @@ static bool oxcical_export_rrule(const ical_component *ptz_component,
 				piline->append_value("BYSETPOS", "-1");
 			else
 				piline->append_value("BYSETPOS", std::to_string(apr->recur_pat.pts.monthnth.recurnum));
-			ical_get_itime_from_yearday(1601, apr->recur_pat.firstdatetime / 1440 + 1, &itime);
-			piline->append_value("BYMONTH", std::to_string(itime.month));
+			piline->append_value("BYMONTH", std::to_string(
+				ical_firstdatetime_month(apr->recur_pat.firstdatetime)));
 		}
 		break;
 	}

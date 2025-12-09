@@ -1109,6 +1109,78 @@ static int t_yearly_period()
 	return EXIT_SUCCESS;
 }
 
+/* Test that the same month goes into the RRULE of an exported object */
+static int t_yearly_export()
+{
+	char input[] =
+		"BEGIN:VCALENDAR\r\n"
+		"VERSION:2.0\r\n"
+		"PRODID:-//Gromox//utiltest//EN\r\n"
+		"BEGIN:VEVENT\r\n"
+		"UID:two-year-series\r\n"
+		"DTSTAMP:20260909T120000Z\r\n"
+		"SUMMARY:every two years\r\n"
+		"DTSTART:20280601T080000Z\r\n"
+		"DTEND:20280601T090000Z\r\n"
+		"RRULE:FREQ=YEARLY;INTERVAL=2;BYMONTHDAY=1;BYMONTH=6\r\n"
+		"END:VEVENT\r\n"
+		"END:VCALENDAR\r\n";
+	ical ic;
+	if (!ic.load_from_str(std::string(input)))
+		return EXIT_FAILURE;
+	oxcical_converter cvt;
+	cvt.alloc = t_alloc;
+	cvt.get_propids = ee_get_propids;
+	cvt.id2user = [](unsigned int, std::string &) -> ec_error_t { return ecNotFound; };
+	auto mc = cvt.ical_to_mapi_single(ic);
+	if (mc == nullptr) {
+		printf("yearly: import failed\n");
+		return EXIT_FAILURE;
+	}
+
+	/* Move FirstDateTime to 1602-06, as a start in an even year has it */
+	PROPERTY_NAME name = {MNID_ID, PSETID_Appointment, PidLidAppointmentRecur};
+	const PROPNAME_ARRAY names = {1, &name};
+	PROPID_ARRAY ids;
+	if (!ee_get_propids(&names, &ids) || ids.size() != 1)
+		return EXIT_FAILURE;
+	auto tag = PROP_TAG(PT_BINARY, ids[0]);
+	auto bin = mc->proplist.get<const BINARY>(tag);
+	APPOINTMENT_RECUR_PAT apr;
+	EXT_PULL ep;
+	if (bin == nullptr)
+		return EXIT_FAILURE;
+	ep.init(bin->pb, bin->cb, t_alloc, EXT_FLAG_UTF16);
+	if (ep.g_apptrecpat(&apr) != pack_result::ok ||
+	    apr.recur_pat.period != 24) {
+		printf("yearly: imported pattern is not a two-year one\n");
+		return EXIT_FAILURE;
+	}
+	apr.recur_pat.firstdatetime = 516 * 1440;
+	EXT_PUSH push;
+	if (!push.init(nullptr, 0, EXT_FLAG_UTF16) ||
+	    push.p_apptrecpat(apr) != pack_result::ok)
+		return EXIT_FAILURE;
+	BINARY nb;
+	nb.cb = push.m_offset;
+	nb.pb = push.m_udata;
+	if (mc->proplist.set(tag, &nb) != ecSuccess)
+		return EXIT_FAILURE;
+
+	ic = {};
+	std::string out;
+	if (!cvt.mapi_to_ical(*mc, ic) || ic.serialize(out) != ecSuccess) {
+		printf("yearly: export failed\n");
+		return EXIT_FAILURE;
+	}
+	if (out.find("INTERVAL=2") == std::string::npos ||
+	    out.find("BYMONTH=6") == std::string::npos) {
+		printf("yearly: wrong month in %s\n", out.c_str());
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
 static ec_error_t essdn_id2user(unsigned int, std::string &out)
 {
 	out = "sender@example.org";
@@ -1351,7 +1423,7 @@ static int runner()
 		t_cmp_binary, t_cmp_guid, t_cmp_svreid, t_cmp_icaltime,
 		t_wildcard, t_utf8_prefix, t_eidcvt, t_cvidx, t_fwd_notif_rcpt, t_bin2cstr, t_log_escape,
 		t_string, t_midstr, t_unfold, t_time, t_tzdef, t_floating_dt, t_essdn, t_fb_recur,
-		t_yearly_period,
+		t_yearly_period, t_yearly_export,
 		t_res_mvprop, t_srchkey_words, t_array_growth, t_rfc822_years, t_stream_skip,
 	};
 	for (auto f : fct) {
