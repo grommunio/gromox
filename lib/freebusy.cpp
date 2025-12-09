@@ -182,8 +182,8 @@ static bool recurrencepattern_to_rrule(const ical_component *tzcom,
 			rpat.pts.dayofmonth == 31 ? -1 : rpat.pts.dayofmonth));//test what happens if making recurrence with day30/31 (rather than lastday)
 		if (monthly)
 			break;
-		ical_get_itime_from_yearday(1601, rpat.firstdatetime / 1440 + 1, &itime);
-		line.append_value("BYMONTH", fmt::format("{}", itime.month));
+		line.append_value("BYMONTH", fmt::format("{}",
+			ical_firstdatetime_month(rpat.firstdatetime)));
 		break;
 	}
 	case rptMonthNth:
@@ -203,7 +203,8 @@ static bool recurrencepattern_to_rrule(const ical_component *tzcom,
 			pts.monthnth.recurnum == 5 ? -1 : pts.monthnth.recurnum));
 		if (monthly)
 			break;
-		line.append_value("BYMONTH", fmt::format("{}", rpat.firstdatetime));
+		line.append_value("BYMONTH", fmt::format("{}",
+			ical_firstdatetime_month(rpat.firstdatetime)));
 		break;
 	}
 	default:

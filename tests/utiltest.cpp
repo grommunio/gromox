@@ -1051,6 +1051,64 @@ static int t_floating_dt()
 	return EXIT_SUCCESS;
 }
 
+/**
+ * Test a yearly pattern with a period over twelve months. It has its
+ * FirstDateTime past 1601. The month comes from it all the same.
+ */
+static int t_yearly_period()
+{
+	/* 1601-01, 1601-06, 1602-01, 1602-06, 1604-02-29, 1604-03 */
+	static constexpr std::pair<uint32_t, unsigned int> months[] = {
+		{0, 1}, {151, 6}, {365, 1}, {516, 6}, {1154, 2}, {1155, 3},
+	};
+	for (const auto &[days, month] : months) {
+		if (ical_firstdatetime_month(days * 1440) == month)
+			continue;
+		printf("yearly: day %u is not in month %u\n",
+			static_cast<unsigned int>(days), month);
+		return EXIT_FAILURE;
+	}
+
+	/* Every two years on 1 June, from 2028 */
+	static constexpr time_t jun28 = 1843430400, jun30 = 1906502400,
+		jun32 = 1969660800, jun34 = 2032732800,
+		jan28 = 1830297600, jan35 = 2051222400;
+	APPOINTMENT_RECUR_PAT apr;
+	auto &rp = apr.recur_pat;
+	rp.recurfrequency = IDC_RCEV_PAT_ORB_YEARLY;
+	rp.patterntype = rptMonth;
+	rp.period = 24;
+	rp.pts.dayofmonth = 1;
+	rp.firstdatetime = 516 * 1440;
+	rp.endtype = IDC_RCEV_PAT_ERB_NOEND;
+	rp.startdate = rop_util_unix_to_rtime(jun28);
+	apr.starttimeoffset = 480;
+	apr.endtimeoffset = 540;
+	static constexpr time_t h8 = 8 * 3600;
+	auto v = fb_starts(apr, jun28 + h8, jan28, jan35);
+	if (v != std::vector<time_t>{jun28 + h8, jun30 + h8, jun32 + h8,
+	    jun34 + h8}) {
+		printf("yearly: %zu occurrences of a two-year series\n", v.size());
+		return EXIT_FAILURE;
+	}
+
+	/* First Monday of June, every year from 2028 */
+	static constexpr time_t mon28 = 1843776000, mon29 = 1875225600,
+		mon30 = 1906675200, jan31 = 1924992000;
+	rp.patterntype = rptMonthNth;
+	rp.period = 12;
+	rp.pts.monthnth.weekrecur = 1 << 1;
+	rp.pts.monthnth.recurnum = 1;
+	rp.firstdatetime = 151 * 1440;
+	rp.startdate = rop_util_unix_to_rtime(mon28);
+	v = fb_starts(apr, mon28 + h8, jan28, jan31);
+	if (v != std::vector<time_t>{mon28 + h8, mon29 + h8, mon30 + h8}) {
+		printf("yearly: %zu occurrences of a relative series\n", v.size());
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
 static ec_error_t essdn_id2user(unsigned int, std::string &out)
 {
 	out = "sender@example.org";
@@ -1293,6 +1351,7 @@ static int runner()
 		t_cmp_binary, t_cmp_guid, t_cmp_svreid, t_cmp_icaltime,
 		t_wildcard, t_utf8_prefix, t_eidcvt, t_cvidx, t_fwd_notif_rcpt, t_bin2cstr, t_log_escape,
 		t_string, t_midstr, t_unfold, t_time, t_tzdef, t_floating_dt, t_essdn, t_fb_recur,
+		t_yearly_period,
 		t_res_mvprop, t_srchkey_words, t_array_growth, t_rfc822_years, t_stream_skip,
 	};
 	for (auto f : fct) {
