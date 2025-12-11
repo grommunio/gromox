@@ -3518,10 +3518,12 @@ void tContact::genFields(sShape& shape)
 		const auto *addrVal = addrTag ? shape.writes(addrTag) : nullptr;
 		if (!addrVal)
 			continue;
+		/* Writes can invalidate pointers like addrVal */
+		auto addr = addrVal->pvalue;
 		if ((tag = shape.tag(ec.type)) && !shape.writes(tag))
 			shape.write(TAGGED_PROPVAL{tag, deconst("SMTP")});
 		if ((tag = shape.tag(ec.disp)) && !shape.writes(tag))
-			shape.write(TAGGED_PROPVAL{tag, addrVal->pvalue});
+			shape.write(TAGGED_PROPVAL{tag, addr});
 	}
 }
 
