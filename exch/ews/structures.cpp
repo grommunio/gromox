@@ -94,7 +94,7 @@ template<typename T> using PropType	= typename _propType<T>::type;
 template<class C>
 using count_t = decltype(C::count);
 
-static constexpr uint32_t U_DEFAULT = 0, U_ANON = 0xffffffff;
+static constexpr int64_t U_DEFAULT = MEMBER_ID_DEFAULT, U_ANON = MEMBER_ID_ANONYMOUS;
 
 /**
  * @brief     Access contained value, create if empty
@@ -5903,8 +5903,8 @@ decltype(tBasePermission::profileTable) tBasePermission::profileTable = {
  */
 tBasePermission::tBasePermission(const TPROPVAL_ARRAY& props)
 {
-	auto memberId = props.get<const uint32_t>(PR_MEMBER_ID);
-	if (memberId && *memberId == 0) {
+	auto memberId = props.get<const int64_t>(PR_MEMBER_ID);
+	if (memberId && *memberId == U_DEFAULT) {
 		UserId.DistinguishedUser = Enum::Default;
 	} else if (memberId && *memberId == U_ANON) {
 		UserId.DistinguishedUser = Enum::Anonymous;
@@ -5961,8 +5961,8 @@ PERMISSION_DATA tBasePermission::write(uint32_t rights) const
 	uint16_t& count = perm.propvals.count;
 	perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_RIGHTS, EWSContext::construct<uint32_t>(rights)};
 	if (UserId.DistinguishedUser) {
-		const uint32_t *memberId = *UserId.DistinguishedUser == Enum::Anonymous ? &U_ANON : &U_DEFAULT;
-		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_ID, const_cast<uint32_t*>(memberId)};
+		auto memberId = *UserId.DistinguishedUser == Enum::Anonymous ? &U_ANON : &U_DEFAULT;
+		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_ID, deconst(memberId)};
 		return perm;
 	}
 	if (UserId.DisplayName)
