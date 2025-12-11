@@ -680,11 +680,13 @@ static void findpeople_search_contacts(const EWSContext &ctx,
 	eid_t contactsFid(1, PRIVATE_FID_CONTACTS);
 	if (!ctx.plugin().exmdb.load_content_table(dir.c_str(), CP_ACP,
 	    contactsFid, nullptr, TABLE_FLAG_NONOTIFICATIONS, &restriction,
-	    nullptr, &tableId, &rowCount) || rowCount == 0)
+	    nullptr, &tableId, &rowCount))
 		return;
 	auto cl_tbl = HX::make_scope_exit([&]() {
 		ctx.plugin().exmdb.unload_table(dir.c_str(), tableId);
 	});
+	if (rowCount == 0)
+		return;
 
 	static constexpr uint32_t maxResults = 50;
 	std::array<proptag_t, 4> cols = {PR_DISPLAY_NAME, emailTags[0], emailTags[1], emailTags[2]};
