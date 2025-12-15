@@ -413,8 +413,7 @@ tRecurrencePattern get_recurrence_pattern(const RECURRENCE_PATTERN& recur_pat)
 	case rptMonthEnd:
 	case rptHjMonth:
 	case rptHjMonthEnd: {
-		ical_get_itime_from_yearday(1601,
-			recur_pat.firstdatetime / 1440 + 1, &itime);
+		itime.month = ical_firstdatetime_month(recur_pat.firstdatetime);
 		if (recur_pat.period % 12 != 0) {
 			if (recur_pat.slidingflag)
 				return tMonthlyRegeneratingPattern(recur_pat.period);
@@ -428,8 +427,7 @@ tRecurrencePattern get_recurrence_pattern(const RECURRENCE_PATTERN& recur_pat)
 	}
 	case rptMonthNth:
 	case rptHjMonthNth: {
-		ical_get_itime_from_yearday(1601,
-			recur_pat.firstdatetime / 1440 + 1, &itime);
+		itime.month = ical_firstdatetime_month(recur_pat.firstdatetime);
 		daysofweek_to_str(recur_pat.pts.weekrecur, daysofweek);
 		Enum::DayOfWeekIndexType dayofweekindex(static_cast<uint8_t>(
 			recur_pat.pts.monthnth.recurnum - 1));

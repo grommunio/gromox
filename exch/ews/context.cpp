@@ -539,11 +539,7 @@ static void walk_occdates_month(const APPOINTMENT_RECUR_PAT &apr,
 	int year = tm.tm_year + 1900, month = tm.tm_mon + 1;
 	if (rp.period % 12 == 0) {
 		/* yearly: the month is in FirstDateTime (MS-OXOCAL) */
-		ical_time it;
-		ical_get_itime_from_yearday(1601,
-			rp.firstdatetime / 1440 + 1, &it);
-		if (it.month >= 1 && it.month <= 12)
-			month = it.month;
+		month = ical_firstdatetime_month(rp.firstdatetime);
 	}
 
 	for (uint32_t raw = 0; raw < count; month += rp.period) {
