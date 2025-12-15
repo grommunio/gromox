@@ -7473,8 +7473,11 @@ void EWSContext::toContent(const std::string &dir, tCalendarItem &item,
 	if (item.ReminderMinutesBeforeStart)
 		reminderdelta = item.ReminderMinutesBeforeStart.value();
 	shape.write(NtReminderDelta, TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(reminderdelta)});
+	/* Signed: an unsigned difference would wrap by 2^32 seconds */
+	time_t signalTime = startTime +
+		(startOffset - static_cast<int64_t>(reminderdelta)) * 60;
 	shape.write(NtReminderSignalTime, TAGGED_PROPVAL{PT_SYSTIME, construct<uint64_t>(
-		rop_util_unix_to_nttime(startTime + (startOffset - reminderdelta) * 60))});
+		rop_util_unix_to_nttime(signalTime))});
 
 	shape.write(NtPrivate, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint8_t>(
 		item.Sensitivity && item.Sensitivity->index() >= 2 ? 1 : 0)});
