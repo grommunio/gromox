@@ -339,7 +339,7 @@ void calc_enddate(RECURRENCE_PATTERN &recur_pat, tm* tmp_tm)
 				if (gmtime_r(&enddate, tmp_tm) == nullptr)
 					throw EWSError::CalendarInvalidRecurrence(E3264);
 				if (recur_pat.pts.monthnth.recurnum == 5 &&
-				  (1 << (tmp_tm->tm_wday - j) % 7) & recur_pat.pts.monthnth.weekrecur)
+				  (1 << (tmp_tm->tm_wday - j + 7) % 7) & recur_pat.pts.monthnth.weekrecur)
 					enddate -= j * 86400;
 				else if (recur_pat.pts.monthnth.recurnum != 5 &&
 				       (1 << (tmp_tm->tm_wday + j) % 7) & recur_pat.pts.monthnth.weekrecur)
