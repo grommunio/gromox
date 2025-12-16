@@ -4190,7 +4190,7 @@ void process(mSetUserOofSettingsRequest &&request, XMLElement *response, const E
 
 	ctx.normalize(request.Mailbox);
 	if (strcasecmp(request.Mailbox.Address.c_str(), ctx.auth_info().username)) {
-		mGetUserOofSettingsResponse data;
+		mSetUserOofSettingsResponse data;
 		data.ResponseMessage = mResponseMessageType(EWSError::AccessDenied(E3012));
 		data.serialize(response);
 		return;
