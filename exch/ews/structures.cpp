@@ -24,6 +24,7 @@
 #include <gromox/ical.hpp>
 #include <gromox/mapi_types.hpp>
 #include <gromox/mysql_adaptor.hpp>
+#include <gromox/namedtags.hpp>
 #include <gromox/oxcmail.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
@@ -31,7 +32,6 @@
 #include <gromox/usercvt.hpp>
 #include "ews.hpp"
 #include "structures.hpp"
-#include "namedtags.hpp"
 
 using namespace gromox::EWS;
 using namespace gromox::EWS::Exceptions;

@@ -24,6 +24,7 @@
 #include <gromox/mapi_types.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/mysql_adaptor.hpp>
+#include <gromox/namedtags.hpp>
 #include <gromox/oxcmail.hpp>
 #include <gromox/pcl.hpp>
 #include <gromox/rop_util.hpp>
@@ -33,7 +34,6 @@
 #include "exceptions.hpp"
 #include "ews.hpp"
 #include "exceptions.hpp"
-#include "namedtags.hpp"
 #include "structures.hpp"
 #include "../bounce_exch.cpp"
 

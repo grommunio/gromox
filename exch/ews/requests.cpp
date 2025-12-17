@@ -24,12 +24,12 @@
 #include <gromox/mapitags.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/mysql_adaptor.hpp>
+#include <gromox/namedtags.hpp>
 #include <gromox/propval.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/usercvt.hpp>
 #include <gromox/util.hpp>
 #include "exceptions.hpp"
-#include "namedtags.hpp"
 #include "requests.hpp"
 
 DECLARE_HPM_API(gromox::EWS, extern);
