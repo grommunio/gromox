@@ -75,34 +75,11 @@ static constexpr cfg_directive gromox_cfg_defaults[] = {
 	CFG_TABLE_END,
 };
 
-/* JWT/JWK base64url is unpadded and must have zero unused trailing bits. */
-static std::string b64url_decode(std::string s)
-{
-	if (s.empty() || s.size() % 4 == 1)
-		return {};
-	static constexpr char alphabet[] =
-		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-	unsigned int last = 0;
-	for (unsigned char c : s) {
-		auto p = c != '\0' ? strchr(alphabet, c) : nullptr;
-		if (p == nullptr)
-			return {};
-		last = p - alphabet;
-	}
-	if ((s.size() % 4 == 2 && (last & 15) != 0) ||
-	    (s.size() % 4 == 3 && (last & 3) != 0))
-		return {};
-	std::replace(s.begin(), s.end(), '-', '+');
-	std::replace(s.begin(), s.end(), '_', '/');
-	s.insert(s.size(), (4 - s.size() % 4) % 4, '=');
-	return base64_decode(std::move(s));
-}
-
 static std::unique_ptr<EVP_PKEY, sslfree>
 rsa_pkey_from_jwk(const std::string &n_b64url, const std::string &e_b64url)
 {
-	auto n_bin = b64url_decode(n_b64url);
-	auto e_bin = b64url_decode(e_b64url);
+	auto n_bin = base64url_decode(n_b64url);
+	auto e_bin = base64url_decode(e_b64url);
 	if (n_bin.size() < 256 || n_bin.size() > 1024 ||
 	    e_bin.empty() || e_bin.size() > 8 || n_bin[0] == '\0' || e_bin[0] == '\0')
 		return nullptr;
@@ -339,9 +316,9 @@ bool oidc_verify_jwt(const std::string &token, std::string &username,
 		return false;
 	}
 	std::string_view signed_msg(token.data(), p2);
-	auto header_json = b64url_decode(token.substr(0, p1));
-	auto payload_json = b64url_decode(token.substr(p1 + 1, p2 - p1 - 1));
-	auto sig_bin = b64url_decode(token.substr(p2 + 1));
+	auto header_json = base64url_decode(token.substr(0, p1));
+	auto payload_json = base64url_decode(token.substr(p1 + 1, p2 - p1 - 1));
+	auto sig_bin = base64url_decode(token.substr(p2 + 1));
 	if (header_json.empty() || payload_json.empty() || sig_bin.empty()) {
 		errstr = "JWT base64url decoding failed";
 		return false;

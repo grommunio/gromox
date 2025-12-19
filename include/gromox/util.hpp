@@ -154,6 +154,8 @@ extern GX_EXPORT std::string resource_parse_stcode_line(const char *);
 extern GX_EXPORT void startup_banner(const char *);
 extern GX_EXPORT std::string base64_encode(std::string_view);
 extern GX_EXPORT std::string base64_decode(std::string_view);
+extern GX_EXPORT std::string base64url_encode(std::string_view);
+extern GX_EXPORT std::string base64url_decode(std::string_view);
 extern GX_EXPORT std::string sss_obf_reverse(std::string_view);
 
 /* _xlen - exact length (chars); _len - allocation size, i.e. \0-terminated */

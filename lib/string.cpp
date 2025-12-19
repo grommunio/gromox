@@ -1108,6 +1108,47 @@ std::string base64_decode(std::string_view x)
 	return out;
 }
 
+/**
+ * Encode to base64url without padding (RFC 4648 §5, RFC 7515).
+ */
+std::string base64url_encode(std::string_view x)
+{
+	auto out = base64_encode(x);
+	out.erase(std::find(out.begin(), out.end(), '='), out.end());
+	std::replace(out.begin(), out.end(), '+', '-');
+	std::replace(out.begin(), out.end(), '/', '_');
+	return out;
+}
+
+/**
+ * Decode unpadded base64url. Padding, characters outside the alphabet and
+ * nonzero unused trailing bits are rejected.
+ *
+ * Returns the empty string on error.
+ */
+std::string base64url_decode(std::string_view x)
+{
+	if (x.empty() || x.size() % 4 == 1)
+		return {};
+	static constexpr char alphabet[] =
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+	unsigned int last = 0;
+	for (unsigned char c : x) {
+		auto p = c != '\0' ? strchr(alphabet, c) : nullptr;
+		if (p == nullptr)
+			return {};
+		last = p - alphabet;
+	}
+	if ((x.size() % 4 == 2 && (last & 15) != 0) ||
+	    (x.size() % 4 == 3 && (last & 3) != 0))
+		return {};
+	std::string s(x);
+	std::replace(s.begin(), s.end(), '-', '+');
+	std::replace(s.begin(), s.end(), '_', '/');
+	s.insert(s.size(), (4 - s.size() % 4) % 4, '=');
+	return base64_decode(s);
+}
+
 static std::string dom2idna(std::string_view dom)
 {
 	std::string idn, part;
