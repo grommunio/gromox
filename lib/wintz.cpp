@@ -11,7 +11,10 @@
 #include <utility>
 #include <unordered_map>
 #include <gromox/archive.hpp>
+#include <gromox/ext_buffer.hpp>
 #include <gromox/fileio.h>
+#include <gromox/mapi_types.hpp>
+#include <gromox/mapidefs.h>
 #include <gromox/paths.h>
 #include <gromox/util.hpp>
 #include <libHX/io.h>
@@ -184,6 +187,26 @@ const std::string_view *ianatz_to_tzdef(const char *izone)
 	if (wi == iana_to_wzone.end())
 		return nullptr;
 	return wintz_to_tzdef(wi->second.c_str());
+}
+
+/**
+ * Look up a time zone definition blob by IANA name, then by Windows name.
+ */
+const std::string_view *lookup_tz_get_sv(const char *name)
+{
+	auto sv = ianatz_to_tzdef(name);
+	return sv != nullptr ? sv : wintz_to_tzdef(name);
+}
+
+std::optional<TZDEF> lookup_tz_get_tzdef(const char *name)
+{
+	auto sv = lookup_tz_get_sv(name);
+	return sv != nullptr ? EXT_PULL::bin_to_tzdef(*sv) : std::nullopt;
+}
+
+std::optional<TZDEF> binary_to_tzdef(const BINARY *sv)
+{
+	return sv != nullptr ? EXT_PULL::bin_to_tzdef(*sv) : std::nullopt;
 }
 
 }
