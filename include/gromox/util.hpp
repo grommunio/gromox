@@ -57,6 +57,7 @@ struct GX_EXPORT alloc_context {
 extern GX_EXPORT bool utf8_valid(const char *str);
 extern GX_EXPORT BOOL utf8_truncate(char *str, int length);
 extern GX_EXPORT void utf8_filter(char *string);
+extern GX_EXPORT void utf8_sanitize_codepoints(std::string &);
 extern GX_EXPORT std::string uchar_to_utf8(char32_t);
 extern GX_EXPORT const char *replace_iconv_charset(const char *charset);
 extern GX_EXPORT BOOL string_mb_to_utf8(const char *charset, const char *in_string, char *out_string, size_t out_len);

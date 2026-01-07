@@ -1667,3 +1667,41 @@ uint32_t eight_LE_hexchars_to_int(const char *in)
 	char buf[9] = {in[6], in[7], in[4], in[5], in[2], in[3], in[0], in[1], 0};
 	return strtoul(buf, nullptr, 16);
 }
+
+/**
+ * Sanitize decoded UTF-8 codepoints.
+ *
+ * This function complements utf8_filter (which handles structural byte
+ * validation) by rejecting codepoints that are structurally valid UTF-8 but
+ * semantically illegal in XML, such as overlong encodings, surrogates, and
+ * non-characters.
+ */
+void utf8_sanitize_codepoints(std::string &s)
+{
+	auto p = reinterpret_cast<unsigned char *>(s.data());
+	auto end = p + s.size();
+	while (p < end) {
+		if (*p < 0x80) {
+			++p;
+			continue;
+		}
+		unsigned int n = (*p & 0xE0) == 0xC0 ? 2 :
+		                 (*p & 0xF0) == 0xE0 ? 3 :
+		                 (*p & 0xF8) == 0xF0 ? 4 : 1;
+		if (n == 1 || p + n > end) {
+			*p++ = '?';
+			continue;
+		}
+		bool bad = (n == 2 && *p <= 0xC1) ||
+		           (n == 3 && *p == 0xE0 && p[1] < 0xA0) ||
+		           (n == 3 && *p == 0xED && p[1] >= 0xA0) ||
+		           (n == 3 && *p == 0xEF && p[1] == 0xBF &&
+		            p[2] >= 0xBE) ||
+		           (n == 4 && *p == 0xF0 && p[1] < 0x90) ||
+		           (n == 4 && (*p > 0xF4 ||
+		            (*p == 0xF4 && p[1] >= 0x90)));
+		if (bad)
+			memset(p, '?', n);
+		p += n;
+	}
+}

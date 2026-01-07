@@ -22,8 +22,6 @@
 #include "exceptions.hpp"
 #include "structures.hpp"
 
-extern void utf8_sanitize_codepoints(std::string &);
-
 namespace gromox::EWS::Serialization {
 
 using SetterFunc = const std::function<void(const char*)>&;
