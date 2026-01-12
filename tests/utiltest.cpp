@@ -986,6 +986,49 @@ static int t_fb_recur()
 	return EXIT_SUCCESS;
 }
 
+static int t_fb_merged()
+{
+	/* Six slots of 30 minutes; any other state covers working elsewhere */
+	static constexpr time_t t0 = 1793577600, slot = 1800;
+	static constexpr struct {
+		int from, to;
+		uint32_t status;
+	} rows[] = {
+		{0, 6, olWorkingElsewhere}, {1, 2, olTentative}, {2, 3, olBusy},
+		{3, 4, olOutOfOffice}, {3, 4, olBusy}, {4, 5, olFree},
+	};
+	std::vector<freebusy_event> events;
+	for (const auto &r : rows) {
+		auto &ev = events.emplace_back();
+		ev.start_time  = t0 + r.from * slot;
+		ev.end_time    = t0 + r.to * slot;
+		ev.busy_status = r.status;
+	}
+	auto v = fb_merged_view(events, t0, t0 + 6 * slot, slot, true);
+	if (v != "412344") {
+		printf("fb_merged: have %s, want 412344\n", v.c_str());
+		return EXIT_FAILURE;
+	}
+	/* The default is the view of EWS, where that state counts as free */
+	v = fb_merged_view(events, t0, t0 + 6 * slot, slot);
+	if (v != "012300") {
+		printf("fb_merged: have %s, want 012300\n", v.c_str());
+		return EXIT_FAILURE;
+	}
+	std::reverse(events.begin(), events.end());
+	v = fb_merged_view(events, t0, t0 + 6 * slot, slot);
+	if (v != "012300") {
+		printf("fb_merged: order of events matters (%s)\n", v.c_str());
+		return EXIT_FAILURE;
+	}
+	v = fb_merged_view(events, t0, t0 + 6 * slot, slot, true);
+	if (v != "412344") {
+		printf("fb_merged: order of events matters (%s)\n", v.c_str());
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
 static alloc_context t_alloc_mgr;
 static void *t_alloc(size_t z) { return t_alloc_mgr.alloc(z); }
 
@@ -1423,7 +1466,7 @@ static int runner()
 		t_cmp_binary, t_cmp_guid, t_cmp_svreid, t_cmp_icaltime,
 		t_wildcard, t_utf8_prefix, t_eidcvt, t_cvidx, t_fwd_notif_rcpt, t_bin2cstr, t_log_escape,
 		t_string, t_midstr, t_unfold, t_time, t_tzdef, t_floating_dt, t_essdn, t_fb_recur,
-		t_yearly_period, t_yearly_export,
+		t_fb_merged, t_yearly_period, t_yearly_export,
 		t_res_mvprop, t_srchkey_words, t_array_growth, t_rfc822_years, t_stream_skip,
 	};
 	for (auto f : fct) {
