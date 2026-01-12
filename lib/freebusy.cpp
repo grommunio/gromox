@@ -781,3 +781,39 @@ ec_error_t get_freebusy(const char *username, const char *dir, const char *org,
 
 	return ecSuccess;
 }
+
+/**
+ * Compute the merged free/busy view: one digit per interval from the
+ * window start, 0 free, 1 tentative, 2 busy, 3 out of office. Where
+ * events overlap, the stronger state wins.
+ *
+ * @elsewhere_digit: emit 4 for working elsewhere, which ranks between
+ * free and tentative. Without it, such time counts as free (EWS).
+ */
+std::string gromox::fb_merged_view(const std::vector<freebusy_event> &events,
+    time_t start, time_t end, time_t step, bool elsewhere_digit)
+{
+	/* Order the digits by the strength of their state: 0, 4, 1, 2, 3 */
+	static constexpr auto rank = [](char c) {
+		return c == '4' ? 1 : c == '0' ? 0 : c - '0' + 1;
+	};
+	std::string merged((end - start + step - 1) / step, '0');
+	for (const auto &ev : events) {
+		char c = ev.busy_status == olTentative ? '1' :
+		         ev.busy_status == olBusy ? '2' :
+		         ev.busy_status == olOutOfOffice ? '3' :
+		         ev.busy_status == olWorkingElsewhere &&
+		         elsewhere_digit ? '4' : '0';
+		if (c == '0' || ev.end_time <= ev.start_time ||
+		    ev.end_time <= start || ev.start_time >= end)
+			continue;
+		size_t first = std::max(ev.start_time, start) - start;
+		size_t last = std::min(ev.end_time, end) - start;
+		first /= step;
+		last = (last + step - 1) / step;
+		for (auto i = first; i < last; ++i)
+			if (rank(c) > rank(merged[i]))
+				merged[i] = c;
+	}
+	return merged;
+}
