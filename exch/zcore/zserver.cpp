@@ -1223,7 +1223,7 @@ ec_error_t zs_resolvename(GUID hsession,
 		std::string idn_deco = gx_utf8_to_punycode(pstring);
 		pstring = idn_deco.c_str();
 		std::vector<ab_tree::minid> temp_list;
-		if (!ab_tree_resolvename(pbase.get(), pstring, temp_list))
+		if (!ab_tree::resolvename(*pbase, pstring, temp_list))
 			return ecError;
 		switch (temp_list.size()) {
 		case 0:

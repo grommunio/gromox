@@ -345,60 +345,6 @@ std::optional<tSerializableTimeZone> timezone_from_context(const EWSContext& ctx
 	return tSerializableTimeZone(minutes);
 }
 
-/* Copied straight outta zcore/ab_tree.cpp */
-static bool ab_tree_resolve_node(const ab_tree::ab_node &node, const char *needle)
-{
-	using ab_tree::userinfo;
-	std::string dn = node.displayname();
-	if (strcasestr(dn.c_str(), needle) != nullptr)
-		return true;
-	if (node.dn(dn) && strcasecmp(dn.c_str(), needle) == 0)
-		return true;
-
-	switch (node.type()) {
-	case ab_tree::abnode_type::user: {
-		auto s = node.user_info(userinfo::mail_address);
-		if (s != nullptr && strcasestr(s, needle) != nullptr)
-			return true;
-		for (const auto &a : node.aliases())
-			if (strcasestr(a.c_str(), needle) != nullptr)
-				return true;
-		for (auto info : {userinfo::nick_name, userinfo::job_title,
-		     userinfo::comment, userinfo::mobile_tel,
-		     userinfo::business_tel, userinfo::home_address}) {
-			s = node.user_info(info);
-			if (s != nullptr && strcasestr(s, needle) != nullptr)
-				return true;
-		}
-		break;
-	}
-	case ab_tree::abnode_type::mlist:
-		node.mlist_info(&dn, nullptr, nullptr);
-		if (strcasestr(dn.c_str(), needle) != nullptr)
-			return true;
-		break;
-	default:
-		break;
-	}
-	return false;
-}
-
-static bool ab_tree_resolvename(const ab_tree::ab_base &base, const char *needle,
-    std::vector<ab_tree::minid> &result) try
-{
-	result.clear();
-	for (auto it = base.ubegin(); it != base.uend(); ++it) {
-		ab_tree::ab_node node(it);
-		if (node.hidden() & AB_HIDE_RESOLVE ||
-		    !ab_tree_resolve_node(node, needle))
-			continue;
-		result.emplace_back(*it);
-	}
-	return true;
-} catch (const std::bad_alloc &) {
-	return false;
-}
-
 static std::string extract_domain(const char *address)
 {
 	if (address == nullptr)
@@ -775,7 +721,7 @@ void process(mFindPeopleRequest &&request, XMLElement *response, const EWSContex
 	try {
 		uint32_t domId = ctx.getAccountId(domain, true);
 		auto base = ab_tree::AB.get(-static_cast<int32_t>(domId));
-		if (base && ab_tree_resolvename(*base, request.QueryString.c_str(), results)) {
+		if (base && ab_tree::resolvename(*base, request.QueryString.c_str(), results)) {
 			for (auto mid : results) {
 				ab_tree::ab_node node(base.get(), mid);
 				tPersona persona;
@@ -4568,7 +4514,7 @@ void process(mResolveNamesRequest &&request, XMLElement *response, const EWSCont
 	uint32_t domId = ctx.getAccountId(domain, true);
 	auto base = ab_tree::AB.get(-static_cast<int32_t>(domId));
 	if (base)
-		ab_tree_resolvename(*base, request.UnresolvedEntry.c_str(), results);
+		ab_tree::resolvename(*base, request.UnresolvedEntry.c_str(), results);
 	if (base && results.size() > 0) {
 		auto &msg = data.ResponseMessages.emplace_back();
 		auto &resolutionSet = msg.ResolutionSet.emplace();
