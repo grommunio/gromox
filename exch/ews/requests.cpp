@@ -994,7 +994,7 @@ void process(mAddDelegateRequest &&request, XMLElement *response, const EWSConte
 		throw EWSError::InternalServerError(E3316);
 	std::unordered_set<std::string> existing(delegate_list.begin(), delegate_list.end());
 
-	auto actor = get_auth_info(ctx.context_id()).username;
+	auto actor = ctx.actor();
 	auto mailbox = ctx.auth_info().username;
 	bool changed = false;
 
@@ -1054,7 +1054,7 @@ void process(mRemoveDelegateRequest &&request, XMLElement *response, const EWSCo
 	if (!ctx.plugin().exmdb.read_delegates(dir.c_str(), 0, &delegate_list))
 		throw EWSError::InternalServerError(E3318);
 
-	auto actor = get_auth_info(ctx.context_id()).username;
+	auto actor = ctx.actor();
 	auto mailbox = ctx.auth_info().username;
 	bool changed = false;
 
@@ -1113,7 +1113,7 @@ void process(mUpdateDelegateRequest &&request, XMLElement *response, const EWSCo
 		throw EWSError::InternalServerError(E3320);
 	std::unordered_set<std::string> existing(delegate_list.begin(), delegate_list.end());
 
-	auto actor = get_auth_info(ctx.context_id()).username;
+	auto actor = ctx.actor();
 	auto mailbox = ctx.auth_info().username;
 	bool changed = false;
 
@@ -4416,7 +4416,7 @@ void process(mGetItemRequest &&request, XMLElement *response, const EWSContext &
 	/* Like Exchange, unlike FindItem */
 	if (request.ItemShape.BaseShape.index() >= 1)
 		shape.special |= sShape::Attendees;
-	auto actor = get_auth_info(ctx.context_id()).username;
+	auto actor = ctx.actor();
 	uint32_t max_get = ctx.plugin().max_get_items, gotten = 0;
 
 	for (const auto &id : request.ItemIds) try {
@@ -4786,7 +4786,7 @@ void process(mUpdateFolderRequest &&request, XMLElement *response, const EWSCont
 	sShape idOnly((tFolderResponseShape()));
 	idOnly.add(PR_DISPLAY_NAME);
 
-	auto actor = get_auth_info(ctx.context_id()).username;
+	auto actor = ctx.actor();
 
 	for (const auto &change : request.FolderChanges) try {
 		sFolderSpec folder = ctx.resolveFolder(change.folderId);

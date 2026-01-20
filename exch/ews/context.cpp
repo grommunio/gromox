@@ -901,11 +901,11 @@ std::optional<sRecurrenceFrame> make_recurrence_frame(const SOAP::Envelope &req,
 
 EWSContext::EWSContext(detail::ContextKey id, const HTTP_AUTH_INFO &ai,
     const char *data, uint64_t length, EWSPlugin &p) :
-	m_ctx_id(id), m_orig(*get_request(id)), m_auth_info(ai),
+	m_ctx_id(id), m_auth_info(ai), m_actor(ai.username),
 	m_request(data, length), m_response(p.server_version()), m_plugin(p),
 	m_created(tp_now()),
 	m_recurrence_frame(make_recurrence_frame(m_request,
-	                   m_orig.f_user_agent))
+	                   get_request(id)->f_user_agent))
 {
 	tinyxml2::XMLElement *imp = nullptr;
 	if (m_request.header && (imp = m_request.header->FirstChildElement("ExchangeImpersonation")) &&
@@ -5642,7 +5642,7 @@ void EWSContext::send(const std::string &dir, uint64_t log_msg_id,
 		return nullptr;
 	};
 
-	auto actor = get_auth_info(m_ctx_id).username;
+	auto actor = m_actor;
 	auto subject = content.proplist.get<const char>(PR_SUBJECT);
 
 	auto representing = get_smtp_address(

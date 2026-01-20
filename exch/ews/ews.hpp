@@ -420,6 +420,11 @@ class EWSContext {
 
 	inline detail::ContextKey context_id() const { return m_ctx_id; }
 	inline const HTTP_AUTH_INFO& auth_info() const {return m_auth_info;}
+	/*
+	 * Return the authenticated user. auth_info() names the impersonated
+	 * one.
+	 */
+	inline const char *actor() const { return m_actor; }
 	inline const EWSPlugin& plugin() const {return m_plugin;}
 	inline const SOAP::Envelope& request() const {return m_request;}
 	inline SOAP::Envelope& response() {return m_response;}
@@ -530,8 +535,8 @@ private:
 	http_status m_code = http_status::ok;
 	State m_state = S_DEFAULT;
 	bool m_log = false;
-	HTTP_REQUEST& m_orig;
 	HTTP_AUTH_INFO m_auth_info{};
+	const char *m_actor = nullptr;
 	SOAP::Envelope m_request;
 	SOAP::Envelope m_response;
 	EWSPlugin& m_plugin;
