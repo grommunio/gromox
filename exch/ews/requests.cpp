@@ -44,16 +44,10 @@ using namespace tinyxml2;
 ///////////////////////////////////////////////////////////////////////////////
 //Helper functions
 
-namespace {
-
-static constexpr uint32_t fbRights = frightsFreeBusySimple | frightsFreeBusyDetailed;
-/* Rights that let a reader read some properties of the items in a folder */
-static constexpr uint32_t itemReadRights = frightsReadAny | fbRights;
-
 /**
  * @brief      Returns whether a folder is a calendar folder
  */
-static bool isCalendar(const EWSContext &ctx, const std::string &dir,
+bool isCalendar(const EWSContext &ctx, const std::string &dir,
     uint64_t fid)
 {
 	static constexpr proptag_t tags[] = {PR_CONTAINER_CLASS};
@@ -70,7 +64,7 @@ static bool isCalendar(const EWSContext &ctx, const std::string &dir,
  * both on every folder, so with it the rights are returned unchanged and
  * the folder class is not looked up.
  */
-static uint32_t itemRights(const EWSContext &ctx, const std::string &dir,
+uint32_t itemRights(const EWSContext &ctx, const std::string &dir,
     uint64_t fid)
 {
 	auto rights = ctx.permissions(dir, fid);
@@ -143,7 +137,7 @@ static RESTRICTION copyLeaf(const RESTRICTION &r)
  * Private items have PR_SENSITIVITY set to SENSITIVITY_PRIVATE, public
  * items are all others.
  */
-static RESTRICTION *matchPrivate(bool priv)
+RESTRICTION *matchPrivate(bool priv)
 {
 	auto eq = EWSContext::construct<RESTRICTION_PROPERTY>();
 	eq->relop = priv ? relop::eq : relop::ne;
@@ -170,7 +164,7 @@ static RESTRICTION *matchPrivate(bool priv)
  *   property ID 0, which matches no item, unless the reader may read
  *   every property of every item. EWS builds no such nodes.
  */
-static void limitRestriction(const sShape &shape, RESTRICTION &r)
+void limitRestriction(const sShape &shape, RESTRICTION &r)
 {
 	switch (r.rt) {
 	case mapi_rtype::r_and:
@@ -235,7 +229,7 @@ static void limitRestriction(const sShape &shape, RESTRICTION &r)
  *
  * @return     Whether private items need a table of their own
  */
-static bool limitQuery(const sShape &shape, RESTRICTION *&res,
+bool limitQuery(const sShape &shape, RESTRICTION *&res,
     SORTORDER_SET *&sort, SORTORDER_SET *&privSort)
 {
 	privSort = nullptr;
@@ -261,6 +255,8 @@ static bool limitQuery(const sShape &shape, RESTRICTION *&res,
 	privSort = priv->count > 0 ? priv : nullptr;
 	return true;
 }
+
+namespace {
 
 /**
  * @brief      Encode hex string
@@ -508,7 +504,7 @@ void process(mConvertIdRequest &&request, XMLElement *response, EWSContext &ctx)
  * the exact same history that g-web webapp already builds, it just never gets
  * contributed to by non-gweb send actions.
  */
-static void findpeople_search_recipient_history(const EWSContext &ctx,
+void findpeople_search_recipient_history(const EWSContext &ctx,
     const std::string &query, std::vector<tPersona> &out) try
 {
 	const char *user = znul(ctx.auth_info().username);
@@ -585,7 +581,7 @@ static void findpeople_search_recipient_history(const EWSContext &ctx,
  * substring, using the same restriction as g-web's own ResolveNamesModule::
  * searchContactsFolders()/getAmbigiousContactRestriction().
  */
-static void findpeople_search_contacts(const EWSContext &ctx,
+void findpeople_search_contacts(const EWSContext &ctx,
     const std::string &query, std::vector<tPersona> &out) try
 {
 	if (query.empty())
@@ -2535,57 +2531,17 @@ constexpr eid_t rules_inbox(1, PRIVATE_FID_INBOX);
 const PROPERTY_NAME NtFlagRequest = {MNID_ID, PSETID_Common, PidLidFlagRequest};
 const PROPERTY_NAME NtRuleTemplate = {MNID_STRING, PSETID_Gromox, 0, deconst("ews_rule_template")};
 
-/**
- * @brief      Rows of the Inbox rules table that EWS manages
- *
- * Same selection as grommunio-web: PR_RULE_PROVIDER starting with
- * "RuleOrganizer". Delegate, out-of-office and import rules are left out.
- */
-struct rule_row {
-	uint64_t id = 0;
-	uint32_t seq = 0, state = 0;
-	TPROPVAL_ARRAY *props = nullptr;
-};
+}
 
-/**
- * @brief      Mailbox services for the rule mapper
- */
-class RulesEnv final : public Rules::Env {
-	public:
-	RulesEnv(const EWSContext &c, const std::string &d, const std::string &u) :
-		ctx(c), exmdb(c.plugin().exmdb), dir(d), user(u)
-	{}
+uint16_t RulesEnv::keywords_propid(bool create)
+{
+	return named(NtCategories, create);
+}
 
-	void *alloc(size_t z) override { return EWSContext::alloc(z); }
-
-	uint16_t keywords_propid(bool create) override { return named(NtCategories, create); }
-	uint16_t flagrequest_propid(bool create) override { return named(NtFlagRequest, create); }
-
-	const char *resolve_folder(const Rules::FolderRef &, MOVECOPY_ACTION &) override;
-	const char *deleted_items(MOVECOPY_ACTION &) override;
-	const char *resolve_template(const Rules::ItemRef &, REPLY_ACTION &) override;
-	const char *resolve_address(Rules::Address &) override;
-	bool folder_ref(const MOVECOPY_ACTION &, Rules::FolderRef &, bool &) override;
-	bool template_ref(const REPLY_ACTION &, Rules::ItemRef &) override;
-	bool essdn_to_smtp(const char *, std::string &) override;
-	void rollback();
-
-	std::vector<eid_t> created_templates;
-
-	private:
-	uint16_t named(const PROPERTY_NAME &name, bool create)
-	{
-		try {
-			return ctx.getNamedPropId(dir, name, create);
-		} catch (const std::exception &) {
-			return 0;
-		}
-	}
-
-	const EWSContext &ctx;
-	const EWSPlugin::_exmdb &exmdb;
-	std::string dir, user;
-};
+uint16_t RulesEnv::flagrequest_propid(bool create)
+{
+	return named(NtFlagRequest, create);
+}
 
 const char *RulesEnv::resolve_folder(const Rules::FolderRef &f, MOVECOPY_ACTION &mc) try
 {
@@ -2847,7 +2803,7 @@ std::vector<eid_t> find_rule_blobs(const EWSContext &ctx, const std::string &dir
 /**
  * @brief      Load the visible rules of the Inbox, in execution order
  */
-std::vector<rule_row> load_rules(const EWSContext &ctx, const std::string &dir, bool all = false)
+std::vector<rule_row> load_rules(const EWSContext &ctx, const std::string &dir, bool all)
 {
 	auto &exmdb = ctx.plugin().exmdb;
 	uint32_t table_id = 0, count = 0;
@@ -2876,8 +2832,6 @@ std::vector<rule_row> load_rules(const EWSContext &ctx, const std::string &dir, 
 		return a.seq != b.seq ? a.seq < b.seq : eid_t(a.id).gcv() < eid_t(b.id).gcv();
 	});
 	return rows;
-}
-
 }
 
 /**

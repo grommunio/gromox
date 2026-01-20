@@ -71,4 +71,73 @@ EWSFUNC(mUpdateUserConfigurationRequest);
 
 #undef EWSFUNC
 
+static constexpr uint32_t fbRights = frightsFreeBusySimple | frightsFreeBusyDetailed;
+/* Rights that let a reader read some properties of the items in a folder */
+static constexpr uint32_t itemReadRights = frightsReadAny | fbRights;
+
+extern bool isCalendar(const EWSContext &, const std::string &dir, uint64_t fid);
+extern uint32_t itemRights(const EWSContext &, const std::string &dir, uint64_t fid);
+extern RESTRICTION *matchPrivate(bool priv);
+extern void limitRestriction(const Structures::sShape &, RESTRICTION &);
+extern bool limitQuery(const Structures::sShape &, RESTRICTION *&res, SORTORDER_SET *&sort, SORTORDER_SET *&priv_sort);
+
+extern void findpeople_search_recipient_history(const EWSContext &, const std::string &query, std::vector<Structures::tPersona> &out);
+extern void findpeople_search_contacts(const EWSContext &, const std::string &query, std::vector<Structures::tPersona> &out);
+
+/**
+ * Rows of the Inbox rules table that EWS manages
+ *
+ * Same selection as grommunio-web: PR_RULE_PROVIDER starting with
+ * "RuleOrganizer". Delegate, out-of-office and import rules are left out.
+ */
+struct rule_row {
+	uint64_t id = 0;
+	uint32_t seq = 0, state = 0;
+	TPROPVAL_ARRAY *props = nullptr;
+};
+
+/**
+ * Mailbox services for the rule mapper
+ */
+class RulesEnv final : public Rules::Env {
+	public:
+	RulesEnv(const EWSContext &c, const std::string &d, const std::string &u) :
+		ctx(c), exmdb(c.plugin().exmdb), dir(d), user(u)
+	{}
+
+	void *alloc(size_t z) override { return EWSContext::alloc(z); }
+
+	uint16_t keywords_propid(bool create) override;
+	uint16_t flagrequest_propid(bool create) override;
+
+	const char *resolve_folder(const Rules::FolderRef &, MOVECOPY_ACTION &) override;
+	const char *deleted_items(MOVECOPY_ACTION &) override;
+	const char *resolve_template(const Rules::ItemRef &, REPLY_ACTION &) override;
+	const char *resolve_address(Rules::Address &) override;
+	bool folder_ref(const MOVECOPY_ACTION &, Rules::FolderRef &, bool &) override;
+	bool template_ref(const REPLY_ACTION &, Rules::ItemRef &) override;
+	bool essdn_to_smtp(const char *, std::string &) override;
+	void rollback();
+
+	std::vector<eid_t> created_templates;
+
+	private:
+	uint16_t named(const PROPERTY_NAME &name, bool create)
+	{
+		try {
+			return ctx.getNamedPropId(dir, name, create);
+		} catch (const std::exception &) {
+			return 0;
+		}
+	}
+
+	const EWSContext &ctx;
+	const EWSPlugin::_exmdb &exmdb;
+	std::string dir, user;
+};
+
+extern std::pair<std::string, std::string> rules_mailbox(const EWSContext &, const std::optional<std::string> &smtp);
+extern std::vector<eid_t> find_rule_blobs(const EWSContext &, const std::string &dir);
+extern std::vector<rule_row> load_rules(const EWSContext &, const std::string &dir, bool all = false);
+
 }
