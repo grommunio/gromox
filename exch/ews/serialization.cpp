@@ -72,28 +72,46 @@ XMLError ExplicitConvert<EWS::time_point>::deserialize(const tinyxml2::XMLElemen
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-void sAttachmentId::serialize(XMLElement *xml) const
+/**
+ * Generate serialized string
+ *
+ * Returns a string containing the Id including type marker.
+ */
+std::string sAttachmentId::serializeId() const
 {
-	char buff[128], enc[256];
+	char buff[128];
 	EXT_PUSH ext_push;
 	ext_push.init(buff, 128, 0, nullptr);
 	EXT_TRY(ext_push.p_msg_eid(*this));
 	EXT_TRY(ext_push.p_uint32(attachment_num));
 	EXT_TRY(ext_push.p_int8(tBaseItemId::ID_ATTACHMENT));
-	base64_encode_sized({ext_push.m_cdata, ext_push.m_offset}, enc, 256, nullptr);
-	xml->SetAttribute("Id", enc);
+	return std::string(buff, ext_push.m_offset);
 }
 
-void sOccurrenceId::serialize(XMLElement *xml) const
+void sAttachmentId::serialize(XMLElement *xml) const
 {
-	char buff[128], enc[256];
+	xml->SetAttribute("Id", base64_encode(serializeId()).c_str());
+}
+
+/**
+ * Generate serialized string
+ *
+ * Returns a string containing the Id including type marker.
+ */
+std::string sOccurrenceId::serializeId() const
+{
+	char buff[128];
 	EXT_PUSH ext_push;
 	ext_push.init(buff, 128, 0, nullptr);
 	EXT_TRY(ext_push.p_msg_eid(*this));
 	EXT_TRY(ext_push.p_uint32(basedate));
 	EXT_TRY(ext_push.p_int8(tBaseItemId::ID_OCCURRENCE));
-	base64_encode_sized({ext_push.m_cdata, ext_push.m_offset}, enc, 256, nullptr);
-	xml->SetAttribute("Id", enc);
+	return std::string(buff, ext_push.m_offset);
+}
+
+void sOccurrenceId::serialize(XMLElement *xml) const
+{
+	xml->SetAttribute("Id", base64_encode(serializeId()).c_str());
 }
 
 /**
@@ -1324,6 +1342,9 @@ tFieldOrder::tFieldOrder(const tinyxml2::XMLElement *xml) :
 
 tFieldURI::tFieldURI(const XMLElement *xml) :
 	XMLINITA(FieldURI)
+{}
+
+tFieldURI::tFieldURI(std::string uri) : FieldURI(std::move(uri))
 {}
 
 void tFlagType::serialize(XMLElement *xml) const
