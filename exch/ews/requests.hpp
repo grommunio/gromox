@@ -13,6 +13,8 @@ class XMLElement;
 
 namespace gromox::EWS::Requests {
 
+using sMoveCopyItemResponse = std::variant<Structures::mCopyItemResponse, Structures::mMoveItemResponse>;
+
 #define EWSFUNC(in) void process(gromox::EWS::Structures::in &&, tinyxml2::XMLElement *, const gromox::EWS::EWSContext &)
 #define EWSFUNC_NC(in) void process(gromox::EWS::Structures::in &&, tinyxml2::XMLElement *, gromox::EWS::EWSContext &)
 
@@ -70,6 +72,21 @@ EWSFUNC(mUpdateItemRequest);
 EWSFUNC(mUpdateUserConfigurationRequest);
 
 #undef EWSFUNC
+
+/*
+ * Request core functions. Failures before the per-item loop are thrown as
+ * EWSError, later ones are reported in the response messages.
+ */
+#define E(name) extern Structures::m ## name ## Response execute(Structures::m ## name ## Request &&, const EWSContext &)
+E(CreateAttachment);
+E(CreateItem);
+E(DeleteAttachment);
+E(DeleteItem);
+E(GetAttachment);
+E(GetItem);
+E(SendItem);
+#undef E
+extern sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, const EWSContext &);
 
 static constexpr uint32_t fbRights = frightsFreeBusySimple | frightsFreeBusyDetailed;
 /* Rights that let a reader read some properties of the items in a folder */

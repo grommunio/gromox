@@ -1428,13 +1428,12 @@ static const char *default_folder(const sCreateItem &item,
  * @brief      Process CreateItem
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mCreateItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+mCreateItemResponse execute(mCreateItemRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:CreateItemResponse");
-
 	mCreateItemResponse data;
 
 	std::optional<sFolderSpec> savedFolder;
@@ -1700,21 +1699,25 @@ void process(mCreateItemRequest &&request, XMLElement *response, const EWSContex
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mCreateItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:CreateItemResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
  * @brief      Process CreateAttachment
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mCreateAttachmentRequest &&request, XMLElement *response,
-    const EWSContext &ctx)
+mCreateAttachmentResponse execute(mCreateAttachmentRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:CreateAttachmentResponse");
-
 	mCreateAttachmentResponse data;
 	try {
 		ctx.assertIdType(request.ParentItemId.type, tFolderId::ID_ITEM);
@@ -1780,7 +1783,13 @@ void process(mCreateAttachmentRequest &&request, XMLElement *response,
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mCreateAttachmentRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:CreateAttachmentResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -1789,13 +1798,12 @@ void process(mCreateAttachmentRequest &&request, XMLElement *response,
  * Delete one or more attachments from existing items.
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mDeleteAttachmentRequest &&request, XMLElement *response, const EWSContext &ctx)
+mDeleteAttachmentResponse execute(mDeleteAttachmentRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:DeleteAttachmentResponse");
-
 	mDeleteAttachmentResponse data;
 	data.ResponseMessages.reserve(request.AttachmentIds.size());
 	for (const tRequestAttachmentId &raid : request.AttachmentIds) try {
@@ -1844,7 +1852,13 @@ void process(mDeleteAttachmentRequest &&request, XMLElement *response, const EWS
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mDeleteAttachmentRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:DeleteAttachmentResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -1911,13 +1925,12 @@ void process(mDeleteFolderRequest &&request, XMLElement *response, const EWSCont
  * @brief      Process DeleteItem
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mDeleteItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+mDeleteItemResponse execute(mDeleteItemRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:DeleteItemResponse");
-
 	mDeleteItemResponse data;
 	data.ResponseMessages.reserve(request.ItemIds.size());
 	auto& exmdb = ctx.plugin().exmdb;
@@ -1984,7 +1997,13 @@ void process(mDeleteItemRequest &&request, XMLElement *response, const EWSContex
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mDeleteItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:DeleteItemResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -2430,13 +2449,12 @@ void process(mGetAppMarketplaceUrlRequest &&, XMLElement *response, const EWSCon
  * @brief      Process GetAttachment
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetAttachmentRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetAttachmentResponse execute(mGetAttachmentRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:GetAttachmentResponse");
-
 	mGetAttachmentResponse data;
 	data.ResponseMessages.reserve(request.AttachmentIds.size());
 	for (const tRequestAttachmentId &raid : request.AttachmentIds) try {
@@ -2456,7 +2474,13 @@ void process(mGetAttachmentRequest &&request, XMLElement *response, const EWSCon
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetAttachmentRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetAttachmentResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -3969,19 +3993,18 @@ void process(const mBaseMoveCopyFolder &request, XMLElement *response, const EWS
  * @brief      Process CopyItem or MoveItem
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(const mBaseMoveCopyItem &request, XMLElement *response, const EWSContext &ctx)
+sMoveCopyItemResponse execute(const mBaseMoveCopyItem &request, const EWSContext &ctx)
 {
-	response->SetName(request.copy ? "m:CopyItemResponse" : "m:MoveItemResponse");
-
 	sFolderSpec dstFolder = ctx.resolveFolder(request.ToFolderId.FolderId);
 	std::string dir = ctx.getDir(dstFolder);
 
 	bool dstAccess = ctx.permissions(dir, dstFolder.folderId);
 
-	using MCResponse = std::variant<mCopyItemResponse, mMoveItemResponse>;
+	using MCResponse = sMoveCopyItemResponse;
 	auto data = request.copy ? MCResponse(std::in_place_index_t<0>{}) :
 	            MCResponse(std::in_place_index_t<1>{});
 	std::visit([&](auto& d){d.ResponseMessages.reserve(request.ItemIds.size());}, data);
@@ -4014,7 +4037,13 @@ void process(const mBaseMoveCopyItem &request, XMLElement *response, const EWSCo
 		std::visit([&](auto& d){d.ResponseMessages.emplace_back(err);}, data);
 	}
 
-	std::visit([&](auto& d){d.serialize(response);}, data);
+	return data;
+}
+
+void process(const mBaseMoveCopyItem &request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName(request.copy ? "m:CopyItemResponse" : "m:MoveItemResponse");
+	std::visit([&](auto &&d) { d.serialize(response); }, execute(request, ctx));
 }
 
 /**
@@ -4354,15 +4383,14 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
  * @brief      Process GetItem
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  *
  * @todo optimize shape generation
  */
-void process(mGetItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetItemResponse execute(mGetItemRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:GetItemResponse");
-
 	mGetItemResponse data;
 	data.ResponseMessages.reserve(request.ItemIds.size());
 	sShape shape(request.ItemShape);
@@ -4436,7 +4464,13 @@ void process(mGetItemRequest &&request, XMLElement *response, const EWSContext &
 		data.ResponseMessages.emplace_back(EWSError::ItemCorrupt(E3303));
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetItemResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -4626,28 +4660,25 @@ void process(mExpandDLRequest &&request, XMLElement *response, const EWSContext 
  * @brief      Process SendItem
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mSendItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+mSendItemResponse execute(mSendItemRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:SendItemResponse");
-
 	mSendItemResponse data;
 
 	// Specified as explicit error in the documentation
 	if (!request.SaveItemToFolder && request.SavedItemFolderId) {
 		data.ResponseMessages.emplace_back(EWSError::InvalidSendItemSaveSettings(E3140));
-		data.serialize(response);
-		return;
+		return data;
 	}
 	sFolderSpec saveFolder = request.SavedItemFolderId ?
 		ctx.resolveFolder(request.SavedItemFolderId->FolderId) :
 		sFolderSpec(tDistinguishedFolderId(Enum::sentitems));
 	if (request.SavedItemFolderId && !(ctx.permissions(ctx.getDir(saveFolder), saveFolder.folderId) & frightsCreate)) {
 		data.ResponseMessages.emplace_back(EWSError::AccessDenied(E3141));
-		data.serialize(response);
-		return;
+		return data;
 	}
 
 	data.ResponseMessages.reserve(request.ItemIds.size());
@@ -4721,7 +4752,13 @@ void process(mSendItemRequest &&request, XMLElement *response, const EWSContext 
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mSendItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:SendItemResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
