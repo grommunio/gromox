@@ -16,6 +16,49 @@ namespace gromox::EWS::Requests {
 using sMoveCopyFolderResponse = std::variant<Structures::mCopyFolderResponse, Structures::mMoveFolderResponse>;
 using sMoveCopyItemResponse = std::variant<Structures::mCopyItemResponse, Structures::mMoveItemResponse>;
 
+/*
+ * Built per store because named property ids differ. Results are
+ * allocated with EWSContext::construct (alloc_context or NDR stack).
+ */
+using res_builder  = RESTRICTION *(*)(void *arg, const Structures::sGetNameId &, const Structures::sGetEssdn &);
+using sort_builder = SORTORDER_SET *(*)(void *arg, const Structures::sGetNameId &);
+
+struct find_query {
+	Structures::sFolderSpec folder;
+	/* 0, TABLE_FLAG_ASSOCIATED or TABLE_FLAG_CONVERSATIONMEMBERS */
+	uint8_t table_flags = 0;
+	res_builder restriction = nullptr;
+	sort_builder sort = nullptr;
+	void *arg = nullptr;
+	/* Start 0 or the maximum end leave that side open */
+	std::optional<std::pair<time_t, time_t>> calendar_view;
+	/*
+	 * With calendar_view, both members count occurrences. Otherwise, they
+	 * count table rows.
+	 */
+	uint32_t offset = 0, limit = 0;
+};
+
+struct find_result {
+	std::vector<Structures::sItem> items;
+	uint32_t total = 0;
+	bool last = true;
+};
+
+struct folder_query {
+	Structures::sFolderSpec parent;
+	bool deep = false;
+	res_builder restriction = nullptr;
+	void *arg = nullptr;
+	uint32_t offset = 0, limit = 0;
+};
+
+struct folder_result {
+	std::vector<Structures::sFolder> folders;
+	uint32_t total = 0;
+	bool last = true;
+};
+
 #define EWSFUNC(in) void process(gromox::EWS::Structures::in &&, tinyxml2::XMLElement *, const gromox::EWS::EWSContext &)
 #define EWSFUNC_NC(in) void process(gromox::EWS::Structures::in &&, tinyxml2::XMLElement *, gromox::EWS::EWSContext &)
 
@@ -100,6 +143,9 @@ E(UpdateFolder);
 extern sMoveCopyFolderResponse execute(const Structures::mBaseMoveCopyFolder &, const EWSContext &);
 extern sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, const EWSContext &);
 extern std::optional<std::string> load_user_photo(const EWSContext &, const std::string &dir);
+extern find_result find_items(const EWSContext &, const find_query &, Structures::sShape &);
+extern folder_result find_folders(const EWSContext &, const folder_query &, Structures::sShape &);
+extern void widen_addr(RESTRICTION &, const char *field_uri, const Structures::sGetEssdn &);
 
 static constexpr uint32_t fbRights = frightsFreeBusySimple | frightsFreeBusyDetailed;
 /* Rights that let a reader read some properties of the items in a folder */

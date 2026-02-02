@@ -34,6 +34,15 @@
 
 DECLARE_HPM_API(gromox::EWS, extern);
 
+namespace {
+
+struct finditem_arg {
+	const gromox::EWS::Structures::mFindItemRequest &request;
+	const gromox::EWS::Structures::tBasePagingType *paging = nullptr;
+};
+
+}
+
 namespace gromox::EWS::Requests {
 
 using namespace gromox;
@@ -2064,6 +2073,118 @@ void process(mEmptyFolderRequest &&request, XMLElement *response, const EWSConte
 
 
 /**
+ * Return a resolver object that translates SMTP addresses to ESSDNs, for use
+ * with restrictions/evaluations.
+ */
+static sGetEssdn essdnResolver(const EWSContext &ctx)
+{
+	return [&ctx](const char *addr) {
+		std::string essdn;
+		if (cvt_username_to_essdn(addr, ctx.plugin().x500_org_name.c_str(),
+		    mysql_adaptor_get_user_ids, mysql_adaptor_get_domain_ids,
+		    essdn) != ecSuccess)
+			essdn.clear();
+		return essdn;
+	};
+}
+
+/**
+ * List the subfolders of a folder.
+ *
+ * @ctx:         Request context
+ * @q:           Query
+ * @shape:       Requested folder shape
+ * @tableFlags:  Flags for the hierarchy table
+ * @paging:      SOAP paging view or nullptr
+ * @attr:        Paging attributes of the SOAP response or nullptr
+ *
+ * A SOAP paging view replaces the offset of the query, because its offset
+ * can depend on the row count. Its response attributes are filled in.
+ * Returns folders in the requested range.
+ */
+static folder_result do_find_folders(const EWSContext &ctx, const folder_query &q,
+    sShape &shape, uint8_t tableFlags, const tBasePagingType *paging,
+    tFindResponsePagingAttributes *attr)
+{
+	auto &exmdb = ctx.plugin().exmdb;
+	const sFolderSpec &folder = q.parent;
+	std::string dir = ctx.getDir(folder);
+	if (!(itemRights(ctx, dir, folder.folderId) & (frightsVisible | fbRights)))
+		throw EWSError::AccessDenied(E3218);
+
+	/* Named properties differ per store */
+	sGetNameId getId = [&](const PROPERTY_NAME &name) { return ctx.getNamedPropId(dir, name); };
+	const RESTRICTION *res = q.restriction != nullptr ?
+	                         q.restriction(q.arg, getId, {}) : nullptr;
+	uint32_t tableId = 0, rowCount = 0;
+	const char *username = ctx.effectiveUser(folder);
+	if (!exmdb.load_hierarchy_table(dir.c_str(), folder.folderId,
+	    username, tableFlags, res, &tableId, &rowCount))
+		throw EWSError::FolderPropertyRequestFailed(E3219);
+	auto unloadTable = HX::make_scope_exit([&, tableId]{exmdb.unload_table(dir.c_str(), tableId);});
+	folder_result out;
+	if (!rowCount) {
+		if (paging != nullptr)
+			paging->update(*attr, 0, 0);
+		return out;
+	}
+	ctx.getNamedTags(dir, shape);
+
+	PROPTAG_ARRAY tags = shape.proptags();
+	TARRAY_SET table{};
+	uint32_t offset  = std::min(paging != nullptr ? paging->offset(rowCount) : q.offset, rowCount);
+	uint32_t results = rowCount - offset;
+	if (q.limit)
+		results = std::min(q.limit, results);
+	if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
+	    CP_UTF8, tableId, tags, offset, results, &table))
+		throw EWSError::InternalServerError(E3608);
+	out.folders.reserve(results);
+
+	for (const TPROPVAL_ARRAY &props : table) {
+		shape.clean();
+		shape.properties(props);
+		sFolder &child = out.folders.emplace_back(tBaseFolderType::create(shape));
+		const auto &fid = std::visit([](auto &&f) STATIC_IN_CXX23 -> std::optional<tFolderId> & {
+		                  	return f.FolderId;
+		                  }, child);
+		if (shape.special && fid)
+			std::visit([&](auto &f) {
+				ctx.loadSpecial(dir, sFolderEntryId(fid->Id.data(),
+					fid->Id.size()).folderId(), f, shape.special);
+			}, child);
+	}
+	if (paging != nullptr)
+		paging->update(*attr, results, rowCount);
+	out.last  = results + offset >= rowCount;
+	out.total = rowCount;
+	return out;
+}
+
+/**
+ * List the subfolders of a folder
+ *
+ * @ctx:    Request context
+ * @q:      Query
+ * @shape:  Requested folder shape
+ *
+ * Returns folders in the requested range.
+ */
+folder_result find_folders(const EWSContext &ctx, const folder_query &q,
+    sShape &shape)
+{
+	return do_find_folders(ctx, q, shape, q.deep ? TABLE_FLAG_DEPTH : 0,
+	       nullptr, nullptr);
+}
+
+static RESTRICTION *findfolder_res(void *arg, const sGetNameId &getId,
+    const sGetEssdn &)
+{
+	auto &rq = *static_cast<const mFindFolderRequest *>(arg);
+	return rq.Restriction ? rq.Restriction->build(getId) : nullptr;
+}
+
+/**
  * @brief      Process FindFolder
  *
  * @param      request   Request data
@@ -2078,69 +2199,24 @@ void process(mFindFolderRequest &&request, XMLElement *response, const EWSContex
 	uint8_t tableFlags = request.Traversal == Enum::Deep ? TABLE_FLAG_DEPTH :
 	                     request.Traversal == Enum::SoftDeleted ? TABLE_FLAG_SOFTDELETES : 0;
 
-	const RESTRICTION* res = nullptr; // Must be built for every store individually (named properties)
-	std::string lastDir; // Simple restriction caching
-
-	auto& exmdb = ctx.plugin().exmdb;
 	mFindFolderResponse data;
 	data.ResponseMessages.reserve(request.ParentFolderIds.size());
 	auto paging = request.IndexedPageFolderView ? &*request.IndexedPageFolderView :
 	              request.FractionalPageFolderView ? &*request.FractionalPageFolderView :
 	              static_cast<tBasePagingType *>(nullptr);
-	uint32_t maxResults = paging && paging->MaxEntriesReturned ? *paging->MaxEntriesReturned : 0;
+	folder_query q;
+	q.restriction = findfolder_res;
+	q.arg = &request;
+	q.limit = paging && paging->MaxEntriesReturned ? *paging->MaxEntriesReturned : 0;
 
 	for (const sFolderId &folderId : request.ParentFolderIds) try {
-		sFolderSpec folder = ctx.resolveFolder(folderId);
-		std::string dir = ctx.getDir(folder);
-		if (!(itemRights(ctx, dir, folder.folderId) & (frightsVisible | fbRights)))
-			throw EWSError::AccessDenied(E3218);
-		if (dir != lastDir) {
-			auto getId = [&](const PROPERTY_NAME& name){return ctx.getNamedPropId(dir, name);};
-			res = request.Restriction ? request.Restriction->build(getId) : nullptr;
-			lastDir = dir;
-		}
-		uint32_t tableId, rowCount;
-		const char* username = ctx.effectiveUser(folder);
-		if (!exmdb.load_hierarchy_table(dir.c_str(), folder.folderId,
-		    username, tableFlags, res, &tableId, &rowCount))
-			throw EWSError::FolderPropertyRequestFailed(E3219);
-		auto unloadTable = HX::make_scope_exit([&, tableId]{exmdb.unload_table(dir.c_str(), tableId);});
-		if (!rowCount) {
-			mFindFolderResponseMessage msg;
-			msg.RootFolder.emplace();
-			if (paging)
-				paging->update(*msg.RootFolder, 0, 0);
-			msg.RootFolder->IncludesLastItemInRange = true;
-			msg.RootFolder->TotalItemsInView = 0;
-			msg.success();
-			data.ResponseMessages.emplace_back(std::move(msg));
-			continue;
-		}
-		ctx.getNamedTags(dir, shape);
-		PROPTAG_ARRAY tags = shape.proptags();
-		TARRAY_SET table;
-		uint32_t offset = paging ? std::min(paging->offset(rowCount), rowCount) : 0;
-		uint32_t results = rowCount - offset;
-		if (maxResults)
-			results = std::min(maxResults, results);
-		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
-		    CP_UTF8, tableId, tags, offset, results, &table))
-			throw EWSError::InternalServerError(E3608);
+		q.parent = ctx.resolveFolder(folderId);
 		mFindFolderResponseMessage msg;
-		msg.RootFolder.emplace().Folders.reserve(rowCount);
-		for (const TPROPVAL_ARRAY &props : table) {
-			shape.clean();
-			shape.properties(props);
-			sFolder& child = msg.RootFolder->Folders.emplace_back(tBaseFolderType::create(shape));
-			const auto &fid = std::visit([](auto &&f) STATIC_IN_CXX23 -> std::optional<tFolderId> & { return f.FolderId; }, child);
-			if (shape.special && fid)
-				std::visit([&](auto& f) {ctx.loadSpecial(dir, sFolderEntryId(fid->Id.data(), fid->Id.size()).folderId(), f,
-						                                 shape.special);}, child);
-		}
-		if (paging)
-			paging->update(*msg.RootFolder, results, rowCount);
-		msg.RootFolder->IncludesLastItemInRange = results + offset >= rowCount;
-		msg.RootFolder->TotalItemsInView = rowCount;
+		auto &root = msg.RootFolder.emplace();
+		auto found = do_find_folders(ctx, q, shape, tableFlags, paging, &root);
+		root.Folders = std::move(found.folders);
+		root.IncludesLastItemInRange = found.last;
+		root.TotalItemsInView = found.total;
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
 	} catch (const EWSError &err) {
@@ -2177,6 +2253,249 @@ static void unclamp_binaries(const EWSContext &ctx, const std::string &dir,
 }
 
 /**
+ * List the items of a folder
+ *
+ * @ctx:     Request context
+ * @q:       Query
+ * @shape:   Requested item shape
+ * @paging:  SOAP paging view or nullptr
+ * @attr:    Paging attributes of the SOAP response or nullptr
+ *
+ * A SOAP paging view replaces the offset of the query, because its offset
+ * can depend on the row count. It applies to table rows, also with a
+ * calendar view. The restriction builder of such a caller supplies the
+ * window restriction of a calendar view. The response attributes of the
+ * view are filled in. Returns items in the requested range.
+ */
+static find_result do_find_items(const EWSContext &ctx, const find_query &q,
+    sShape &shape, const tBasePagingType *paging,
+    tFindResponsePagingAttributes *attr)
+{
+	shape.special &= ~sShape::AssociatedCalendarItemId;
+	shape.x500Org  = ctx.plugin().x500_org_name.c_str();
+	auto &exmdb    = ctx.plugin().exmdb;
+	/*
+	 * A calendar view must report the individual occurrences of a series
+	 * rather than the series itself. Therefore, recurring masters are
+	 * expanded below. Other queries keep returning rows verbatim.
+	 */
+	bool calView     = q.calendar_view.has_value();
+	time_t viewStart = calView ? q.calendar_view->first : 0;
+	time_t viewEnd   = calView ? q.calendar_view->second : std::numeric_limits<time_t>::max();
+
+	const sFolderSpec &folder = q.folder;
+	std::string dir = ctx.getDir(folder);
+	auto rights = itemRights(ctx, dir, folder.folderId);
+	if (!(rights & itemReadRights))
+		throw EWSError::AccessDenied(E3244);
+
+	/* Such a table spans the store and ignores folder rights */
+	if (q.table_flags & TABLE_FLAG_CONVERSATIONMEMBERS && !ctx.actsAsOwner(dir))
+		throw EWSError::AccessDenied(E3628);
+	ctx.restrictShape(dir, folder, rights, shape);
+
+	/* Named properties differ per store */
+	sGetNameId getId = [&](const PROPERTY_NAME &name) { return ctx.getNamedPropId(dir, name); };
+	auto res = q.restriction != nullptr ?
+		q.restriction(q.arg, getId, essdnResolver(ctx)) : nullptr;
+	if (calView && paging == nullptr) {
+		/* Zero and the maximum leave that side of the window open */
+		std::optional<sTimePoint> start, end;
+		if (viewStart > 0)
+			start = sTimePoint::fromNT(rop_util_unix_to_nttime(viewStart));
+		if (viewEnd < std::numeric_limits<time_t>::max())
+			end = sTimePoint::fromNT(rop_util_unix_to_nttime(viewEnd));
+		res = tRestriction::all(res, tCalendarView::window(start ? &*start : nullptr,
+		      end ? &*end : nullptr, getId));
+	}
+	auto sort = q.sort != nullptr ? q.sort(q.arg, getId) : nullptr;
+
+	/* Table of the private items, see limitQuery */
+	const RESTRICTION *privRes = nullptr;
+	SORTORDER_SET *privSort;
+	bool split = limitQuery(shape, res, sort, privSort);
+	if (split) {
+		auto copy = res != nullptr ? EWSContext::construct<RESTRICTION>(*res) : nullptr;
+		privRes = tRestriction::all(copy, matchPrivate(true));
+		res = tRestriction::all(res, matchPrivate(false));
+	}
+
+	uint32_t tableId = 0, rowCount = 0, privTable = 0, privCount = 0;
+	if (!exmdb.load_content_table(dir.c_str(), CP_UTF8, folder.folderId,
+	    "", q.table_flags, res, sort, &tableId, &rowCount))
+		throw EWSError::ItemPropertyRequestFailed(E3245);
+	auto unloadTable = HX::make_scope_exit([&, tableId]{exmdb.unload_table(dir.c_str(), tableId);});
+	if (split && !exmdb.load_content_table(dir.c_str(), CP_UTF8,
+	    folder.folderId, "", q.table_flags, privRes, privSort,
+	    &privTable, &privCount))
+		throw EWSError::ItemPropertyRequestFailed(E3245);
+	auto unloadPriv = HX::make_scope_exit([&, privTable] {
+		if (split)
+			exmdb.unload_table(dir.c_str(), privTable);
+	});
+
+	/* Rows of the private table come after those of the other */
+	uint32_t pubCount = rowCount;
+	rowCount += privCount;
+	find_result out;
+	if (!rowCount) {
+		if (paging != nullptr)
+			paging->update(*attr, 0, 0);
+		return out;
+	}
+	ctx.getNamedTags(dir, shape);
+	/*
+	 * Expansion needs the recurrence blob and the entry id of every row.
+	 * They are appended to the query rather than to the shape, so item
+	 * construction, and therefore the response for single appointments,
+	 * stays exactly as the client requested it.
+	 */
+	std::vector<proptag_t> tagvec(shape.proptags_vec());
+	proptag_t recurTag = 0, startTag = 0;
+	if (calView) {
+		recurTag = PROP_TAG(PT_BINARY, ctx.getNamedPropId(dir, NtAppointmentRecur));
+		startTag = PROP_TAG(PT_SYSTIME, ctx.getNamedPropId(dir, NtAppointmentStartWhole));
+		for (proptag_t extra : {recurTag, startTag, proptag_t(PR_ENTRYID)})
+			if (std::find(tagvec.begin(), tagvec.end(), extra) == tagvec.end())
+				tagvec.emplace_back(extra);
+	}
+	PROPTAG_ARRAY tags = {static_cast<uint16_t>(tagvec.size()), tagvec.data()};
+	TARRAY_SET table{};
+	/* Without a SOAP view, a calendar view pages the occurrences. */
+	uint32_t offset = paging != nullptr ? std::min(paging->offset(rowCount), rowCount) :
+	                  calView ? 0 : std::min(q.offset, rowCount);
+	/*
+	 * In a calendar view, the limit counts occurrences, not rows. One row
+	 * can expand into many items, and they only come out in order once
+	 * every row has been expanded. The cap is therefore applied after
+	 * sorting, not while querying.
+	 */
+	uint32_t results = q.limit && !calView ?
+	                   std::min(q.limit, rowCount - offset) : rowCount - offset;
+	TARRAY_SET privRows{};
+	std::vector<TPROPVAL_ARRAY *> rows;
+	if (offset < pubCount)
+		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
+		    CP_UTF8, tableId, tags, offset,
+		    std::min(results, pubCount - offset), &table))
+			throw EWSError::InternalServerError(E3608);
+	if (offset + results > pubCount) {
+		uint32_t privOffset = offset > pubCount ? offset - pubCount : 0;
+		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
+		    CP_UTF8, privTable, tags, privOffset,
+		    offset + results - pubCount - privOffset, &privRows))
+			throw EWSError::InternalServerError(E3608);
+	}
+	rows.insert(rows.end(), table.pparray, table.pparray + table.count);
+	rows.insert(rows.end(), privRows.pparray, privRows.pparray + privRows.count);
+
+	auto &items = out.items;
+	items.reserve(results);
+	/* This is a calendar view. Items are keyed by start, to be ordered later. */
+	std::vector<std::pair<mapitime_t, sItem>> calItems;
+	for (auto row : rows) {
+		TPROPVAL_ARRAY &props = *row;
+		unclamp_binaries(ctx, dir, props);
+		shape.clean();
+		shape.properties(props);
+		const BINARY *recur = recurTag != 0 ? props.get<const BINARY>(recurTag)   : nullptr;
+		const BINARY *eid   = recurTag != 0 ? props.get<const BINARY>(PR_ENTRYID) : nullptr;
+
+		try {
+			if (recur != nullptr && recur->cb > 0 && eid != nullptr) {
+				/* This is a recurring master. Report its occurrences, not the series. */
+				sMessageEntryId meid(eid->pc, eid->cb);
+				for (auto &occ : ctx.expandOccurrences(dir, meid.folderId(),
+				     meid.messageId(), viewStart, viewEnd, shape)) {
+					auto &start = std::get<tCalendarItem>(occ).Start;
+					calItems.emplace_back(start ? start->toNT() : 0, std::move(occ));
+				}
+				continue;
+			}
+			sItem child = tItem::create(shape);
+			const auto &iid = std::visit([](auto &&i) STATIC_IN_CXX23 -> std::optional<tItemId> & {
+			                  	return i.ItemId;
+			                  }, child);
+			if (shape.specials() && iid) {
+				sMessageEntryId meid(iid->Id.data(), iid->Id.size());
+				std::visit([&](auto &i) {
+					ctx.loadSpecial(dir, meid.folderId(), meid.messageId(), i, shape.specials());
+				}, child);
+			}
+			if (calView) {
+				auto start = props.get<const uint64_t>(startTag);
+				calItems.emplace_back(start != nullptr ? *start : 0, std::move(child));
+			} else {
+				items.emplace_back(std::move(child));
+			}
+		} catch (const DispatchError &err) {
+			/*
+			 * An unreadable appointment, e.g. a
+			 * PidLidAppointmentRecur blob that cannot be parsed,
+			 * must not take down the response for the whole folder.
+			 */
+			mlog(LV_WARN, "ews: FindItem skipped an item in %s: %s",
+			     dir.c_str(), err.what());
+		} catch (const InputError &err) {
+			mlog(LV_WARN, "ews: FindItem skipped an item in %s: %s",
+			     dir.c_str(), err.what());
+		}
+	}
+	if (paging != nullptr)
+		paging->update(*attr, results, rowCount);
+	if (!calView) {
+		out.last  = results + offset >= rowCount;
+		out.total = rowCount;
+		return out;
+	}
+
+	size_t total = calItems.size();
+	/* Occurrences are produced per series, so order by start. */
+	std::stable_sort(calItems.begin(), calItems.end(),
+		[](const auto &a, const auto &b) { return a.first < b.first; });
+	size_t skip = paging != nullptr ? 0 : std::min<size_t>(q.offset, total);
+	calItems.erase(calItems.begin(), calItems.begin() + skip);
+	if (q.limit != 0 && calItems.size() > q.limit)
+		calItems.erase(calItems.begin() + q.limit, calItems.end());
+	for (auto &ci : calItems)
+		items.emplace_back(std::move(ci.second));
+	out.last  = skip + items.size() >= total;
+	out.total = total;
+	return out;
+}
+
+/**
+ * List the items of a folder
+ *
+ * @ctx:    Request context
+ * @q:      Query
+ * @shape:  Requested item shape
+ *
+ * Returns items in the requested range.
+ */
+find_result find_items(const EWSContext &ctx, const find_query &q, sShape &shape)
+{
+	return do_find_items(ctx, q, shape, nullptr, nullptr);
+}
+
+static RESTRICTION *finditem_res(void *arg, const sGetNameId &getId,
+    const sGetEssdn &getEssdn)
+{
+	auto &a   = *static_cast<const finditem_arg *>(arg);
+	auto res1 = a.request.Restriction ? a.request.Restriction->build(getId, getEssdn) : nullptr;
+	auto res2 = a.paging ? a.paging->restriction(getId) : nullptr;
+	return tRestriction::all(res1, res2);
+}
+
+static SORTORDER_SET *finditem_sort(void *arg, const sGetNameId &getId)
+{
+	auto &a = *static_cast<const finditem_arg *>(arg);
+	if (a.request.SortOrder)
+		return tFieldOrder::build(*a.request.SortOrder, getId);
+	return nullptr;
+}
+
+/**
  * @brief      Process FindItem
  *
  * @param      request   Request data
@@ -2188,21 +2507,6 @@ void process(mFindItemRequest &&request, XMLElement *response, const EWSContext 
 	response->SetName("m:FindItemResponse");
 
 	sShape shape(request.ItemShape);
-	shape.special &= ~sShape::AssociatedCalendarItemId;
-	shape.x500Org = ctx.plugin().x500_org_name.c_str();
-	uint8_t tableFlags = request.Traversal == Enum::SoftDeleted ? TABLE_FLAG_SOFTDELETES :
-	                     request.Traversal == Enum::Associated ? TABLE_FLAG_ASSOCIATED :
-	                     request.Traversal == Enum::Shallow ? 0 : TABLE_FLAG_DEPTH;
-	const RESTRICTION* res = nullptr; // Must be built for every store individually (named properties)
-	const SORTORDER_SET* sort = nullptr; // Lol same
-	/* Table of the private items, see limitQuery */
-	const RESTRICTION *privRes = nullptr;
-	const SORTORDER_SET *privSort = nullptr;
-	bool split = false;
-	std::string lastDir; // Simple restriction caching
-	uint32_t lastRights = 0;
-
-	auto& exmdb = ctx.plugin().exmdb;
 	mFindItemResponse data;
 	data.ResponseMessages.reserve(request.ParentFolderIds.size());
 	// Specified as variant, so as long as at most one is given everything works as expected
@@ -2211,190 +2515,33 @@ void process(mFindItemRequest &&request, XMLElement *response, const EWSContext 
 	              request.CalendarView ? &*request.CalendarView :
 	              request.ContactsView ? &*request.ContactsView :
 	              static_cast<tBasePagingType *>(nullptr);
-	uint32_t maxResults = paging && paging->MaxEntriesReturned ? *paging->MaxEntriesReturned : 0;
-	/*
-	 * A CalendarView must report the individual occurrences of a series
-	 * rather than the series itself, so recurring masters are expanded
-	 * below. Other view types keep returning rows verbatim.
-	 */
-	auto calView = request.CalendarView ? &*request.CalendarView : nullptr;
-	time_t viewStart = 0, viewEnd = std::numeric_limits<time_t>::max();
-	if (calView != nullptr) {
-		if (calView->StartDate)
-			viewStart = rop_util_nttime_to_unix(calView->StartDate->toNT());
-		if (calView->EndDate)
-			viewEnd = rop_util_nttime_to_unix(calView->EndDate->toNT());
+	finditem_arg arg{request, paging};
+	find_query q;
+	q.table_flags = request.Traversal == Enum::SoftDeleted ? TABLE_FLAG_SOFTDELETES :
+	                request.Traversal == Enum::Associated ? TABLE_FLAG_ASSOCIATED :
+	                request.Traversal == Enum::Shallow ? 0 : TABLE_FLAG_DEPTH;
+	q.restriction = finditem_res;
+	q.sort  = finditem_sort;
+	q.arg   = &arg;
+	q.limit = paging && paging->MaxEntriesReturned ? *paging->MaxEntriesReturned : 0;
+
+	if (request.CalendarView) {
+		auto &view = *request.CalendarView;
+		q.calendar_view.emplace(0, std::numeric_limits<time_t>::max());
+		if (view.StartDate)
+			q.calendar_view->first = rop_util_nttime_to_unix(view.StartDate->toNT());
+		if (view.EndDate)
+			q.calendar_view->second = rop_util_nttime_to_unix(view.EndDate->toNT());
 	}
 
 	for (const sFolderId &folderId : request.ParentFolderIds) try {
-		sFolderSpec folder = ctx.resolveFolder(folderId);
-		std::string dir = ctx.getDir(folder);
-		auto rights = itemRights(ctx, dir, folder.folderId);
-		if (!(rights & itemReadRights))
-			throw EWSError::AccessDenied(E3244);
-		ctx.restrictShape(dir, folder, rights, shape);
-		if (dir != lastDir || rights != lastRights) {
-			auto getId = [&](const PROPERTY_NAME& name){return ctx.getNamedPropId(dir, name);};
-			auto getEssdn = [&](const char *addr) {
-				std::string essdn;
-				if (cvt_username_to_essdn(addr, ctx.plugin().x500_org_name.c_str(),
-				    mysql_adaptor_get_user_ids, mysql_adaptor_get_domain_ids,
-				    essdn) != ecSuccess)
-					essdn.clear();
-				return essdn;
-			};
-			auto res1 = request.Restriction ? request.Restriction->build(getId, getEssdn) : nullptr;
-			auto res2 = paging ? paging->restriction(getId) : nullptr;
-			auto newRes = tRestriction::all(res1, res2);
-			auto newSort = request.SortOrder ? tFieldOrder::build(*request.SortOrder, getId) : nullptr;
-			SORTORDER_SET *newPrivSort;
-			split = limitQuery(shape, newRes, newSort, newPrivSort);
-			if (split) {
-				auto copy = newRes != nullptr ? EWSContext::construct<RESTRICTION>(*newRes) : nullptr;
-				privRes = tRestriction::all(copy, matchPrivate(true));
-				newRes = tRestriction::all(newRes, matchPrivate(false));
-			}
-			res = newRes;
-			sort = newSort;
-			privSort = newPrivSort;
-			lastDir = dir;
-			lastRights = rights;
-		}
-		uint32_t tableId, rowCount, privTable = 0, privCount = 0;
-		if (!exmdb.load_content_table(dir.c_str(), CP_UTF8, folder.folderId,
-		    "", tableFlags, res, sort, &tableId, &rowCount))
-			throw EWSError::ItemPropertyRequestFailed(E3245);
-		auto unloadTable = HX::make_scope_exit([&, tableId]{exmdb.unload_table(dir.c_str(), tableId);});
-		if (split && !exmdb.load_content_table(dir.c_str(), CP_UTF8,
-		    folder.folderId, "", tableFlags, privRes, privSort,
-		    &privTable, &privCount))
-			throw EWSError::ItemPropertyRequestFailed(E3245);
-		auto unloadPriv = HX::make_scope_exit([&, privTable] {
-			if (split)
-				exmdb.unload_table(dir.c_str(), privTable);
-		});
-		/* Rows of the private table come after those of the other */
-		uint32_t pubCount = rowCount;
-		rowCount += privCount;
-		if (!rowCount) {
-			mFindItemResponseMessage msg;
-			msg.RootFolder.emplace();
-			if (paging)
-				paging->update(*msg.RootFolder, 0, 0);
-			msg.RootFolder->IncludesLastItemInRange = true;
-			msg.RootFolder->TotalItemsInView = 0;
-			msg.success();
-			data.ResponseMessages.emplace_back(std::move(msg));
-			continue;
-		}
-		ctx.getNamedTags(dir, shape);
-		/*
-		 * Expansion needs the recurrence blob and the entry id of every
-		 * row. They are appended to the query rather than to the shape,
-		 * so item construction - and therefore the response for single
-		 * appointments - stays exactly as the client requested it.
-		 */
-		std::vector<proptag_t> tagvec(shape.proptags_vec());
-		proptag_t recurTag = 0, startTag = 0;
-		if (calView != nullptr) {
-			recurTag = PROP_TAG(PT_BINARY, ctx.getNamedPropId(dir, NtAppointmentRecur));
-			startTag = PROP_TAG(PT_SYSTIME, ctx.getNamedPropId(dir, NtAppointmentStartWhole));
-			for (proptag_t extra : {recurTag, startTag, proptag_t(PR_ENTRYID)})
-				if (std::find(tagvec.begin(), tagvec.end(), extra) == tagvec.end())
-					tagvec.emplace_back(extra);
-		}
-		PROPTAG_ARRAY tags = {static_cast<uint16_t>(tagvec.size()), tagvec.data()};
-		TARRAY_SET table;
-		uint32_t offset = paging ? std::min(paging->offset(rowCount), rowCount) : 0;
-		/*
-		 * MaxEntriesReturned limits occurrences, not rows: one row can
-		 * expand into many items, and they only come out in order once
-		 * every row has been expanded. The cap is therefore applied
-		 * after sorting, not while querying.
-		 */
-		uint32_t results = maxResults && calView == nullptr ?
-			std::min(maxResults, rowCount - offset) : rowCount - offset;
-		TARRAY_SET privRows;
-		std::vector<TPROPVAL_ARRAY *> rows;
-		if (offset < pubCount)
-			if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
-			    CP_UTF8, tableId, tags, offset,
-			    std::min(results, pubCount - offset), &table))
-				throw EWSError::InternalServerError(E3608);
-		if (offset + results > pubCount) {
-			uint32_t privOffset = offset > pubCount ? offset - pubCount : 0;
-			if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
-			    CP_UTF8, privTable, tags, privOffset,
-			    offset + results - pubCount - privOffset, &privRows))
-				throw EWSError::InternalServerError(E3608);
-		}
-		rows.insert(rows.end(), table.pparray, table.pparray + table.count);
-		rows.insert(rows.end(), privRows.pparray, privRows.pparray + privRows.count);
-
+		q.folder = ctx.resolveFolder(folderId);
 		mFindItemResponseMessage msg;
-		auto &items = msg.RootFolder.emplace().Items;
-		items.reserve(rowCount);
-		/* CalendarView: items keyed by start, to be ordered later */
-		std::vector<std::pair<uint64_t, sItem>> calItems;
-		for (auto row : rows) {
-			TPROPVAL_ARRAY &props = *row;
-			unclamp_binaries(ctx, dir, props);
-			shape.clean();
-			shape.properties(props);
-			const BINARY *recur = recurTag != 0 ? props.get<const BINARY>(recurTag) : nullptr;
-			const BINARY *eid = recurTag != 0 ? props.get<const BINARY>(PR_ENTRYID) : nullptr;
-			try {
-				if (recur != nullptr && recur->cb > 0 && eid != nullptr) {
-					/* Recurring master: report its occurrences, not the series */
-					sMessageEntryId meid(eid->pc, eid->cb);
-					for (auto &occ : ctx.expandOccurrences(dir, meid.folderId(),
-					     meid.messageId(), viewStart, viewEnd, shape)) {
-						auto &start = std::get<tCalendarItem>(occ).Start;
-						calItems.emplace_back(start ? start->toNT() : 0, std::move(occ));
-					}
-					continue;
-				}
-				sItem child = tItem::create(shape);
-				const auto &iid = std::visit([](auto &&i) STATIC_IN_CXX23 -> std::optional<tItemId> & { return i.ItemId; }, child);
-				if (shape.specials() && iid) {
-					sMessageEntryId meid(iid->Id.data(), iid->Id.size());
-					std::visit([&](auto& i) {ctx.loadSpecial(dir, meid.folderId(), meid.messageId(), i, shape.specials());}, child);
-				}
-				if (calView != nullptr) {
-					auto start = props.get<const uint64_t>(startTag);
-					calItems.emplace_back(start != nullptr ? *start : 0, std::move(child));
-				} else {
-					items.emplace_back(std::move(child));
-				}
-			} catch (const DispatchError &err) {
-				/*
-				 * One unreadable appointment - e.g. a
-				 * PidLidAppointmentRecur blob that cannot be parsed -
-				 * must not take down the response for the whole folder.
-				 */
-				mlog(LV_WARN, "ews: FindItem skipped an item in %s: %s",
-				     dir.c_str(), err.what());
-			} catch (const InputError &err) {
-				mlog(LV_WARN, "ews: FindItem skipped an item in %s: %s",
-				     dir.c_str(), err.what());
-			}
-		}
-		size_t total = calItems.size();
-		if (calView != nullptr) {
-			/* Occurrences are produced per series, so order by start */
-			std::stable_sort(calItems.begin(), calItems.end(),
-				[](const auto &a, const auto &b) { return a.first < b.first; });
-			if (maxResults != 0 && calItems.size() > maxResults)
-				calItems.erase(calItems.begin() + maxResults, calItems.end());
-			for (auto &ci : calItems)
-				items.emplace_back(std::move(ci.second));
-		}
-		if (paging)
-			paging->update(*msg.RootFolder, results, rowCount);
-		msg.RootFolder->IncludesLastItemInRange = calView != nullptr ?
-			items.size() >= total : results + offset >= rowCount;
-		msg.RootFolder->TotalItemsInView = calView != nullptr ?
-			total : rowCount;
+		auto &root = msg.RootFolder.emplace();
+		auto found = do_find_items(ctx, q, shape, paging, &root);
+		root.Items = std::move(found.items);
+		root.IncludesLastItemInRange = found.last;
+		root.TotalItemsInView = found.total;
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
 	} catch (const EWSError &err) {

@@ -32,6 +32,7 @@
 #include <gromox/usercvt.hpp>
 #include "ews.hpp"
 #include "structures.hpp"
+#include "requests.hpp"
 
 using namespace gromox::EWS;
 using namespace gromox::EWS::Exceptions;
@@ -2859,11 +2860,14 @@ RESTRICTION* tCalendarView::datefilter(const sTimePoint& time, bool isStart, con
  *
  * New restriction is stack allocated and must not be freed manually.
  *
- * @param      getId   Function to retrieve named property IDs
+ * @param      StartDate  Start of the window or nullptr
+ * @param      EndDate    End of the window or nullptr
+ * @param      getId      Function to retrieve named property IDs
  *
  * @return     Pointer to restriction or nullptr if no window is set
  */
-RESTRICTION* tCalendarView::recurfilter(const sGetNameId& getId) const
+RESTRICTION *tCalendarView::recurfilter(const sTimePoint *StartDate,
+    const sTimePoint *EndDate, const sGetNameId &getId)
 {
 	/* A day for ClipEnd granularity, a day for the zone, and some leeway */
 	static constexpr uint64_t slack = 7ULL * 86400 * 10000000;
@@ -2926,11 +2930,28 @@ RESTRICTION* tCalendarView::recurfilter(const sGetNameId& getId) const
 	       hasBlob), startsBefore), notEnded);
 }
 
+/**
+ * Generate restriction matching the items that touch a window
+ *
+ * @start:   Start of the window or nullptr
+ * @end:     End of the window or nullptr
+ * @getId:   Function to retrieve named property IDs
+ *
+ * Returns a restriction, or nullptr if no window is set.
+ */
+RESTRICTION *tCalendarView::window(const sTimePoint *start,
+    const sTimePoint *end, const sGetNameId &getId)
+{
+	auto startRes = start != nullptr ? datefilter(*start, true, getId) : nullptr;
+	auto endRes   = end   != nullptr ? datefilter(*end, false, getId)  : nullptr;
+	return tRestriction::any(tRestriction::all(startRes, endRes),
+	       recurfilter(start, end, getId));
+}
+
 RESTRICTION* tCalendarView::restriction(const sGetNameId& getId) const
 {
-	auto startRes = StartDate ? datefilter(*StartDate, true, getId) : nullptr;
-	auto endRes = EndDate ? datefilter(*EndDate, false, getId) : nullptr;
-	return tRestriction::any(tRestriction::all(startRes, endRes), recurfilter(getId));
+	return window(StartDate ? &*StartDate : nullptr,
+	       EndDate ? &*EndDate : nullptr, getId);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -4180,10 +4201,10 @@ void tRestriction::build_not(RESTRICTION &dst, const tinyxml2::XMLElement *src,
  * such as delivered mail for ReceivedBy, are compared by ESSDN.
  *
  * @param      dst       Restriction built for the field
- * @param      src       XML node the restriction was built from
+ * @param      name      Field URI the restriction was built for
  * @param      getEssdn  Function to resolve SMTP addresses to ESSDNs
  */
-void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
+void gromox::EWS::Requests::widen_addr(RESTRICTION &dst, const char *name,
     const sGetEssdn &getEssdn)
 {
 	static constexpr struct {
@@ -4204,8 +4225,6 @@ void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
 	if (dst.rt != mapi_rtype::property && dst.rt != mapi_rtype::content &&
 	    dst.rt != mapi_rtype::exist)
 		return;
-	auto uri = src->FirstChildElement("FieldURI");
-	auto name = uri != nullptr ? uri->Attribute("FieldURI") : nullptr;
 	if (name == nullptr)
 		return;
 	auto f = std::find_if(std::begin(fields), std::end(fields),
@@ -4228,7 +4247,7 @@ void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
 		return r;
 	};
 	if (dst.rt == mapi_rtype::exist) {
-		dst = std::move(*any(exist(f->smtp), exist(f->addr)));
+		dst = std::move(*tRestriction::any(exist(f->smtp), exist(f->addr)));
 		return;
 	}
 	auto retag = [&](proptag_t tag) {
@@ -4251,7 +4270,7 @@ void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
 		r->prop->relop = RELOP_EQ;
 		r->prop->proptag = f->type;
 		r->prop->propval = TAGGED_PROPVAL{f->type, deconst(type)};
-		return all(negate(exist(f->smtp)), r);
+		return tRestriction::all(negate(exist(f->smtp)), r);
 	};
 	RESTRICTION *viaEx = nullptr;
 	if (dst.rt == mapi_rtype::property && PROP_TYPE(dst.prop->proptag) == PT_UNICODE) {
@@ -4263,13 +4282,21 @@ void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
 		viaEx = retag(f->addr);
 		if (!essdn.empty())
 			viaEx->prop->propval.pvalue = EWSContext::cpystr(essdn);
-		viaEx = all(useAddr("EX"), viaEx);
+		viaEx = tRestriction::all(useAddr("EX"), viaEx);
 	}
-	auto viaAddr = all(useAddr("SMTP"), retag(f->addr));
-	auto viaSmtp = all(negate(useAddr("SMTP")), retag(f->smtp));
+	auto viaAddr = tRestriction::all(useAddr("SMTP"), retag(f->addr));
+	auto viaSmtp = tRestriction::all(negate(useAddr("SMTP")), retag(f->smtp));
 	if (viaEx != nullptr)
-		viaSmtp = all(negate(useAddr("EX")), viaSmtp);
-	dst = std::move(*any(any(viaAddr, viaEx), viaSmtp));
+		viaSmtp = tRestriction::all(negate(useAddr("EX")), viaSmtp);
+	dst = std::move(*tRestriction::any(tRestriction::any(viaAddr, viaEx), viaSmtp));
+}
+
+void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
+    const sGetEssdn &getEssdn)
+{
+	auto uri = src->FirstChildElement("FieldURI");
+	Requests::widen_addr(dst, uri != nullptr ? uri->Attribute("FieldURI") : nullptr,
+		getEssdn);
 }
 
 void *tRestriction::loadConstant(const tinyxml2::XMLElement *parent, proptype_t type)

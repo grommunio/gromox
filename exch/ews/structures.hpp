@@ -2392,9 +2392,10 @@ struct tCalendarView final : public tBasePagingType {
 	RESTRICTION* restriction(const sGetNameId&) const override;
 
 	static RESTRICTION* datefilter(const sTimePoint&, bool, const sGetNameId&);
+	static RESTRICTION *window(const sTimePoint *, const sTimePoint *, const sGetNameId &);
 
 	private:
-	RESTRICTION* recurfilter(const sGetNameId&) const;
+	static RESTRICTION *recurfilter(const sTimePoint *, const sTimePoint *, const sGetNameId &);
 };
 
 /**
