@@ -8,8 +8,8 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
-#include <tinyxml2.h>
 #include <gromox/mapi_types.hpp>
 #include <gromox/mapidefs.h>
 
@@ -152,6 +152,24 @@ class Env {
 static constexpr size_t MAX_RECIPIENTS = 256;
 static constexpr int32_t MAX_SIZE_KB = 2097151;
 
+/* t:FlaggedForActionType and the PidLidFlagRequest text Outlook uses */
+static constexpr std::pair<const char *, const char *> flag_texts[] = {
+	{"Call", "Call"},
+	{"DoNotForward", "Do not Forward"},
+	{"FollowUp", "Follow up"},
+	{"FYI", "For Your Information"},
+	{"Forward", "Forward"},
+	{"NoResponseNecessary", "No Response Necessary"},
+	{"Read", "Read"},
+	{"Reply", "Reply"},
+	{"ReplyToAll", "Reply to All"},
+	{"Review", "Review"},
+};
+static constexpr const char *importance_names[] =
+	{"Low", "Normal", "High"};
+static constexpr const char *sensitivity_names[] =
+	{"Normal", "Personal", "Private", "Confidential"};
+
 extern const char *pred_name(unsigned int);
 extern const char *act_name(unsigned int);
 extern vtype pred_type(unsigned int);
@@ -159,11 +177,6 @@ extern vtype act_type(unsigned int);
 
 extern std::string encode_rule_id(uint64_t);
 extern std::optional<uint64_t> decode_rule_id(const std::string &);
-
-extern Rule parse_rule(const tinyxml2::XMLElement *);
-extern std::vector<Operation> parse_operations(const tinyxml2::XMLElement *);
-extern void write_rule(tinyxml2::XMLElement *parent, const Rule &);
-extern void write_errors(tinyxml2::XMLElement *parent, const std::vector<OperationError> &);
 
 extern void strip_wildcards(Rule &);
 extern std::vector<ValidationError> validate(const Rule &, Operation::kind_t);

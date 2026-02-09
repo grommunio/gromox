@@ -12,6 +12,7 @@
 #include <gromox/util.hpp>
 #include "exceptions.hpp"
 #include "ews.hpp"
+#include "rules_xml.hpp"
 #include "serialization.hpp"
 #include "structures.hpp"
 
