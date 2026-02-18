@@ -747,3 +747,203 @@ void *tRestriction::loadConstant(const tinyxml2::XMLElement *parent, proptype_t 
 	}
 	return dest;
 }
+
+/**
+ * Deserialize multi-value property
+ *
+ * @xml:     XML values node
+ * @type:    Property type
+ * @values:  Member to write values to (&SomeType::some_member)
+ * @C:       Container type
+ * @T:       Value type
+ */
+template<typename C, typename T> void
+tExtendedProperty::deserializeMV(const XMLElement *xml, proptype_t type, T *C::* values)
+{
+	C *container = static_cast<C *>(propval.pvalue);
+	container->count = 0;
+	for (const XMLElement *child = xml->FirstChildElement("Value");
+	     child != nullptr; child = child->NextSiblingElement("Value"))
+		++container->count;
+	container->*values = EWSContext::alloc<T>(container->count);
+	const XMLElement *child = xml->FirstChildElement("Value");
+	for (T *value = container->*values;
+	     value < container->*values + container->count; ++value) {
+		deserialize(child, type & ~MV_FLAG, value);
+		child = child->NextSiblingElement("Value");
+	}
+}
+
+/**
+ * Deserialize property
+ *
+ * @xml:   XML value node
+ * @type:  Property type
+ * @dest:  Value destination or nullptr to automatically allocate
+ */
+void tExtendedProperty::deserialize(const XMLElement *xml, proptype_t type, void *dest)
+{
+	size_t allocSize = typeWidth(type);
+	if (!dest)
+		propval.pvalue = dest = allocSize ? EWSContext::alloc(allocSize) : nullptr;
+	const char *content = xml->GetText();
+	switch(type) {
+	case PT_SHORT:{
+		int temp;
+		XMLError res = xml->QueryIntText(&temp);
+		if (res != XML_SUCCESS || temp < SHRT_MIN || temp > USHRT_MAX)
+			/* be flexible, allow both signed and unsigned range */
+			throw EWSError::InvalidExtendedPropertyValue(E3101(content ? content : "(nil)"));
+		*static_cast<int16_t *>(dest) = temp;
+		break;
+	}
+	case PT_ERROR:
+	case PT_LONG:
+		if (xml->QueryIntText(static_cast<int32_t *>(dest)) != XML_SUCCESS)
+			throw EWSError::InvalidExtendedPropertyValue(E3102(content ? content : "(nil)"));
+		break;
+	case PT_FLOAT:
+		if (xml->QueryFloatText(static_cast<float*>(dest)) != XML_SUCCESS)
+			throw EWSError::InvalidExtendedPropertyValue(E3103(content ? content : "(nil)"));
+		break;
+	case PT_DOUBLE:
+	case PT_APPTIME:
+		if (xml->QueryDoubleText(static_cast<double*>(dest)) != XML_SUCCESS)
+			throw EWSError::InvalidExtendedPropertyValue(E3104(content ? content : "(nil)"));
+		break;
+	case PT_BOOLEAN:
+		if (xml->QueryBoolText(static_cast<bool*>(dest)) != XML_SUCCESS)
+			throw EWSError::InvalidExtendedPropertyValue(E3105(content ? content : "(nil)"));
+		break;
+	case PT_CURRENCY:
+	case PT_I8:
+		if (xml->QueryInt64Text(static_cast<int64_t *>(dest)) != XML_SUCCESS)
+			throw EWSError::InvalidExtendedPropertyValue(E3106(content ? content : "(nil)"));
+		break;
+	case PT_SYSTIME:
+		*static_cast<uint64_t*>(dest) = sTimePoint(xml->GetText()).toNT(); break;
+	case PT_STRING8:
+	case PT_UNICODE: {
+		auto src = znul(xml->GetText());
+		size_t len = strlen(src);
+		if (!dest)
+			propval.pvalue = dest = EWSContext::alloc(len + 1);
+		else
+			dest = *static_cast<char**>(dest) = EWSContext::alloc<char>(len + 1);
+		memcpy(static_cast<char*>(dest), src, len + 1);
+		break;
+	}
+	case PT_BINARY: {
+		std::string_view src = znul(content);
+		auto bin = static_cast<BINARY *>(dest);
+		bin->cb = 0;
+		bin->pv = EWSContext::alloc(src.size() + 1);
+		size_t outlen = 0;
+		if (base64nl_decode_sized(src, bin->pv, src.size() + 1, &outlen) < 0)
+			throw EWSError::InvalidExtendedPropertyValue(E3493(src));
+		bin->cb = outlen;
+		break;
+	}
+	case PT_MV_SHORT:
+		deserializeMV(xml, type, &SHORT_ARRAY::ps); break;
+	case PT_MV_LONG:
+		deserializeMV(xml, type, &LONG_ARRAY::pl); break;
+	case PT_MV_FLOAT:
+		deserializeMV(xml, type, &FLOAT_ARRAY::mval); break;
+	case PT_MV_DOUBLE:
+	case PT_MV_APPTIME:
+		deserializeMV(xml, type, &DOUBLE_ARRAY::mval); break;
+	case PT_MV_I8:
+	case PT_MV_CURRENCY:
+	case PT_MV_SYSTIME:
+		deserializeMV(xml, type, &LONGLONG_ARRAY::pll); break;
+	case PT_MV_STRING8:
+	case PT_MV_UNICODE:
+		deserializeMV(xml, type, &STRING_ARRAY::ppstr); break;
+	case PT_MV_BINARY:
+		deserializeMV(xml, type, &BINARY_ARRAY::pbin); break;
+	default:
+		throw NotImplementedError(E3107(tExtendedFieldURI::typeName(type)));
+	}
+}
+
+/**
+ * Unpack multi-value property
+ *
+ * @data:  Property data
+ * @type:  Property type
+ * @xml:   XML node to store values in
+ * @value: Pointer to member containing values
+ * @C:     Structure used to hold values
+ * @T:     Type of the values to store
+ */
+template<typename C, typename T>
+inline void tExtendedProperty::serializeMV(const void *data, proptype_t type,
+    XMLElement *xml, T *C::* value) const
+{
+	const C *content = static_cast<const C *>(data);
+	for (T *val = content->*value; val < content->*value + content->count; ++val) {
+		if constexpr (std::is_same_v<T, char *>)
+			serialize(*val, type&~MV_FLAG, xml->InsertNewChildElement("t:Value"));
+		else
+			serialize(val, type&~MV_FLAG, xml->InsertNewChildElement("t:Value"));
+	}
+}
+
+/**
+ * Write property value to XML
+ *
+ * @data:  Property data
+ * @type:  Property type
+ * @xml:   XML node to store value(s) in
+ */
+void tExtendedProperty::serialize(const void *data, proptype_t type,
+    XMLElement *xml) const
+{
+	switch (type) {
+	case PT_BOOLEAN:
+		return xml->SetText(bool(*(reinterpret_cast<const uint8_t *>(data))));
+	case PT_SHORT:
+		return xml->SetText(*reinterpret_cast<const int16_t *>(data));
+	case PT_LONG:
+	case PT_ERROR:
+		return xml->SetText(*reinterpret_cast<const int32_t *>(data));
+	case PT_I8:
+	case PT_CURRENCY:
+		return xml->SetText(*reinterpret_cast<const int64_t *>(data));
+	case PT_SYSTIME:
+		return sTimePoint::fromNT(*reinterpret_cast<const int64_t *>(data)).serialize(xml);
+	case PT_FLOAT:
+		return xml->SetText(*(reinterpret_cast<const float *>(data)));
+	case PT_DOUBLE:
+	case PT_APPTIME:
+		return xml->SetText(*(reinterpret_cast<const double *>(data)));
+	case PT_STRING8:
+	case PT_UNICODE: {
+		std::string filtered(reinterpret_cast<const char *>(data));
+		utf8_filter(filtered.data());
+		filtered.resize(strlen(filtered.c_str()));
+		return xml->SetText(filtered.c_str());
+	}
+	case PT_BINARY:
+		return xml->SetText(sBase64Binary(static_cast<const BINARY *>(data)).serialize().c_str());
+	case PT_MV_SHORT:
+		return serializeMV(data, type, xml, &SHORT_ARRAY::ps);
+	case PT_MV_LONG:
+		return serializeMV(data, type, xml, &LONG_ARRAY::pl);
+	case PT_MV_I8:
+	case PT_MV_CURRENCY:
+	case PT_MV_SYSTIME:
+		return serializeMV(data, type, xml, &LONGLONG_ARRAY::pll);
+	case PT_MV_FLOAT:
+		return serializeMV(data, type, xml, &FLOAT_ARRAY::mval);
+	case PT_MV_DOUBLE:
+	case PT_MV_APPTIME:
+		return serializeMV(data, type, xml, &DOUBLE_ARRAY::mval);
+	case PT_MV_STRING8:
+	case PT_MV_UNICODE:
+		return serializeMV(data, type, xml, &STRING_ARRAY::ppstr);
+	case PT_MV_BINARY:
+		return serializeMV(data, type, xml, &BINARY_ARRAY::pbin);
+	}
+}
