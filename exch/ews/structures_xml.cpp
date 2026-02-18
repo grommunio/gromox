@@ -159,6 +159,36 @@ decltype(tChangeDescription::fields) tChangeDescription::fields = {{
 	{"YomiCompanyName", {[](auto &&...args) STATIC_IN_CXX23 { convText(NtYomiCompanyName, args...); }}},
 }};
 
+
+/**
+ * Find field information for given type/name combination
+ *
+ * @type:  Object type name
+ * @name:  Field name
+ *
+ * Tries to find the best match for the type, i.e. if an exact match for the
+ * given type exists, returns the corresponding field, otherwise selects the
+ * generic fallback (unset type) for that field.
+ *
+ * This behavior is necessary because the typing is inconsistent in Outlook,
+ * e.g. the item:Sensitivity URI might be given as Message::Sensitivity field.
+ *
+ * Returns the field information, or nullptr if not found.
+ */
+const tChangeDescription::Field *
+tChangeDescription::find(const char *type, const char *name)
+{
+	const Field *specific = nullptr, *general = nullptr;
+	auto matches = fields.equal_range(name);
+	for (auto it = matches.first; it != matches.second; ++it) {
+		if (!it->second.type)
+			general = &it->second;
+		else if (!strcmp(it->second.type, type))
+			specific = &it->second;
+	}
+	return specific ? specific : general;
+}
+
 /**
  * Create a property, copying the value.
  *
@@ -169,6 +199,47 @@ template<typename T>
 TAGGED_PROPVAL tChangeDescription::mkProp(proptag_t tag, const T &val)
 {
 	return TAGGED_PROPVAL{tag, EWSContext::construct<T>(val)};
+}
+
+/**
+ * Convert XML object to property
+ *
+ * @type:   Object name
+ * @name:   Field name
+ * @value:  Value structure
+ * @shape:  Shape to write the property to
+ */
+void tChangeDescription::convProp(const char *type, const char *name,
+    const tinyxml2::XMLElement *value, sShape &shape)
+{
+	const Field *field = find(type, name);
+	if (!field) {
+		mlog(LV_WARN, "ews: no conversion for %s::%s", type, name);
+		return;
+	}
+	field->conv(value, shape);
+}
+
+/**
+ * Convert Body tag to property
+ *
+ * @xml:     XML node containing the body
+ * @shape:   Shape to store the data in
+ */
+void tChangeDescription::convBody(const tinyxml2::XMLElement *xml, sShape &shape)
+{
+	const char *bodyType = xml->Attribute("BodyType");
+	Enum::BodyTypeType type = bodyType ? bodyType : Enum::Text;
+	auto text = znul(xml->GetText());
+	if (type == Enum::Text) {
+		shape.write(TAGGED_PROPVAL{PR_BODY, const_cast<char *>(text)});
+		return;
+	}
+	size_t len = strlen(text);
+	if (len > UINT32_MAX)
+		throw InputError(E3256);
+	auto html = EWSContext::construct<BINARY>(BINARY{static_cast<uint32_t>(strlen(text)), {deconst(text)}});
+	shape.write(TAGGED_PROPVAL{PR_HTML, html});
 }
 
 /**
@@ -187,6 +258,21 @@ void tChangeDescription::convBool(proptag_t tag, const XMLElement *v, sShape &sh
 }
 
 /**
+ * Property conversion function for boolean fields
+ *
+ * @name:   Tag name
+ * @v:      XML value node
+ * @shape:  Shape to store property in
+ */
+void tChangeDescription::convBool(const PROPERTY_NAME &name,
+    const XMLElement *v, sShape &shape)
+{
+	auto tag = shape.tag(name);
+	if (tag)
+		convBool(tag, v, shape);
+}
+
+/**
  * Property conversion function for datetime fields
  *
  * @tag:    Tag ID
@@ -201,6 +287,21 @@ void tChangeDescription::convDate(proptag_t tag, const XMLElement *v, sShape &sh
 	shape.write(mkProp(tag, sTimePoint(text).toNT()));
 	if (strlen(text) == 19)
 		shape.offsetProps.emplace_back(tag);
+}
+
+/**
+ * Property conversion function for datetime fields
+ *
+ * @name:   Tag name
+ * @v:      XML value node
+ * @shape:  Shape to store property in
+ */
+void tChangeDescription::convDate(const PROPERTY_NAME &name,
+    const XMLElement *v, sShape &shape)
+{
+	auto tag = shape.tag(name);
+	if (tag)
+		convDate(tag, v, shape);
 }
 
 /**
@@ -223,7 +324,7 @@ tChangeDescription::convEnumIndex(proptag_t tag, const XMLElement *v, sShape &sh
 /**
  * Property coversion function for enumerations
  *
- * @name:   Property name
+ * @tag:    Tag ID
  * @v:      XML value node
  * @shape:  Shape to store property in
  * @ET:     Enumeration type
@@ -238,12 +339,71 @@ void tChangeDescription::convEnumIndex(const PROPERTY_NAME &name,
 	shape.write(mkProp(shape.tag(name), PT(ET(znul(v->GetText())).index())));
 }
 
+/**
+ * Property conversion function for text fields
+ *
+ * @tag:    Tag ID
+ * @v:      XML value node
+ * @shape:  Shape to store property in
+ */
+void tChangeDescription::convText(proptag_t tag, const XMLElement *v, sShape &shape)
+{
+	shape.write(TAGGED_PROPVAL{tag, deconst(znul(v->GetText()))});
+}
+
+/**
+ * Property conversion function for text fields
+ *
+ * @name:   Tag name
+ * @v:      XML value node
+ * @shape:  Shape to store property in
+ */
+void tChangeDescription::convText(const PROPERTY_NAME &name,
+    const XMLElement *v, sShape &shape)
+{
+	auto tag = shape.tag(name);
+	if (tag)
+		convText(tag, v, shape);
+}
+
+void tChangeDescription::convTzAttr(const PROPERTY_NAME &name,
+    const XMLElement *v, sShape &shape)
+{
+	const char *id = v->Attribute("Id");
+	if (!id || !*id)
+		return;
+	auto tag = shape.tag(name);
+	if (tag)
+		shape.write(TAGGED_PROPVAL{tag, EWSContext::cpystr(id)});
+}
+
 void tChangeDescription::convInt32(const PROPERTY_NAME &name,
     const XMLElement *v, sShape &shape)
 {
 	auto tag = shape.tag(name);
 	if (tag)
 		shape.write(mkProp(tag, static_cast<int32_t>(strtol(znul(v->GetText()), nullptr, 10))));
+}
+
+/**
+ * Property conversion function for task:PercentComplete
+ *
+ * EWS uses 0 to 100, PidLidPercentComplete stores 0.0 to 1.0.
+ */
+void tChangeDescription::convPercentComplete(const XMLElement *v, sShape &shape)
+{
+	double pc = strtod(znul(v->GetText()), nullptr);
+	if (!(pc >= 0 && pc <= 100))
+		throw EWSError::InvalidPercentCompleteValue(E3624);
+	auto tag = shape.tag(NtPercentComplete);
+	if (tag)
+		shape.write(TAGGED_PROPVAL{tag, EWSContext::construct<double>(pc / 100.0)});
+}
+
+/* Written by upd_flag, which needs the stored item */
+void tChangeDescription::convFlag(const XMLElement *v, sShape &shape)
+{
+	shape.flag = v;
 }
 
 void tChangeDescription::convSensitivity(const XMLElement *v, sShape &shape)
@@ -253,4 +413,41 @@ void tChangeDescription::convSensitivity(const XMLElement *v, sShape &shape)
 	if (tag)
 		shape.write(mkProp(tag, static_cast<uint8_t>(
 			Enum::SensitivityChoicesType{znul(v->GetText())}.index() >= 2 ? TRUE : false)));
+}
+
+void tChangeDescription::convUID(const XMLElement *v, sShape &shape)
+{
+	const char *text = v->GetText();
+	if (!text || !*text)
+		return;
+	auto bin = gromox::hex2bin(text);
+	if (bin.empty())
+		return;
+	auto goid = EWSContext::construct<BINARY>();
+	goid->cb  = bin.size();
+	goid->pv  = EWSContext::alloc(bin.size());
+	memcpy(goid->pv, bin.data(), bin.size());
+	shape.write(NtGlobalObjectId, TAGGED_PROPVAL{PT_BINARY, goid});
+	shape.write(NtCleanGlobalObjectId, TAGGED_PROPVAL{PT_BINARY, goid});
+}
+
+void tChangeDescription::convStrArray(proptag_t tag, const XMLElement *v, sShape &shape)
+{
+	uint32_t count = 0;
+	for (const XMLElement *s = v->FirstChildElement("String"); s != nullptr;
+	     s = s->NextSiblingElement("String"))
+		++count;
+	STRING_ARRAY* categories = EWSContext::construct<STRING_ARRAY>(STRING_ARRAY{count, EWSContext::alloc<char*>(count)});
+	char** dest = categories->ppstr;
+	for (const XMLElement *s = v->FirstChildElement("String"); s != nullptr;
+	     s = s->NextSiblingElement("String"))
+		*dest++ = EWSContext::cpystr(znul(s->GetText()));
+	shape.write(TAGGED_PROPVAL{tag, categories});
+}
+
+void tChangeDescription::convStrArray(const PROPERTY_NAME &name, const XMLElement *v, sShape &shape)
+{
+	auto tag = shape.tag(name);
+	if (tag)
+		convStrArray(tag, v, shape);
 }
