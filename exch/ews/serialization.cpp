@@ -1230,9 +1230,6 @@ tFieldURI::tFieldURI(const XMLElement *xml) :
 	XMLINITA(FieldURI)
 {}
 
-tFieldURI::tFieldURI(std::string uri) : FieldURI(std::move(uri))
-{}
-
 void tFlagType::serialize(XMLElement *xml) const
 {
 	XMLDUMPT(FlagStatus);
@@ -1915,10 +1912,6 @@ void tSyncFolderHierarchyCU::serialize(XMLElement *xml) const
 {
 	XMLDUMPT(folder);
 }
-
-tSyncFolderHierarchyDelete::tSyncFolderHierarchyDelete(const sBase64Binary& fEntryID) :
-	FolderId(fEntryID)
-{}
 
 void tSyncFolderHierarchyDelete::serialize(XMLElement *xml) const
 {

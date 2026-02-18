@@ -38,7 +38,6 @@ using namespace gromox::EWS;
 using namespace gromox::EWS::Exceptions;
 using namespace gromox::EWS::Structures;
 using namespace std::string_literals;
-using namespace tinyxml2;
 
 #define EXT_TRY(expr) EWSContext::ext_error(expr)
 
@@ -4155,6 +4154,9 @@ decltype(tFieldURI::specialMap) tFieldURI::specialMap = {{
 	{"message:ToRecipients", sShape::ToRecipients},
 }};
 
+tFieldURI::tFieldURI(std::string uri) :
+	FieldURI(std::move(uri))
+{}
 
 void tFieldURI::tags(sShape& shape, bool add) const
 {
@@ -5397,71 +5399,6 @@ bool tSerializableTimeZoneTime::valid() const
 ///////////////////////////////////////////////////////////////////////////////
 
 /**
- * @brief      Write property to shape
- *
- * @param      shape  Shape to write property to
- */
-void tSetFolderField::put(sShape& shape) const
-{
-	const XMLElement *child = folder->FirstChildElement();
-	if (!child)
-		throw EWSError::InvalidExtendedPropertyValue(E3178);
-	if (!strcmp(child->Name(), "ExtendedProperty")) {
-		tExtendedProperty prop(child);
-		if (prop.ExtendedFieldURI.tag())
-			shape.write(prop.propval);
-		else
-			shape.write(prop.ExtendedFieldURI.name(), prop.propval);
-	} else {
-		convProp(folder->Name(), child->Name(), child, shape);
-	}
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-/**
- * @brief      Write property to shape
- *
- * @param      shape  Shape to write property to
- */
-void tSetItemField::put(sShape& shape) const
-{
-	const XMLElement *child = item->FirstChildElement();
-	if (!child)
-		throw EWSError::InvalidExtendedPropertyValue(E3108);
-	if (!strcmp(child->Name(), "ExtendedProperty")) {
-		tExtendedProperty prop(child);
-		if (prop.ExtendedFieldURI.tag())
-			shape.write(prop.propval);
-		else
-			shape.write(prop.ExtendedFieldURI.name(), prop.propval);
-	} else if (std::holds_alternative<tIndexedFieldURI>(fieldURI.asVariant())) {
-		const tIndexedFieldURI& uri = std::get<tIndexedFieldURI>(fieldURI.asVariant());
-		auto getId = [&shape](const PROPERTY_NAME& name){return PROP_ID(shape.tag(name));};
-		auto tag = uri.tag(getId);
-		if (!tag) {
-			mlog(LV_WARN, "ews: failed to resolve indexed property %s/%s", uri.FieldURI.c_str(), uri.FieldIndex.c_str());
-			return;
-		} else if (PROP_TYPE(tag) != PT_UNICODE) {
-			/* All currently known indexed fields are text */
-			mlog(LV_WARN, "ews: unsupported indexed property type for %s/%s", uri.FieldURI.c_str(), uri.FieldIndex.c_str());
-			return;
-		}
-		const tinyxml2::XMLElement *value = item;
-		// The value is contained in the lower most text node. The XML path is ignored.
-		for (const tinyxml2::XMLElement *temp = item->FirstChildElement();
-		     temp != nullptr; temp = temp->FirstChildElement())
-			value = temp;
-		const char*	text = value->GetText(); // Life time of the XML node exceeds shape, no need to copy value
-		shape.write(TAGGED_PROPVAL{tag, const_cast<char *>(znul(text))});
-	} else {
-		convProp(item->Name(), child->Name(), child, shape);
-	}
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-/**
  * @brief      Set the percentage, 0.0 to 1.0
  *
  * 100% completes the task and 0% resets it. Anything in between starts
@@ -5591,6 +5528,10 @@ tSubscriptionId::tSubscriptionId(time_duration t) : tsub_rawkey(++globcnt), time
 tSyncFolderHierarchyCU::tSyncFolderHierarchyCU(sFolder &&f)
     noexcept(noexcept(sFolder(std::move(f)))) :
 	folder(std::move(f))
+{}
+
+tSyncFolderHierarchyDelete::tSyncFolderHierarchyDelete(const sBase64Binary &fEntryID) :
+	FolderId(fEntryID)
 {}
 
 ///////////////////////////////////////////////////////////////////////////////

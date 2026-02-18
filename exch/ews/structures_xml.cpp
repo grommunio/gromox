@@ -947,3 +947,71 @@ void tExtendedProperty::serialize(const void *data, proptype_t type,
 		return serializeMV(data, type, xml, &BINARY_ARRAY::pbin);
 	}
 }
+
+///////////////////////////////////////////////////////////////////////////////
+
+/**
+ * Write property to shape
+ *
+ * @shape: Shape to write property to
+ */
+void tSetFolderField::put(sShape &shape) const
+{
+	const XMLElement *child = folder->FirstChildElement();
+	if (!child)
+		throw EWSError::InvalidExtendedPropertyValue(E3178);
+	if (!strcmp(child->Name(), "ExtendedProperty")) {
+		tExtendedProperty prop(child);
+		if (prop.ExtendedFieldURI.tag())
+			shape.write(prop.propval);
+		else
+			shape.write(prop.ExtendedFieldURI.name(), prop.propval);
+	} else {
+		convProp(folder->Name(), child->Name(), child, shape);
+	}
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+/**
+ * Write property to shape
+ *
+ * @shape: Shape to write property to
+ */
+void tSetItemField::put(sShape &shape) const
+{
+	const XMLElement *child = item->FirstChildElement();
+	if (!child)
+		throw EWSError::InvalidExtendedPropertyValue(E3108);
+	if (!strcmp(child->Name(), "ExtendedProperty")) {
+		tExtendedProperty prop(child);
+		if (prop.ExtendedFieldURI.tag())
+			shape.write(prop.propval);
+		else
+			shape.write(prop.ExtendedFieldURI.name(), prop.propval);
+	} else if (std::holds_alternative<tIndexedFieldURI>(fieldURI.asVariant())) {
+		const tIndexedFieldURI &uri = std::get<tIndexedFieldURI>(fieldURI.asVariant());
+		auto getId = [&shape](const PROPERTY_NAME &name) { return PROP_ID(shape.tag(name)); };
+		auto tag = uri.tag(getId);
+		if (!tag) {
+			mlog(LV_WARN, "ews: failed to resolve indexed property %s/%s",
+				uri.FieldURI.c_str(), uri.FieldIndex.c_str());
+			return;
+		} else if (PROP_TYPE(tag) != PT_UNICODE) {
+			/* All currently known indexed fields are text */
+			mlog(LV_WARN, "ews: unsupported indexed property type for %s/%s",
+				uri.FieldURI.c_str(), uri.FieldIndex.c_str());
+			return;
+		}
+		const tinyxml2::XMLElement *value = item;
+		/* The value is contained in the lower most text node. The XML path is ignored. */
+		for (const tinyxml2::XMLElement *temp = item->FirstChildElement();
+		     temp != nullptr; temp = temp->FirstChildElement())
+			value = temp;
+		/* Lifetime of the XML node exceeds shape, no need to copy value */
+		const char *text = value->GetText();
+		shape.write(TAGGED_PROPVAL{tag, deconst(znul(text))});
+	} else {
+		convProp(item->Name(), child->Name(), child, shape);
+	}
+}
