@@ -40,6 +40,8 @@ using namespace gromox::EWS::Structures;
 using namespace std::string_literals;
 using namespace tinyxml2;
 
+#define EXT_TRY(expr) EWSContext::ext_error(expr)
+
 namespace {
 
 /**
@@ -574,6 +576,14 @@ sBase64Binary::sBase64Binary(std::string &&data)
 {}
 
 /**
+ * Returns the base64-encoded form of this string object.
+ */
+std::string sBase64Binary::serialize() const
+{
+	return empty() ? std::string() : base64_encode(*this);
+}
+
+/**
  * @brief      Extract item id
  *
  * OccurrenceItemId and RecurringMasterItemId both yield the id of the
@@ -643,6 +653,20 @@ sAttachmentId::sAttachmentId(const void* data, uint64_t size)
 	ext_pull.init(data, size, EWSContext::alloc, 0);
 	TRY(ext_pull.g_msg_eid(this), E3146, "ErrorInvalidAttachmentId");
 	TRY(ext_pull.g_uint32(&attachment_num), E3147,"ErrorInvalidAttachmentId");
+}
+
+/**
+ * Returns a string containing the Id, including type marker.
+ */
+std::string sAttachmentId::serializeId() const
+{
+	char buff[128];
+	EXT_PUSH ext_push;
+	ext_push.init(buff, 128, 0, nullptr);
+	EXT_TRY(ext_push.p_msg_eid(*this));
+	EXT_TRY(ext_push.p_uint32(attachment_num));
+	EXT_TRY(ext_push.p_int8(tBaseItemId::ID_ATTACHMENT));
+	return std::string(buff, ext_push.m_offset);
 }
 
 /**
@@ -1152,6 +1176,20 @@ sOccurrenceId::sOccurrenceId(const void* data, uint64_t size)
 }
 
 /**
+ * Returns a string containing the Id, including type marker.
+ */
+std::string sOccurrenceId::serializeId() const
+{
+	char buff[128];
+	EXT_PUSH ext_push;
+	ext_push.init(buff, 128, 0, nullptr);
+	EXT_TRY(ext_push.p_msg_eid(*this));
+	EXT_TRY(ext_push.p_uint32(basedate));
+	EXT_TRY(ext_push.p_int8(tBaseItemId::ID_OCCURRENCE));
+	return std::string(buff, ext_push.m_offset);
+}
+
+/**
  * @brief     Parse entry ID from binary data
  *
  * @param     data     Buffer containing the entry ID
@@ -1207,6 +1245,20 @@ eid_t sFolderEntryId::folderId() const
 bool sFolderEntryId::isPrivate() const
 {
 	return eid_type == eitLTPrivateFolder;
+}
+
+/**
+ * Returns a b64-typed string container for this entry ID.
+ */
+sBase64Binary sFolderEntryId::serialize() const
+{
+	sBase64Binary bin;
+	bin.resize(46);
+	EXT_PUSH ext_push;
+	ext_push.init(bin.data(), 46, 0, nullptr);
+	EXT_TRY(ext_push.p_folder_eid(*this));
+	bin.resize(ext_push.m_offset);
+	return bin;
 }
 
 /**
@@ -1300,6 +1352,20 @@ sMessageEntryId& sMessageEntryId::messageId(eid_t mid)
 bool sMessageEntryId::isPrivate() const
 {
 	return eid_type == eitLTPrivateMessage;
+}
+
+/**
+ * Returns a b64-typed string container for this entry ID.
+ */
+sBase64Binary sMessageEntryId::serialize() const
+{
+	sBase64Binary bin;
+	bin.resize(70);
+	EXT_PUSH ext_push;
+	ext_push.init(bin.data(), 70, 0, nullptr);
+	EXT_TRY(ext_push.p_msg_eid(*this));
+	bin.resize(ext_push.m_offset);
+	return bin;
 }
 
 #undef TRY
@@ -2142,6 +2208,43 @@ void sSyncState::convert()
 {
 	if (!given.convert() || !seen.convert() || !read.convert() || !seen_fai.convert())
 			throw DispatchError(E3064);
+}
+
+/**
+ * Serialize the sync state and return it as a base64-encoded string.
+ */
+std::string sSyncState::serialize()
+{
+	tpropval_array_ptr pproplist(tpropval_array_init());
+	if (!pproplist)
+		throw EWSError::NotEnoughMemory(E3035);
+	binary_ptr ser(given.serialize());
+	if (!ser || pproplist->set(MetaTagIdsetGiven1, ser.get()) == ecServerOOM)
+		throw EWSError::NotEnoughMemory(E3036);
+	ser.reset(seen.serialize());
+	if (!ser || pproplist->set(MetaTagCnsetSeen, ser.get()) == ecServerOOM)
+		throw EWSError::NotEnoughMemory(E3037);
+	ser.reset();
+	if (!seen_fai.empty()) {
+		ser.reset(seen_fai.serialize());
+		if (!ser || pproplist->set(MetaTagCnsetSeenFAI, ser.get()) == ecServerOOM)
+			throw EWSError::NotEnoughMemory(E3038);
+	}
+	if (!read.empty()) {
+		ser.reset(read.serialize());
+		if (!ser || pproplist->set(MetaTagCnsetRead, ser.get()) == ecServerOOM)
+			throw EWSError::NotEnoughMemory(E3039);
+	}
+	ser.reset();
+	if (readOffset != 0 && pproplist->set(MetaTagReadOffset, &readOffset) == ecServerOOM)
+		throw EWSError::NotEnoughMemory(E3039);
+
+	EXT_PUSH stateBuffer;
+	if (!stateBuffer.init(nullptr, 0, EXT_FLAG_WCOUNT) ||
+	    stateBuffer.p_tpropval_a(*pproplist) != pack_result::ok)
+		throw EWSError::NotEnoughMemory(E3040);
+
+	return base64_encode({stateBuffer.m_cdata, stateBuffer.m_offset});
 }
 
 /**

@@ -32,8 +32,6 @@ using namespace std::string_literals;
 #define XMLINITA(name) name(fromXMLAttr<decltype(name)>(xml, #name)) ///< Initialize member from XML attribute
 #define XMLDUMPA(name) toXMLAttr(xml, #name, name) ///< Write member into XML attribute
 
-#define EXT_TRY(expr) EWSContext::ext_error(expr)
-
 static void xml_set_filtered_text(tinyxml2::XMLElement *xml, const char *text)
 {
 	std::string filtered(text);
@@ -73,41 +71,9 @@ XMLError ExplicitConvert<EWS::time_point>::deserialize(const tinyxml2::XMLElemen
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-/**
- * Generate serialized string
- *
- * Returns a string containing the Id including type marker.
- */
-std::string sAttachmentId::serializeId() const
-{
-	char buff[128];
-	EXT_PUSH ext_push;
-	ext_push.init(buff, 128, 0, nullptr);
-	EXT_TRY(ext_push.p_msg_eid(*this));
-	EXT_TRY(ext_push.p_uint32(attachment_num));
-	EXT_TRY(ext_push.p_int8(tBaseItemId::ID_ATTACHMENT));
-	return std::string(buff, ext_push.m_offset);
-}
-
 void sAttachmentId::serialize(XMLElement *xml) const
 {
 	xml->SetAttribute("Id", base64_encode(serializeId()).c_str());
-}
-
-/**
- * Generate serialized string
- *
- * Returns a string containing the Id including type marker.
- */
-std::string sOccurrenceId::serializeId() const
-{
-	char buff[128];
-	EXT_PUSH ext_push;
-	ext_push.init(buff, 128, 0, nullptr);
-	EXT_TRY(ext_push.p_msg_eid(*this));
-	EXT_TRY(ext_push.p_uint32(basedate));
-	EXT_TRY(ext_push.p_int8(tBaseItemId::ID_OCCURRENCE));
-	return std::string(buff, ext_push.m_offset);
 }
 
 void sOccurrenceId::serialize(XMLElement *xml) const
@@ -131,16 +97,6 @@ sBase64Binary::sBase64Binary(const XMLElement *xml)
  */
 sBase64Binary::sBase64Binary(const XMLAttribute *xml) : std::string(base64_decode(xml->Value()))
 {}
-
-/**
- * @brief     Return Base64 encoded data
- *
- * @return    std::string containing base64 encoded data
- */
-std::string sBase64Binary::serialize() const
-{
-	return empty() ? std::string() : base64_encode(*this);
-}
 
 /**
  * @brief     Store Base64 encoded data in xml element
@@ -203,77 +159,6 @@ sFolderEntryId::sFolderEntryId(const XMLAttribute *xml)
 {
 	sBase64Binary bin(xml);
 	init(bin.data(), bin.size());
-}
-
-/**
- * @brief     Generate entry ID object
- *
- * @return    Base64 binary containing entry ID
- */
-sBase64Binary sFolderEntryId::serialize() const
-{
-	sBase64Binary bin;
-	bin.resize(46);
-	EXT_PUSH ext_push;
-	ext_push.init(bin.data(), 46, 0, nullptr);
-	EXT_TRY(ext_push.p_folder_eid(*this));
-	bin.resize(ext_push.m_offset);
-	return bin;
-}
-
-/**
- * @brief     Generate entry ID object
- *
- * @return    Base64 binary containing entry ID
- */
-sBase64Binary sMessageEntryId::serialize() const
-{
-	sBase64Binary bin;
-	bin.resize(70);
-	EXT_PUSH ext_push;
-	ext_push.init(bin.data(), 70, 0, nullptr);
-	EXT_TRY(ext_push.p_msg_eid(*this));
-	bin.resize(ext_push.m_offset);
-	return bin;
-}
-
-/**
- * @brief     Serialize sync state
- *
- * @return    Base64 encoded state
- */
-std::string sSyncState::serialize()
-{
-	tpropval_array_ptr pproplist(tpropval_array_init());
-	if (!pproplist)
-		throw EWSError::NotEnoughMemory(E3035);
-	binary_ptr ser(given.serialize());
-	if (!ser || pproplist->set(MetaTagIdsetGiven1, ser.get()) == ecServerOOM)
-		throw EWSError::NotEnoughMemory(E3036);
-	ser.reset(seen.serialize());
-	if (!ser || pproplist->set(MetaTagCnsetSeen, ser.get()) == ecServerOOM)
-		throw EWSError::NotEnoughMemory(E3037);
-	ser.reset();
-	if (!seen_fai.empty()) {
-		ser.reset(seen_fai.serialize());
-		if (!ser || pproplist->set(MetaTagCnsetSeenFAI, ser.get()) == ecServerOOM)
-			throw EWSError::NotEnoughMemory(E3038);
-	}
-	if (!read.empty()) {
-		ser.reset(read.serialize());
-		if (!ser || pproplist->set(MetaTagCnsetRead, ser.get()) == ecServerOOM)
-			throw EWSError::NotEnoughMemory(E3039);
-	}
-	ser.reset();
-	if (readOffset != 0 && pproplist->set(MetaTagReadOffset, &readOffset) == ecServerOOM)
-		throw EWSError::NotEnoughMemory(E3039);
-
-	EXT_PUSH stateBuffer;
-	if (!stateBuffer.init(nullptr, 0, EXT_FLAG_WCOUNT) ||
-	    stateBuffer.p_tpropval_a(*pproplist) != pack_result::ok)
-		throw EWSError::NotEnoughMemory(E3040);
-
-	return base64_encode({stateBuffer.m_cdata, stateBuffer.m_offset});
 }
 
 /**
