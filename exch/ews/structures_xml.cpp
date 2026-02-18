@@ -159,6 +159,54 @@ decltype(tChangeDescription::fields) tChangeDescription::fields = {{
 	{"YomiCompanyName", {[](auto &&...args) STATIC_IN_CXX23 { convText(NtYomiCompanyName, args...); }}},
 }};
 
+/**
+ * Determine size of the primary property structure
+ *
+ * @type:  Property type ID
+ *
+ * Calculates amount of memory to allocate for a given type. Includes only the
+ * primary structure used for storage, i.e. the contained type itself for
+ * single values and a management structure (e.g. BINARY, X_ARRAY) for complex
+ * types. Does not take into account any further necessary allocations.
+ *
+ * In case of dynamic length types (e.g. PT_UNICODE), returns 0.
+ * Returns the memory requirement for a property type.
+ */
+static constexpr size_t typeWidth(proptype_t type)
+{
+	switch (type) {
+	case PT_UNSPECIFIED:  return sizeof(TYPED_PROPVAL);
+	case PT_BOOLEAN:      return 1;
+	case PT_SHORT:        return 2;
+	case PT_LONG:
+	case PT_FLOAT:
+	case PT_ERROR:        return 4;
+	case PT_DOUBLE:
+	case PT_CURRENCY:
+	case PT_APPTIME:
+	case PT_I8:
+	case PT_SYSTIME:      return 8;
+	case PT_OBJECT:
+	case PT_BINARY:       return sizeof(BINARY);
+	case PT_CLSID:        return sizeof(GUID);
+	case PT_SVREID:       return sizeof(SVREID);
+	case PT_SRESTRICTION: return sizeof(RESTRICTION);
+	case PT_ACTIONS:      return sizeof(RULE_ACTIONS);
+	case PT_MV_SHORT:     return sizeof(SHORT_ARRAY);
+	case PT_MV_LONG:      return sizeof(LONG_ARRAY);
+	case PT_MV_FLOAT:     return sizeof(FLOAT_ARRAY);
+	case PT_MV_DOUBLE:
+	case PT_MV_APPTIME:   return sizeof(DOUBLE_ARRAY);
+	case PT_MV_CURRENCY:
+	case PT_MV_I8:
+	case PT_MV_SYSTIME:   return sizeof(LONGLONG_ARRAY);
+	case PT_MV_STRING8:
+	case PT_MV_UNICODE:   return sizeof(STRING_ARRAY);
+	case PT_MV_CLSID:     return sizeof(GUID_ARRAY);
+	case PT_MV_BINARY:    return sizeof(BINARY_ARRAY);
+	default:              return 0;
+	}
+}
 
 /**
  * Find field information for given type/name combination
@@ -627,4 +675,75 @@ void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
 	auto uri = src->FirstChildElement("FieldURI");
 	Requests::widen_addr(dst, uri != nullptr ? uri->Attribute("FieldURI") : nullptr,
 		getEssdn);
+}
+
+void *tRestriction::loadConstant(const tinyxml2::XMLElement *parent, proptype_t type)
+{
+	const tinyxml2::XMLElement *constantNode = parent->FirstChildElement("Constant");
+	if (!constantNode)
+		return nullptr;
+	const char *value = constantNode->Attribute("Value");
+	if (!value)
+		throw EWSError::InvalidRestriction(E3234);
+	size_t allocSize = typeWidth(type);
+	auto dest = allocSize ? EWSContext::alloc(allocSize) : nullptr;
+	switch(type) {
+	case PT_SHORT:{
+		int temp;
+		XMLError res = constantNode->QueryIntAttribute("Value", &temp);
+		if (res != XML_SUCCESS || temp < SHRT_MIN || temp > USHRT_MAX)
+			throw EWSError::InvalidRestriction(E3235(value));
+		*static_cast<int16_t *>(dest) = temp;
+		break;
+	}
+	case PT_ERROR:
+	case PT_LONG:
+		if (constantNode->QueryIntAttribute("Value", static_cast<int32_t *>(dest)) != XML_SUCCESS)
+			throw EWSError::InvalidRestriction(E3236(value));
+		break;
+	case PT_FLOAT:
+		if (constantNode->QueryFloatAttribute("Value", static_cast<float*>(dest)) != XML_SUCCESS)
+			throw EWSError::InvalidRestriction(E3237(value));
+		break;
+	case PT_DOUBLE:
+	case PT_APPTIME:
+		if (constantNode->QueryDoubleAttribute("Value", static_cast<double*>(dest)) != XML_SUCCESS)
+			throw EWSError::InvalidRestriction(E3238(value));
+		break;
+	case PT_BOOLEAN:
+		if (constantNode->QueryBoolAttribute("Value", static_cast<bool*>(dest)) != XML_SUCCESS)
+			throw EWSError::InvalidRestriction(E3239(value));
+		break;
+	case PT_CURRENCY:
+	case PT_I8:
+		if (constantNode->QueryInt64Attribute("Value", static_cast<int64_t *>(dest)) != XML_SUCCESS)
+			throw EWSError::InvalidRestriction(E3240(value));
+		break;
+	case PT_SYSTIME:
+		*static_cast<uint64_t*>(dest) = sTimePoint(constantNode->Attribute("Value")).toNT(); break;
+	case PT_STRING8:
+	case PT_UNICODE: {
+		size_t len = strlen(value);
+		dest = EWSContext::alloc(len + 1);
+		memcpy(static_cast<char *>(dest), value, len + 1);
+		break;
+	}
+	case PT_BINARY: {
+		std::string_view src = value;
+		auto bin = static_cast<BINARY *>(dest);
+		bin->pv = EWSContext::alloc(src.size() + 1);
+		size_t outlen = 0;
+		if (base64nl_decode_sized(src, bin->pv, src.size() + 1, &outlen) < 0)
+			throw EWSError::InvalidRestriction(E3580(src));
+		bin->cb = outlen;
+		break;
+	}
+	case PT_CLSID:
+		if (!static_cast<GUID *>(dest)->from_str(value))
+			throw EWSError::InvalidRestriction(E3581(value));
+		break;
+	default:
+		throw EWSError::InvalidRestriction(E3241(tExtendedFieldURI::typeName(type)));
+	}
+	return dest;
 }
