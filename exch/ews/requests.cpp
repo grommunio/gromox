@@ -5079,7 +5079,8 @@ mUpdateFolderResponse execute(mUpdateFolderRequest &&request, const EWSContext &
 		for (const auto &update : change.Updates)
 			if (std::holds_alternative<tSetFolderField>(update))
 				std::get<tSetFolderField>(update).put(shape);
-		bool permission_change = shape.permissionSet != nullptr || shape.calendarPermissionSet != nullptr;
+		const auto &upd = shape.upd();
+		bool permission_change = upd.permissionSet || upd.calendarPermissionSet;
 		TPROPVAL_ARRAY props = shape.write();
 		PROPTAG_ARRAY tagsRm = shape.remove();
 		PROBLEM_ARRAY problems;
@@ -5089,10 +5090,13 @@ mUpdateFolderResponse execute(mUpdateFolderRequest &&request, const EWSContext &
 		if (!ctx.plugin().exmdb.remove_folder_properties(dir.c_str(),
 		    folder.folderId, tagsRm))
 			throw EWSError::FolderSave(E3176);
-		if (shape.permissionSet)
-			ctx.writePermissions(dir, folder.folderId, tPermissionSet(shape.permissionSet).write());
-		else if (shape.calendarPermissionSet)
-			ctx.writePermissions(dir, folder.folderId, tCalendarPermissionSet(shape.calendarPermissionSet).write());
+		if (upd.permissionSet) {
+			upd.permissionSet.raise();
+			ctx.writePermissions(dir, folder.folderId, upd.permissionSet.value->write());
+		} else if (upd.calendarPermissionSet) {
+			upd.calendarPermissionSet.raise();
+			ctx.writePermissions(dir, folder.folderId, upd.calendarPermissionSet.value->write());
+		}
 		ctx.updated(dir, folder);
 		mUpdateFolderResponseMessage msg;
 		msg.Folders.emplace_back(ctx.loadFolder(dir, folder.folderId, idOnly));
@@ -5241,7 +5245,9 @@ static void upd_flag(const EWSContext &ctx, const std::string &dir,
 	auto subject = props.get<const char>(PR_SUBJECT);
 	if (auto w = shape.writes(PR_SUBJECT))
 		subject = static_cast<const char *>(w->pvalue);
-	EWSContext::writeFlag(tFlagType(shape.flag), shape, subject,
+	const auto &flag = shape.upd().flag;
+	flag.raise();
+	EWSContext::writeFlag(*flag.value, shape, subject,
 		flags != nullptr && *flags & MSGFLAG_UNSENT,
 		reqTag != 0 && props.has(reqTag));
 }
@@ -5255,22 +5261,24 @@ static void upd_flag(const EWSContext &ctx, const std::string &dir,
 static void delete_attendees(const sItemChangeDescription &update,
     sShape &shape)
 {
-	static const XMLElement *const empty = [] {
-		static XMLDocument doc;
-		return doc.NewElement("Attendees");
-	}();
 	auto del = std::get_if<tDeleteItemField>(&update);
 	if (del == nullptr)
 		return;
 	auto uri = std::get_if<tFieldURI>(&del->fieldURI.asVariant());
 	if (uri == nullptr)
 		return;
+	int kind;
 	if (uri->FieldURI == "calendar:RequiredAttendees")
-		shape.requiredAttendees = empty;
+		kind = 0;
 	else if (uri->FieldURI == "calendar:OptionalAttendees")
-		shape.optionalAttendees = empty;
+		kind = 1;
 	else if (uri->FieldURI == "calendar:Resources")
-		shape.resourceAttendees = empty;
+		kind = 2;
+	else
+		return;
+	auto &list = shape.upd().attendees[kind];
+	list.value.emplace();
+	list.bad = nullptr;
 }
 
 /**
@@ -5485,18 +5493,18 @@ static void upd_check_resolved(const EWSContext &ctx, const std::string &dir,
 	    CP_ACP, mid, PR_MESSAGE_CLASS, &cls) || cls == nullptr ||
 	    class_match_prefix(static_cast<const char *>(cls), "IPM.Note") != 0)
 		return;
-	const tinyxml2::XMLElement *given[] = {
-		shape.toRecipients, shape.ccRecipients, shape.bccRecipients,
-	};
-	for (auto xml : given) {
-		if (xml == nullptr)
+	static const sShapeUpdate noUpdate;
+	auto upd = shape.updates();
+	/* To, Cc and Bcc recipients */
+	auto &given = (upd != nullptr ? *upd : noUpdate).recipients;
+	for (const auto &list : given) {
+		if (!list)
 			continue;
-		for (auto e = xml->FirstChildElement("Mailbox"); e != nullptr;
-		     e = e->NextSiblingElement("Mailbox")) {
-			tEmailAddressType addr(e);
+		for (const auto &addr : *list.value)
 			if (!addr.empty() && !addr.addressable())
 				throw EWSError::InvalidRecipients(E3618(*addr.Name));
-		}
+		/* A malformed entry ends the list */
+		list.raise();
 	}
 	TARRAY_SET rows{};
 	if (!ctx.plugin().exmdb.get_message_rcpts(dir.c_str(), mid, &rows))
@@ -5506,7 +5514,7 @@ static void upd_check_resolved(const EWSContext &ctx, const std::string &dir,
 		auto flags = row.get<const uint32_t>(PR_RECIPIENT_FLAGS);
 		/* Same rows as EWSContext::send() checks */
 		if ((type != nullptr && *type >= MAPI_TO && *type <= MAPI_BCC &&
-		    given[*type - MAPI_TO] != nullptr) ||
+		    given[*type - MAPI_TO]) ||
 		    (flags != nullptr && (*flags & recipOrganizer ||
 		    !(*flags & recipSendable))) || ctx.addressable(row))
 			continue;
@@ -5809,13 +5817,16 @@ void process(mUpdateItemRequest &&request, XMLElement *response, const EWSContex
 		    (*request.MessageDisposition == Enum::SendOnly ||
 		    *request.MessageDisposition == Enum::SendAndSaveCopy))
 			upd_check_resolved(ctx, dir, mid.messageId(), shape);
-		if (shape.recurrence && change.ItemId.isOccurrence())
+		const auto &upd = shape.upd();
+		if (upd.recurrence && change.ItemId.isOccurrence())
 			throw EWSError::InvalidPropertySet(E3484);
-		if (shape.recurrence)
-			ctx.applyRecurrence(dir, mid.messageId(), shape.recurrence, shape);
-		else if (!change.ItemId.isOccurrence())
+		if (upd.recurrence) {
+			upd.recurrence.raise();
+			ctx.applyRecurrence(dir, mid.messageId(), *upd.recurrence.value, shape);
+		} else if (!change.ItemId.isOccurrence()) {
 			ctx.moveRecurrence(dir, mid.messageId(), shape);
-		if (shape.flag != nullptr)
+		}
+		if (upd.flag)
 			upd_flag(ctx, dir, mid.messageId(), shape);
 		const char* username = ctx.effectiveUser(parentFolder);
 		mUpdateItemResponseMessage msg;
@@ -5897,8 +5908,8 @@ void process(mUpdateItemRequest &&request, XMLElement *response, const EWSContex
 				throw EWSError::ItemSave(E3418);
 			msg.ConflictResults.Count = problems.count;
 			ctx.plugin().unloadMessageInstance(dir, mid.messageId());
-			if (shape.requiredAttendees || shape.optionalAttendees ||
-			    shape.resourceAttendees) {
+			if (upd.attendees[0] || upd.attendees[1] ||
+			    upd.attendees[2]) {
 				oldRcpts.emplace();
 				if (!ctx.plugin().exmdb.get_message_rcpts(
 				    dir.c_str(), mid.messageId(), &*oldRcpts))
@@ -5916,8 +5927,8 @@ void process(mUpdateItemRequest &&request, XMLElement *response, const EWSContex
 				    mid.messageId(), shape, *oldRcpts,
 				    !(ch & (BIT_CH_START | BIT_CH_END | BIT_CH_RECUR)));
 			}
-			if (shape.toRecipients || shape.ccRecipients ||
-			    shape.bccRecipients)
+			if (upd.recipients[0] || upd.recipients[1] ||
+			    upd.recipients[2])
 				ctx.updateMessageRecipients(dir, parentFolder,
 				    mid.messageId(), shape);
 		}

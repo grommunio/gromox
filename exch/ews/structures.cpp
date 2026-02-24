@@ -1468,6 +1468,9 @@ sShape::PropInfo::PropInfo(uint8_t f, const PROPERTY_NAME* n) : name(n), flags(f
 sShape::PropInfo::PropInfo(uint8_t f, const TAGGED_PROPVAL* p) : prop(p), flags(f)
 {}
 
+sShape::sShape() = default;
+sShape::~sShape() = default;
+
 /**
  * @brief      Initialize shape from folder shape
  *
@@ -1523,17 +1526,34 @@ sShape::sShape(const tItemChange& changes)
 }
 
 /**
- * @brief      Initialize shape properties
- *
- * Marks each property as explicitely requested as field.
- *
- * @param      tp     Array of propvals
+ * Initialize shape properties. Marks each property as explicitely requested as
+ * field.
  */
-sShape::sShape(const TPROPVAL_ARRAY& tp)
+sShape::sShape(const TPROPVAL_ARRAY &tp)
 {
 	props.reserve(tp.count);
 	for (const auto &prop : tp)
 		props.emplace(prop.proptag, PropInfo(FL_FIELD, &prop));
+}
+
+/**
+ * Get the update parts for filling. (Auto-created on first use.)
+ */
+sShapeUpdate &sShape::upd()
+{
+	if (m_upd == nullptr)
+		m_upd = std::make_unique<sShapeUpdate>();
+	return *m_upd;
+}
+
+/**
+ * @brief      Get the update parts for reading
+ *
+ * @return     Parts of the update or nullptr if none was filled
+ */
+const sShapeUpdate *sShape::updates() const
+{
+	return m_upd.get();
 }
 
 /**

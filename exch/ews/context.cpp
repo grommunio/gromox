@@ -4173,7 +4173,7 @@ void EWSContext::propagateAttendees(const std::string &dir, uint64_t fid,
  * @param      dir       Store directory
  * @param      parent    Parent folder specification
  * @param      mid       Message ID of the calendar item
- * @param      shape     Shape containing attendee XML pointers
+ * @param      shape     Shape containing the attendee lists
  * @param      oldRcpts  Recipients of the item before the update
  * @param      keepResponses  Whether attendees that stay keep their
  *                       response
@@ -4195,11 +4195,13 @@ void EWSContext::updateAttendees(const std::string &dir,
 	for (const auto &row : oldRcpts)
 		oldAddrs.emplace_back(rcptAddress(row));
 	uint32_t row_id = 0;
-	auto parseAttendees = [&](const tinyxml2::XMLElement *xml, uint32_t type) {
-		for (auto entry = xml->FirstChildElement("Attendee");
-		     entry != nullptr;
-		     entry = entry->NextSiblingElement("Attendee")) {
-			tAttendee att(entry);
+	static const sShapeUpdate noUpdate;
+	auto upd = shape.updates();
+	/* Required, optional and resource attendees */
+	auto &lists = (upd != nullptr ? *upd : noUpdate).attendees;
+	auto parseAttendees = [&](const sUpdatePart<std::vector<tAttendee>> &list,
+	    uint32_t type) {
+		for (const auto &att : *list.value) {
 			if (att.Mailbox.empty())
 				continue;
 			auto rcpt = rcpts->emplace();
@@ -4226,6 +4228,8 @@ void EWSContext::updateAttendees(const std::string &dir,
 					throw EWSError::NotEnoughMemory(E3456);
 			}
 		}
+		/* A malformed entry ends the list */
+		list.raise();
 	};
 	for (const auto &row : oldRcpts) {
 		auto type = row.get<const uint32_t>(PR_RECIPIENT_TYPE);
@@ -4233,9 +4237,9 @@ void EWSContext::updateAttendees(const std::string &dir,
 		bool keep = flags != nullptr && *flags & recipOrganizer;
 		if (!keep && type != nullptr) {
 			auto t = *type & 0xf;
-			keep = (t == MAPI_TO && !shape.requiredAttendees) ||
-			       (t == MAPI_CC && !shape.optionalAttendees) ||
-			       (t == MAPI_BCC && !shape.resourceAttendees);
+			keep = (t == MAPI_TO && !lists[0]) ||
+			       (t == MAPI_CC && !lists[1]) ||
+			       (t == MAPI_BCC && !lists[2]);
 		}
 		if (!keep)
 			continue;
@@ -4247,12 +4251,12 @@ void EWSContext::updateAttendees(const std::string &dir,
 		++row_id;
 	}
 	auto firstNew = rcpts->count;
-	if (shape.requiredAttendees)
-		parseAttendees(shape.requiredAttendees, MAPI_TO);
-	if (shape.optionalAttendees)
-		parseAttendees(shape.optionalAttendees, MAPI_CC);
-	if (shape.resourceAttendees)
-		parseAttendees(shape.resourceAttendees, MAPI_BCC);
+	if (lists[0])
+		parseAttendees(lists[0], MAPI_TO);
+	if (lists[1])
+		parseAttendees(lists[1], MAPI_CC);
+	if (lists[2])
+		parseAttendees(lists[2], MAPI_BCC);
 
 	/* Attendees removed from and added to the replaced kinds */
 	std::vector<attendee_key> newKeys, replaced, removed;
@@ -4268,9 +4272,9 @@ void EWSContext::updateAttendees(const std::string &dir,
 		    (flags != nullptr && *flags & recipOrganizer))
 			continue;
 		auto t = *type & 0xf;
-		if ((t == MAPI_TO && shape.requiredAttendees) ||
-		    (t == MAPI_CC && shape.optionalAttendees) ||
-		    (t == MAPI_BCC && shape.resourceAttendees))
+		if ((t == MAPI_TO && lists[0]) ||
+		    (t == MAPI_CC && lists[1]) ||
+		    (t == MAPI_BCC && lists[2]))
 			replaced.emplace_back(make_key(std::string(oldAddrs[i]),
 			                      row));
 	}
@@ -4347,7 +4351,7 @@ void EWSContext::updateAttendees(const std::string &dir,
  * @param      dir     Store directory
  * @param      parent  Parent folder specification
  * @param      mid     Message ID of the mail item
- * @param      shape   Shape containing recipient XML pointers
+ * @param      shape   Shape containing the recipient lists
  */
 void EWSContext::updateMessageRecipients(const std::string &dir,
     const sFolderSpec &parent, uint64_t mid, const sShape &shape) const
@@ -4368,6 +4372,10 @@ void EWSContext::updateMessageRecipients(const std::string &dir,
 		throw EWSError::NotEnoughMemory(E3460);
 	auto cl_rcpts = HX::make_scope_exit([&]() { tarray_set_free(rcpts); });
 	uint32_t nextRow = 0;
+	static const sShapeUpdate noUpdate;
+	auto upd = shape.updates();
+	/* To, Cc and Bcc recipients */
+	auto &lists = (upd != nullptr ? *upd : noUpdate).recipients;
 	for (const auto &old : old_rcpts) {
 		auto rowId = old.get<const uint32_t>(PR_ROWID);
 		if (rowId == nullptr)
@@ -4376,9 +4384,9 @@ void EWSContext::updateMessageRecipients(const std::string &dir,
 			nextRow = *rowId + 1;
 		auto rtype = old.get<const uint32_t>(PR_RECIPIENT_TYPE);
 		bool replace = rtype != nullptr &&
-		               ((*rtype == MAPI_TO && shape.toRecipients != nullptr) ||
-		                (*rtype == MAPI_CC && shape.ccRecipients != nullptr) ||
-		                (*rtype == MAPI_BCC && shape.bccRecipients != nullptr));
+		               ((*rtype == MAPI_TO && lists[0]) ||
+		                (*rtype == MAPI_CC && lists[1]) ||
+		                (*rtype == MAPI_BCC && lists[2]));
 		if (!replace)
 			continue;
 		/* A row containing only PR_ROWID removes that recipient */
@@ -4388,13 +4396,10 @@ void EWSContext::updateMessageRecipients(const std::string &dir,
 		if (rcpt->set(PR_ROWID, rowId) != ecSuccess)
 			throw EWSError::NotEnoughMemory(E3461);
 	}
-	auto parseRcpts = [&](const tinyxml2::XMLElement *xml, uint32_t type) {
-		if (xml == nullptr)
+	auto parseRcpts = [&](const sUpdatePart<std::vector<tEmailAddressType>> &list, uint32_t type) {
+		if (!list)
 			return;
-		for (auto entry = xml->FirstChildElement("Mailbox");
-		     entry != nullptr;
-		     entry = entry->NextSiblingElement("Mailbox")) {
-			tEmailAddressType addr(entry);
+		for (const auto &addr : *list.value) {
 			if (addr.empty())
 				continue;
 			auto rcpt = rcpts->emplace();
@@ -4404,10 +4409,12 @@ void EWSContext::updateMessageRecipients(const std::string &dir,
 				throw EWSError::NotEnoughMemory(E3461);
 			++nextRow;
 		}
+		/* A malformed entry ends the list */
+		list.raise();
 	};
-	parseRcpts(shape.toRecipients, MAPI_TO);
-	parseRcpts(shape.ccRecipients, MAPI_CC);
-	parseRcpts(shape.bccRecipients, MAPI_BCC);
+	parseRcpts(lists[0], MAPI_TO);
+	parseRcpts(lists[1], MAPI_CC);
+	parseRcpts(lists[2], MAPI_BCC);
 
 	if (rcpts->count == 0)
 		return;
@@ -4450,7 +4457,7 @@ static uint64_t clip_time(const std::optional<TZDEF> &tz, uint32_t rtime)
 }
 
 /**
- * @brief      Convert EWS Recurrence XML to MAPI properties and write to shape
+ * @brief      Convert a recurrence to MAPI properties and write to shape
  *
  * Used by UpdateItem when the client modifies the recurrence of an existing
  * calendar item.  The start/end times needed for blob construction are taken
@@ -4458,13 +4465,14 @@ static uint64_t clip_time(const std::optional<TZDEF> &tz, uint32_t rtime)
  *
  * @param      dir   Store directory
  * @param      mid   Message ID of the calendar item
- * @param      xml   XML element containing the Recurrence child elements
+ * @param      rec   Recurrence pattern and range to set
  * @param      shape Shape to write properties to
  */
 void EWSContext::applyRecurrence(const std::string &dir, uint64_t mid,
-    const tinyxml2::XMLElement *xml, sShape &shape) const
+    const tRecurrenceType &rec, sShape &shape) const
 {
-	tRecurrenceType recurrence(xml);
+	/* Shifted to the zone of the item below */
+	tRecurrenceType recurrence(rec);
 
 	/* Resolve named property IDs for start/end and all-day flag */
 	const PROPERTY_NAME pn_buf[] = {

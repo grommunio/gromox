@@ -8,6 +8,7 @@
  * written to, XML elements.
  */
 #include <cstring>
+#include <exception>
 #include <string>
 #include <utility>
 #include <variant>
@@ -60,17 +61,62 @@ decltype(tChangeDescription::itemTypes) tChangeDescription::itemTypes = {
 	"Task",
 };
 
+/**
+ * Fill a part of an update from its XML element
+ *
+ * @part:  Part to fill
+ * @xml:   XML element to parse
+ *
+ * A malformed element is no error here. It is kept in the part and
+ * raised where the part is used. Filling a part again replaces it.
+ */
+template<typename T> static void
+fillPart(sUpdatePart<T> &part, const XMLElement *xml)
+{
+	part.value.emplace();
+	part.bad = nullptr;
+	try {
+		*part.value = T(xml);
+	} catch (...) {
+		part.bad = std::current_exception();
+	}
+}
+
+/**
+ * Fill a list part of an update from its XML element
+ *
+ * @part:  Part to fill
+ * @xml:   XML element containing the entries
+ * @name:  Element name of an entry
+ *
+ * Stops at the first malformed entry and keeps the entries in front of
+ * it, see fillPart.
+ */
+template<typename T> static void fillList(sUpdatePart<std::vector<T>> &part,
+    const XMLElement *xml, const char *name)
+{
+	part.value.emplace();
+	part.bad = nullptr;
+	try {
+		for (auto entry = xml->FirstChildElement(name); entry != nullptr;
+		     entry = entry->NextSiblingElement(name))
+			part.value->emplace_back(entry);
+	} catch (...) {
+		part.bad = std::current_exception();
+	}
+}
+
 /* List of field-to-conversion function mapping */
 decltype(tChangeDescription::fields) tChangeDescription::fields = {{
 	{"ActualWork", {[](auto &&...args) STATIC_IN_CXX23 { convInt32(NtTaskActualEffort, args...); }, "Task"}},
 	{"AssistantName", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_ASSISTANT, args...); }}},
-	{"BccRecipients", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.bccRecipients = xml; }, "Message"}},
+	{"BccRecipients", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { fillList(shape.upd().recipients[2], xml, "Mailbox"); }, "Message"}},
 	{"BillingInformation", {[](auto &&...args) STATIC_IN_CXX23 { convText(NtBilling, args...); }, "Task"}},
 	{"Birthday", {[](auto &&...args) STATIC_IN_CXX23 { convDate(PR_BIRTHDAY, args...); }}},
 	{"Body", {tChangeDescription::convBody}},
 	{"BusinessHomePage", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_BUSINESS_HOME_PAGE, args...); }}},
 	{"Categories", {[](auto &&...args) STATIC_IN_CXX23 { convStrArray(NtCategories, args...); }}},
-	{"CcRecipients", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.ccRecipients = xml; }, "Message"}},
+	{"CcRecipients", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { fillList(shape.upd().recipients[1], xml, "Mailbox"); }, "Message"}},
 	{"Children", {[](auto &&...args) STATIC_IN_CXX23 { convStrArray(PR_CHILDRENS_NAMES, args...); }}},
 	{"Companies", {[](auto &&...args) STATIC_IN_CXX23 { convStrArray(NtCompanies, args...); }, "Task"}},
 	{"CompanyName", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_COMPANY_NAME, args...); }}},
@@ -118,19 +164,19 @@ decltype(tChangeDescription::fields) tChangeDescription::fields = {{
 	{"MimeContent", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.mimeContent = base64_decode(znul(xml->GetText())); }}},
 	{"Nickname", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_NICKNAME, args...); }}},
 	{"OfficeLocation", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_OFFICE_LOCATION, args...); }}},
-	{"OptionalAttendees", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.optionalAttendees = xml; }, "CalendarItem"}},
+	{"OptionalAttendees", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { fillList(shape.upd().attendees[1], xml, "Attendee"); }, "CalendarItem"}},
 	{"Owner", {[](auto &&...args) STATIC_IN_CXX23 { convText(NtTaskOwner, args...); }, "Task"}},
 	{"PercentComplete", {[](auto &&...args) STATIC_IN_CXX23 { convPercentComplete(args...); }, "Task"}},
-	{"PermissionSet", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.calendarPermissionSet = xml; }, "CalendarFolder"}},
-	{"PermissionSet", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.permissionSet = xml; }}},
+	{"PermissionSet", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { fillPart(shape.upd().calendarPermissionSet, xml); }, "CalendarFolder"}},
+	{"PermissionSet", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { fillPart(shape.upd().permissionSet, xml); }}},
 	{"PostalAddressIndex", {[](auto &&...args) STATIC_IN_CXX23 { convEnumIndex<Enum::PhysicalAddressIndexType>(NtPostalAddressIndex, args...); }}},
 	{"Profession", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_PROFESSION, args...); }}},
-	{"Recurrence", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.recurrence = xml; }, "CalendarItem"}},
+	{"Recurrence", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { fillPart(shape.upd().recurrence, xml); }, "CalendarItem"}},
 	{"ReminderDueBy", {[](auto &&...args) STATIC_IN_CXX23 { convDate(NtReminderTime, args...); }}},
 	{"ReminderIsSet", {[](auto &&...args) STATIC_IN_CXX23 { convBool(NtReminderSet, args...); }}},
 	{"ReminderMinutesBeforeStart", {[](auto &&...args) STATIC_IN_CXX23 { convInt32(NtReminderDelta, args...); }}},
-	{"RequiredAttendees", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.requiredAttendees = xml; }, "CalendarItem"}},
-	{"Resources", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.resourceAttendees = xml; }, "CalendarItem"}},
+	{"RequiredAttendees", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { fillList(shape.upd().attendees[0], xml, "Attendee"); }, "CalendarItem"}},
+	{"Resources", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { fillList(shape.upd().attendees[2], xml, "Attendee"); }, "CalendarItem"}},
 	{"Sensitivity", {[](auto &&...args) STATIC_IN_CXX23 { convSensitivity(args...); }}},
 	{"SpouseName", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_SPOUSE_NAME, args...); }}},
 	{"Start", {[](auto &&...args) STATIC_IN_CXX23 { convDate(NtCommonStart, args...); }}},
@@ -152,7 +198,7 @@ decltype(tChangeDescription::fields) tChangeDescription::fields = {{
 	{"Status", {[](auto &&...args) STATIC_IN_CXX23 { convEnumIndex<Enum::TaskStatusType>(NtTaskStatus, args...); }, "Task"}},
 	{"Subject", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_SUBJECT, args...); }}},
 	{"Surname", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_SURNAME, args...); }}},
-	{"ToRecipients", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.toRecipients = xml; }, "Message"}},
+	{"ToRecipients", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { fillList(shape.upd().recipients[0], xml, "Mailbox"); }, "Message"}},
 	{"TotalWork", {[](auto &&...args) STATIC_IN_CXX23 { convInt32(NtTaskEstimatedEffort, args...); }, "Task"}},
 	{"UID", {[](auto &&...args) STATIC_IN_CXX23 { convUID(args...); }}},
 	{"WeddingAnniversary", {[](auto &&...args) STATIC_IN_CXX23 { convDate(PR_WEDDING_ANNIVERSARY, args...); }}},
@@ -451,7 +497,7 @@ void tChangeDescription::convPercentComplete(const XMLElement *v, sShape &shape)
 /* Written by upd_flag, which needs the stored item */
 void tChangeDescription::convFlag(const XMLElement *v, sShape &shape)
 {
-	shape.flag = v;
+	fillPart(shape.upd().flag, v);
 }
 
 void tChangeDescription::convSensitivity(const XMLElement *v, sShape &shape)
