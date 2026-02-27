@@ -53,6 +53,16 @@ struct folder_query {
 	uint32_t offset = 0, limit = 0;
 };
 
+/**
+ * @declare: Add the tags the patch writes, before named ids are resolved
+ * @apply:   Fill writes, removes and upd().permissionSet
+ */
+struct folder_patch {
+	void (*declare)(void *arg, Structures::sShape &) = nullptr;
+	void (*apply)(void *arg, Structures::sShape &) = nullptr;
+	void *arg = nullptr;
+};
+
 struct folder_result {
 	std::vector<Structures::sFolder> folders;
 	uint32_t total = 0;
@@ -139,16 +149,18 @@ E(EmptyFolder);
 E(FindPeople);
 E(GetAttachment);
 E(GetFolder);
+E(GetInboxRules);
 E(GetItem);
 E(GetServerTimeZones);
 E(GetUserAvailability);
 E(GetUserOofSettings);
 E(SendItem);
 E(SetUserOofSettings);
-E(UpdateFolder);
+E(UpdateInboxRules);
 #undef E
 extern sMoveCopyFolderResponse execute(const Structures::mBaseMoveCopyFolder &, const EWSContext &);
 extern sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, const EWSContext &);
+extern Structures::sFolder update_folder(const EWSContext &, const Structures::sFolderSpec &, const folder_patch &);
 extern std::optional<std::string> load_user_photo(const EWSContext &, const std::string &dir);
 extern find_result find_items(const EWSContext &, const find_query &, Structures::sShape &);
 extern folder_result find_folders(const EWSContext &, const folder_query &, Structures::sShape &);

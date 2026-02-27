@@ -455,6 +455,7 @@ class sShape {
 
 	sShape &add(proptag_t, uint8_t = 0);
 	sShape &add(const PROPERTY_NAME &, proptype_t, uint8_t = 0);
+	void add(const tFolderChange &);
 
 	void write(const TAGGED_PROPVAL&);
 	void write(const PROPERTY_NAME&, const TAGGED_PROPVAL&);
@@ -5097,6 +5098,7 @@ struct mUpdateDelegateRequest {
  * Messages.xsg:2935
  */
 struct mGetInboxRulesRequest {
+	mGetInboxRulesRequest() = default;
 	explicit mGetInboxRulesRequest(const tinyxml2::XMLElement *);
 
 	std::optional<std::string> MailboxSmtpAddress;
@@ -5124,6 +5126,7 @@ struct mGetInboxRulesResponse : public mResponseMessageType {
  * MS-OXWSRULES v9.0 §3.1.4.2.3.1
  */
 struct mUpdateInboxRulesRequest {
+	mUpdateInboxRulesRequest() = default;
 	explicit mUpdateInboxRulesRequest(const tinyxml2::XMLElement *);
 
 	std::optional<std::string> MailboxSmtpAddress;

@@ -1498,6 +1498,14 @@ sShape::sShape(const tItemResponseShape& shape)
  */
 sShape::sShape(const tFolderChange& changes)
 {
+	add(changes);
+}
+
+/**
+ * Add the tags from a changes list.
+ */
+void sShape::add(const tFolderChange &changes)
+{
 	for (const auto &change : changes.Updates) {
 		if (std::holds_alternative<tSetFolderField>(change))
 			std::get<tSetFolderField>(change).fieldURI.tags(*this);

@@ -3048,13 +3048,12 @@ std::vector<rule_row> load_rules(const EWSContext &ctx, const std::string &dir, 
  * order. Rules that EWS cannot express come back with IsNotSupported.
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetInboxRulesRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetInboxRulesResponse execute(mGetInboxRulesRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:GetInboxRulesResponse");
-
 	mGetInboxRulesResponse data;
 	try {
 		auto [dir, user] = rules_mailbox(ctx, request.MailboxSmtpAddress);
@@ -3072,7 +3071,13 @@ void process(mGetInboxRulesRequest &&request, XMLElement *response, const EWSCon
 		data = mGetInboxRulesResponse();
 		static_cast<mResponseMessageType &>(data) = mResponseMessageType(err);
 	}
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetInboxRulesRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetInboxRulesResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 namespace {
@@ -3166,13 +3171,12 @@ void purge_templates(const EWSContext &ctx, const std::string &dir)
  * out-of-office rules keep their place in the execution order.
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mUpdateInboxRulesRequest &&request, XMLElement *response, const EWSContext &ctx)
+mUpdateInboxRulesResponse execute(mUpdateInboxRulesRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:UpdateInboxRulesResponse");
-
 	mUpdateInboxRulesResponse data;
 	std::optional<RulesEnv> env;
 	try {
@@ -3253,8 +3257,7 @@ void process(mUpdateInboxRulesRequest &&request, XMLElement *response, const EWS
 			data.error("ErrorInboxRulesValidationError",
 				"Validation error occurred during rule operation execution.");
 			data.RuleOperationErrors = std::move(errors);
-			data.serialize(response);
-			return;
+			return data;
 		}
 
 		if (remove_blob && !blobs.empty()) {
@@ -3322,7 +3325,13 @@ void process(mUpdateInboxRulesRequest &&request, XMLElement *response, const EWS
 		data = mUpdateInboxRulesResponse();
 		static_cast<mResponseMessageType &>(data) = mResponseMessageType(err);
 	}
-	data.serialize(response);
+	return data;
+}
+
+void process(mUpdateInboxRulesRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:UpdateInboxRulesResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -5053,80 +5062,94 @@ void process(mSendItemRequest &&request, XMLElement *response, const EWSContext 
 }
 
 /**
- * @brief      Process UpdateFolder
+ * @brief      Update one folder
  *
- * @param      request   Request data
- * @param      ctx       Request context
+ * @param      ctx      Request context
+ * @param      folder   Folder to update
+ * @param      patch    Source of the changes
  *
- * @return     Response data
+ * @return     Folder with id only
  */
-mUpdateFolderResponse execute(mUpdateFolderRequest &&request, const EWSContext &ctx)
+sFolder update_folder(const EWSContext &ctx, const sFolderSpec &folder,
+    const folder_patch &patch)
 {
-	mUpdateFolderResponse data;
-	data.ResponseMessages.reserve(request.FolderChanges.size());
+	auto actor = ctx.actor();
+	std::string dir = ctx.getDir(folder);
+	if (!(ctx.permissions(dir, folder.folderId) & frightsEditAny))
+		throw EWSError::AccessDenied(E3174);
+	sShape shape;
+	patch.declare(patch.arg, shape);
+	ctx.getNamedTags(dir, shape, true);
+	patch.apply(patch.arg, shape);
+	const auto &upd = shape.upd();
+	bool permission_change = upd.permissionSet || upd.calendarPermissionSet;
+	TPROPVAL_ARRAY props = shape.write();
+	PROPTAG_ARRAY tagsRm = shape.remove();
+	PROBLEM_ARRAY problems;
+	if (!ctx.plugin().exmdb.set_folder_properties(dir.c_str(), CP_ACP,
+	    folder.folderId, &props, &problems))
+		throw EWSError::FolderSave(E3175);
+	if (!ctx.plugin().exmdb.remove_folder_properties(dir.c_str(),
+	    folder.folderId, tagsRm))
+		throw EWSError::FolderSave(E3176);
+	if (upd.permissionSet) {
+		upd.permissionSet.raise();
+		ctx.writePermissions(dir, folder.folderId, upd.permissionSet.value->write());
+	} else if (upd.calendarPermissionSet) {
+		upd.calendarPermissionSet.raise();
+		ctx.writePermissions(dir, folder.folderId, upd.calendarPermissionSet.value->write());
+	}
+	ctx.updated(dir, folder);
 	sShape idOnly((tFolderResponseShape()));
 	idOnly.add(PR_DISPLAY_NAME);
+	sFolder result = ctx.loadFolder(dir, folder.folderId, idOnly);
 
-	auto actor = ctx.actor();
+	if (permission_change) {
+		auto folder_name =
+			idOnly.get<const char>(PR_DISPLAY_NAME, sShape::FL_ANY);
+
+		std::string mailbox = "public folders";
+		if (folder.location == sFolderSpec::PRIVATE)
+			mailbox = "mailbox " + *folder.target;
+
+		mlog(LV_INFO, "ews-audit: %s changed permissions on folder \"%s\" in %s",
+			znul(actor), txt2cstr(folder_name).c_str(),
+			mailbox.c_str());
+	}
+	return result;
+}
+
+static void updfolder_declare(void *arg, sShape &shape)
+{
+	shape.add(*static_cast<const tFolderChange *>(arg));
+}
+
+static void updfolder_apply(void *arg, sShape &shape)
+{
+	for (const auto &update : static_cast<const tFolderChange *>(arg)->Updates)
+		if (std::holds_alternative<tSetFolderField>(update))
+			std::get<tSetFolderField>(update).put(shape);
+}
+
+void process(mUpdateFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:UpdateFolderResponse");
+
+	mUpdateFolderResponse data;
+	data.ResponseMessages.reserve(request.FolderChanges.size());
 
 	for (const auto &change : request.FolderChanges) try {
 		sFolderSpec folder = ctx.resolveFolder(change.folderId);
-		std::string dir = ctx.getDir(folder);
-		if (!(ctx.permissions(dir, folder.folderId) & frightsEditAny))
-			throw EWSError::AccessDenied(E3174);
-		sShape shape(change);
-		ctx.getNamedTags(dir, shape, true);
-		for (const auto &update : change.Updates)
-			if (std::holds_alternative<tSetFolderField>(update))
-				std::get<tSetFolderField>(update).put(shape);
-		const auto &upd = shape.upd();
-		bool permission_change = upd.permissionSet || upd.calendarPermissionSet;
-		TPROPVAL_ARRAY props = shape.write();
-		PROPTAG_ARRAY tagsRm = shape.remove();
-		PROBLEM_ARRAY problems;
-		if (!ctx.plugin().exmdb.set_folder_properties(dir.c_str(), CP_ACP,
-		    folder.folderId, &props, &problems))
-			throw EWSError::FolderSave(E3175);
-		if (!ctx.plugin().exmdb.remove_folder_properties(dir.c_str(),
-		    folder.folderId, tagsRm))
-			throw EWSError::FolderSave(E3176);
-		if (upd.permissionSet) {
-			upd.permissionSet.raise();
-			ctx.writePermissions(dir, folder.folderId, upd.permissionSet.value->write());
-		} else if (upd.calendarPermissionSet) {
-			upd.calendarPermissionSet.raise();
-			ctx.writePermissions(dir, folder.folderId, upd.calendarPermissionSet.value->write());
-		}
-		ctx.updated(dir, folder);
+		folder_patch patch{updfolder_declare, updfolder_apply, deconst(&change)};
 		mUpdateFolderResponseMessage msg;
-		msg.Folders.emplace_back(ctx.loadFolder(dir, folder.folderId, idOnly));
-
-		if (permission_change) {
-			auto folder_name =
-				idOnly.get<const char>(PR_DISPLAY_NAME, sShape::FL_ANY);
-
-			std::string mailbox = "public folders";
-			if (folder.location == sFolderSpec::PRIVATE)
-				mailbox = "mailbox " + *folder.target;
-
-			mlog(LV_INFO, "ews-audit: %s changed permissions on folder \"%s\" in %s",
-				znul(actor), txt2cstr(folder_name).c_str(),
-				mailbox.c_str());
-		}
-
+		msg.Folders.emplace_back(update_folder(ctx, folder, patch));
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
 	} catch (const EWSError &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	return data;
-}
-
-void process(mUpdateFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
-{
-	response->SetName("m:UpdateFolderResponse");
-	execute(std::move(request), ctx).serialize(response);
+	data.serialize(response);
 }
 
 /**
