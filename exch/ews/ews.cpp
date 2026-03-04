@@ -485,8 +485,45 @@ bool EWSPlugin::logEnabled(const std::string_view requestName) const
 	return std::binary_search(logFilters.begin(), logFilters.end(), requestName) != invertFilter;
 }
 
+static constexpr cfg_directive x500_defaults[] = {
+	{"x500_org_name", "Gromox default"},
+	CFG_TABLE_END,
+};
+
+static constexpr cfg_directive gromox_cfg_defaults[] = {
+	{"outgoing_smtp_url", "sendmail://localhost"},
+	CFG_TABLE_END,
+};
+
 backend::backend(const char *t) : exmdb(t), tag(t)
-{}
+{
+	if (service_run_library({"libgxs_mysql_adaptor.so",
+	    SVC_mysql_adaptor}) != PLUGIN_LOAD_OK)
+		throw std::runtime_error("failed to run the mysql_adaptor service");
+	if (bounce_gen_init(g_config_path(), g_data_path()) != 0)
+		throw std::runtime_error("failed to start bounce producer");
+
+	auto gxcfg = config_file_initd("gromox.cfg", g_config_path(), gromox_cfg_defaults);
+	if (gxcfg == nullptr) {
+		mlog(LV_INFO, "[%s]: Failed to load gromox.cfg: %s", tag, strerror(errno));
+	} else {
+		auto str = gxcfg->get_value("outgoing_smtp_url");
+		try {
+			smtp_url = vmime::utility::url(str);
+		} catch (const vmime::exceptions::malformed_url &e) {
+			mlog(LV_ERR, "Malformed URL: outgoing_smtp_url=\"%s\": %s",
+				str, e.what());
+		}
+	}
+
+	auto cfg = config_file_initd("exmdb_provider.cfg", g_config_path(), x500_defaults);
+	if (!cfg) {
+		mlog(LV_INFO, "[%s]: Failed to load config file", tag);
+		return;
+	}
+	x500_org_name = cfg->get_value("x500_org_name");
+	mlog(LV_INFO, "[%s]: x500 org name is \"%s\"", tag, x500_org_name.c_str());
+}
 
 backend::~backend()
 {
@@ -579,11 +616,6 @@ backend::_exmdb::_exmdb(const char *tag)
 		throw std::runtime_error(fmt::format("[{}]: failed to get the \"exmdb_client_register_proc\" service\n", tag));
 }
 
-static constexpr cfg_directive x500_defaults[] = {
-	{"x500_org_name", "Gromox default"},
-	CFG_TABLE_END,
-};
-
 static constexpr cfg_directive ews_cfg_defaults[] = {
 	{"ews_cache_attachment_instance_lifetime", "30000"},
 	{"ews_cache_embedded_instance_lifetime", "30000"},
@@ -606,7 +638,6 @@ static constexpr cfg_directive ews_cfg_defaults[] = {
 };
 
 static constexpr struct cfg_directive ews_gxcfg_deflt[] = {
-	{"outgoing_smtp_url", "sendmail://localhost"},
 	{"reported_server_version", "15.00.0847.4040"},
 	CFG_TABLE_END,
 };
@@ -625,15 +656,7 @@ void EWSPlugin::loadConfig()
 	auto &ver = m_server_version;
 	sscanf(str, "%hu.%hu.%hu.%hu", &ver.server[0], &ver.server[1], &ver.server[2], &ver.server[3]);
 
-	auto cfg = config_file_initd("exmdb_provider.cfg", get_config_path(), x500_defaults);
-	if (!cfg) {
-		mlog(LV_INFO, "[%s]: Failed to load config file", tag);
-		return;
-	}
-	x500_org_name = cfg->get_value("x500_org_name");
-	mlog(LV_INFO, "[%s]: x500 org name is \"%s\"", tag, x500_org_name.c_str());
-
-	cfg = config_file_initd("ews.cfg", get_config_path(), ews_cfg_defaults);
+	auto cfg = config_file_initd("ews.cfg", get_config_path(), ews_cfg_defaults);
 	lenient_change_keys = cfg->get_ll("ews_lenient_change_keys");
 	pretty_response = cfg->get_ll("ews_pretty_response");
 	request_logging = cfg->get_ll("ews_request_logging");
@@ -651,14 +674,6 @@ void EWSPlugin::loadConfig()
 	streaming_subscription_timeout = std::chrono::seconds(cfg->get_ll("ews_streaming_subscription_timeout"));
 	ver.schema = cfg->get_value("ews_schema_version");
 
-	str = gxcfg->get_value("outgoing_smtp_url");
-	try {
-		smtp_url = vmime::utility::url(str);
-	} catch (const vmime::exceptions::malformed_url &e) {
-		mlog(LV_ERR, "Malformed URL: outgoing_smtp_url=\"%s\": %s",
-			str, e.what());
-		return;
-	}
 
 	const char* logFilter = cfg->get_value("ews_log_filter");
 	if (logFilter && strlen(logFilter)) {
@@ -696,12 +711,6 @@ static BOOL ews_init(const struct dlfuncs &apidata)
 {
 	link_api(apidata);
 	LINK_HPM_API(apidata)
-	if (service_run_library({"libgxs_mysql_adaptor.so", SVC_mysql_adaptor}) != PLUGIN_LOAD_OK)
-		return false;
-	if (bounce_gen_init(get_config_path(), get_data_path()) != 0) {
-		mlog(LV_ERR, "[ews] failed to start bounce producer");
-		return false;
-	}
 	HPM_INTERFACE ifc{};
 	ifc.preproc = &EWSPlugin::preproc;
 	ifc.proc    = [](detail::ContextKey ctx, const void *cont, uint64_t len) STATIC_IN_CXX23 { return g_ews_plugin->proc(ctx, cont, len); };
