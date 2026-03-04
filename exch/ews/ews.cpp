@@ -498,6 +498,22 @@ EWSPlugin::~EWSPlugin()
 	teardown = true;
 }
 
+/* Wakes up the waiter that linkSubscription named */
+void EWSPlugin::waiter_wake(int ctx_id) const
+{
+	wakeup_context(ctx_id);
+}
+
+/* Returns whether the wake up timer of the waiter is to be evicted */
+bool EWSPlugin::waiter_drop(int ctx_id) const
+{
+	auto &ctx = contexts[ctx_id];
+	if (ctx == nullptr)
+		return false;
+	ctx->disableEventStream();
+	return true;
+}
+
 EWSPlugin::_exmdb::_exmdb(const char *tag)
 {
 #define EXMIDL(n, p) do { \
@@ -868,12 +884,12 @@ EWSPlugin::SubManager::~SubManager()
 }
 
 /**
- * @brief      Wake up context and die
+ * @brief      Wake up the waiter and die
  */
 EWSPlugin::WakeupNotify::~WakeupNotify()
 {
-	if (g_ews_plugin && !g_ews_plugin->teardown)
-		wakeup_context(ctx_id);
+	if (!be.teardown)
+		be.waiter_wake(ctx_id);
 }
 
 static bool in_folders(const DB_NOTIFY &n, const std::unordered_set<uint64_t> &f)
@@ -1364,11 +1380,8 @@ std::string EWSPlugin::timestamp() const try
  */
 void EWSPlugin::unlinkSubscription(detail::ContextKey ctx_id) const
 {
-	auto& pOldCtx = contexts[ctx_id];
-	if (pOldCtx) {
-		pOldCtx->disableEventStream();
+	if (waiter_drop(ctx_id))
 		cache.evict(ctx_id);
-	}
 }
 
 /**
@@ -1448,7 +1461,7 @@ void EWSPlugin::wakeContext(detail::ContextKey ID, time_duration timeout) const
 	 */
 	if (cache.bump(ID, timeout))
 		return;
-	cache.emplace(timeout, ID, std::make_shared<WakeupNotify>(ID));
+	cache.emplace(timeout, ID, std::make_shared<WakeupNotify>(*this, ID));
 }
 
 ///////////////////////////////////////////////////////////////////////////////

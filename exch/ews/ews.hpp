@@ -193,7 +193,8 @@ class EWSPlugin {
 	struct DebugCtx;
 
 	struct WakeupNotify {
-		inline explicit WakeupNotify(detail::ContextKey id) : ctx_id(id) {}
+		inline WakeupNotify(const EWSPlugin &b, detail::ContextKey id) : be(b), ctx_id(id) {}
+		const EWSPlugin &be;
 		detail::ContextKey ctx_id;
 		~WakeupNotify();
 	};
@@ -287,6 +288,9 @@ class EWSPlugin {
 	SOAP::VersionInfo m_server_version;
 	bool invertFilter = true;
 	bool teardown = false;
+
+	void waiter_wake(int waiter) const;
+	bool waiter_drop(int waiter) const;
 
 	http_status dispatch(detail::ContextKey, HTTP_AUTH_INFO &, const void *, uint64_t);
 	void loadConfig();
