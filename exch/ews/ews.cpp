@@ -1206,19 +1206,21 @@ void EWSPlugin::unloadAttachmentInstance(const std::string &dir, uint64_t mid,
  * Linking fails if the subscription does not exist or was created by another user.
  *
  * @param      subscriptionId  Id of the subscription
- * @param      ctx             Context to link to
+ * @param      user            Name of the requesting user
+ * @param      waiter          Context to link to
  *
  * @return     true if successful, false otherwise
  */
-bool EWSPlugin::linkSubscription(const Structures::tSubscriptionId& subscriptionId, const EWSContext& ctx) const
+bool EWSPlugin::linkSubscription(const Structures::tSubscriptionId &subscriptionId,
+    const char *user, int waiter) const
 {
 	auto mgr = get_submgr(subscriptionId.tsub_rawkey, subscriptionId.timeout);
-	if (mgr == nullptr || mgr->username != ctx.auth_info().username)
+	if (mgr == nullptr || mgr->username != user)
 		return false;
 	std::lock_guard subLock(mgr->lock);
 	if (mgr->waitingContext >= 0)
 		unlinkSubscription(mgr->waitingContext);
-	mgr->waitingContext = ctx.context_id();
+	mgr->waitingContext = waiter;
 	return true;
 }
 

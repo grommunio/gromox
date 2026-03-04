@@ -6861,7 +6861,7 @@ bool EWSContext::streamEvents(const tSubscriptionId& subscriptionId) const
 	if (!m_notify)
 		return false;
 	m_notify->nct_subs.emplace_back(subscriptionId);
-	return m_plugin.linkSubscription(subscriptionId, *this);
+	return m_plugin.linkSubscription(subscriptionId, m_auth_info.username, m_ctx_id);
 }
 
 /**

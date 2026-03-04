@@ -140,7 +140,7 @@ class EWSPlugin {
 	};
 
 	void event(const char*, BOOL, uint32_t, const DB_NOTIFY*) const;
-	bool linkSubscription(const Structures::tSubscriptionId&, const EWSContext&) const;
+	bool linkSubscription(const Structures::tSubscriptionId &, const char *user, int waiter) const;
 	std::shared_ptr<ExmdbInstance> loadAttachmentInstance(const std::string&, uint64_t, uint64_t, uint32_t) const;
 	std::shared_ptr<ExmdbInstance> loadEmbeddedInstance(const std::string &, const std::shared_ptr<ExmdbInstance> &) const;
 	std::shared_ptr<ExmdbInstance> loadMessageInstance(const std::string&, uint64_t, uint64_t) const;
