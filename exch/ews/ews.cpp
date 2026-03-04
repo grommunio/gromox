@@ -182,43 +182,6 @@ bool backend::_exmdb::get_message_property(const char *dir,
 static void ews_event_proc(const char*, BOOL table, uint32_t, const DB_NOTIFY*);
 
 /**
- * @brief      Preprocess request
- *
- * @param      ctx_id  Request context identifier
- *
- * @return     TRUE if the request is to be processed by this plugin, false otherwise
- */
-bool EWSPlugin::preproc(detail::ContextKey ctx_id)
-{
-	auto req = get_request(ctx_id);
-	return strcasecmp(req->f_request_uri.c_str(), "/EWS/Exchange.asmx") == 0;
-}
-
-/**
- * @brief      Process request
- *
- * Checks if an authentication context exists, dispatches the request and
- * writes the response.
- *
- * @param      ctx_id   Request context identifier
- * @param      content  Request data
- * @param      len      Length of request data
- *
- * @return     TRUE if request was handled, false otherwise
- */
-http_status EWSPlugin::proc(detail::ContextKey ctx_id, const void* content, uint64_t len)
-{
-	auto req = get_request(ctx_id);
-	if (req->imethod != http_method::post)
-		return http_status::method_not_allowed;
-	HTTP_AUTH_INFO auth_info = get_auth_info(ctx_id);
-	if (auth_info.auth_status != http_status::ok)
-		return http_status::unauthorized;
-	dispatch(ctx_id, auth_info, content, len);
-	return http_status::ok;
-}
-
-/**
  * @brief      Dispatch request to appropriate handler
  *
  * @param      ctx_id     Request context identifier
@@ -306,18 +269,6 @@ http_status EWSPlugin::dispatch(detail::ContextKey ctx_id, HTTP_AUTH_INFO &auth_
 } catch (const std::exception &err) {
 	mlog(LV_ERR, "[ews#%d]%s Error: %s", ctx_id, timestamp().c_str(), err.what());
 	return fault(ctx_id, http_status::server_error, SOAP::Envelope::fault("SOAP:Server", err.what()));
-}
-
-/**
- * @brief     Check if logging is enabled for this request
- *
- * @param     requestName  Name of the request
- *
- * @return    true if logging is enabled, false otherwise
- */
-bool EWSPlugin::logEnabled(const std::string_view requestName) const
-{
-	return std::binary_search(logFilters.begin(), logFilters.end(), requestName) != invertFilter;
 }
 
 static constexpr cfg_directive x500_defaults[] = {

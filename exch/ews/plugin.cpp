@@ -190,6 +190,19 @@ const std::unordered_map<std::string, EWSPlugin::Handler> EWSPlugin::requestMap 
 	{"UpdateUserConfiguration", process<Structures::mUpdateUserConfigurationRequest>},
 };
 
+/**
+ * @brief      Preprocess request
+ *
+ * @param      ctx_id  Request context identifier
+ *
+ * @return     TRUE if the request is to be processed by this plugin, false otherwise
+ */
+bool EWSPlugin::preproc(detail::ContextKey ctx_id)
+{
+	auto req = get_request(ctx_id);
+	return strcasecmp(req->f_request_uri.c_str(), "/EWS/Exchange.asmx") == 0;
+}
+
 http_status EWSPlugin::fault(detail::ContextKey ctx_id, http_status code,
     const std::string_view content)
 {
@@ -197,6 +210,42 @@ http_status EWSPlugin::fault(detail::ContextKey ctx_id, http_status code,
 	if (content.length())
 		write_response(ctx_id, content.data(), content.length());
 	return code;
+}
+
+/**
+ * @brief      Process request
+ *
+ * Checks if an authentication context exists, dispatches the request and
+ * writes the response.
+ *
+ * @param      ctx_id   Request context identifier
+ * @param      content  Request data
+ * @param      len      Length of request data
+ *
+ * @return     TRUE if request was handled, false otherwise
+ */
+http_status EWSPlugin::proc(detail::ContextKey ctx_id, const void* content, uint64_t len)
+{
+	auto req = get_request(ctx_id);
+	if (req->imethod != http_method::post)
+		return http_status::method_not_allowed;
+	HTTP_AUTH_INFO auth_info = get_auth_info(ctx_id);
+	if (auth_info.auth_status != http_status::ok)
+		return http_status::unauthorized;
+	dispatch(ctx_id, auth_info, content, len);
+	return http_status::ok;
+}
+
+/**
+ * @brief     Check if logging is enabled for this request
+ *
+ * @param     requestName  Name of the request
+ *
+ * @return    true if logging is enabled, false otherwise
+ */
+bool EWSPlugin::logEnabled(const std::string_view requestName) const
+{
+	return std::binary_search(logFilters.begin(), logFilters.end(), requestName) != invertFilter;
 }
 
 static std::string_view to_sv(const XMLPrinter &p)
