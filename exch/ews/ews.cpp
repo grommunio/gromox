@@ -2,36 +2,29 @@
 // SPDX-FileCopyrightText: 2022–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
-#include <functional>
-#include <iostream>
-#include <limits>
+#include <stdexcept>
 #include <string>
 #include <thread>
-#include <tinyxml2.h>
+#include <typeinfo>
 #include <unordered_map>
 #include <fmt/chrono.h>
 #include <fmt/format.h>
-#include <libHX/scope.hpp>
 #include <vmime/utility/url.hpp>
 #include <gromox/bounce_gen.hpp>
 #include <gromox/config_file.hpp>
 #include <gromox/exmdb_client.hpp>
-#include <gromox/hpm_common.h>
 #include <gromox/notify_types.hpp>
-#include <gromox/paths.h>
 #include <gromox/plugin.hpp>
 #include <gromox/propval.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/svc_loader.hpp>
+#include <gromox/util.hpp>
+#include "ews.hpp"
 #include "exceptions.hpp"
 #include "hash.hpp"
-#include "requests.hpp"
-#include "soaperror.hpp"
-#include "soaputil.hpp"
-
-DECLARE_HPM_API(gromox::EWS, );
 
 namespace gromox::EWS::Exceptions {
 
@@ -48,7 +41,6 @@ EWSError::EWSError(const char* t, const std::string& m) : DispatchError(m), type
 
 using namespace gromox;
 using namespace gromox::EWS;
-using namespace tinyxml2;
 
 using Exceptions::DispatchError;
 
@@ -103,65 +95,6 @@ void *gromox::EWS::detail::stack_alloc(size_t size)
 	return g_stack_alloc(0, size);
 }
 
-/**
- * @brief      Context data for debugging purposes
- *
- * Will only be present if explicitely requested by the
- * `ews_debug` configuration directive.
- */
-struct EWSPlugin::DebugCtx {
-	static constexpr uint8_t FL_LOCK = 1 << 0;
-	static constexpr uint8_t FL_RATELIMIT = 1 << 1;
-	static constexpr uint8_t FL_LOOP_DETECT = 1 << 2;
-
-	explicit DebugCtx(const std::string_view&);
-
-	std::mutex requestLock{};
-	std::mutex hashLock{};
-	std::unordered_map<uint64_t, size_t> requestHashes; ///< How often a request with this hash value occurred
-	gromox::time_point last{};
-	gromox::time_duration minRequestTime{};
-	uint32_t loopThreshold = 0;  ///< How many request repetitions to ignore before warning
-	uint8_t flags = 0;
-};
-
-/**
- * @brief      Initialize debugging context
- *
- * Takes a string containing comma-separated debugging options.
- * Supported options are:
- * - `sequential`: Disable parallel processing of requests
- * - `rate_limit=<x>`: Only process <x> requests per second.
- *   Currently implies `sequential` (might be changed in the future).
- *
- * @param      opts    Debugging option string
- */
-EWSPlugin::DebugCtx::DebugCtx(const std::string_view& opts)
-{
-	size_t start = 0;
-	for (size_t end = opts.find(',', start); start != opts.npos;
-	     end = opts.find(',', start)) {
-		std::string_view opt = opts.substr(start, end - start);
-		start = end + (end != std::string_view::npos);
-		if (opt == "sequential") {
-			flags |= FL_LOCK;
-		} else if (opt.substr(0, 11) == "rate_limit=") {
-			unsigned long rateLimit = static_cast<uint32_t>(std::stoul(std::string(opt.substr(11))));
-			if (rateLimit) {
-				flags |= FL_RATELIMIT | FL_LOCK;
-				minRequestTime = std::chrono::nanoseconds(1000000000/rateLimit);
-			}
-		} else if (opt == "loop_detect") {
-			flags |= FL_LOOP_DETECT;
-		} else if (opt.substr(0, 12) == "loop_detect=") {
-			flags |= FL_LOOP_DETECT;
-			loopThreshold = static_cast<uint32_t>(std::stoul(std::string(opt.substr(12))));
-		} else {
-			mlog(LV_WARN, "[ews] Ignoring unknown debug directive '%s'", std::string(opt).c_str());
-		}
-	}
-}
-
 ///////////////////////////////////////////////////////////////////////////////
 
 bool backend::_exmdb::get_message_property(const char *dir,
@@ -177,98 +110,28 @@ bool backend::_exmdb::get_message_property(const char *dir,
 	return true;
 }
 
-///////////////////////////////////////////////////////////////////////////////
-
-static void ews_event_proc(const char*, BOOL table, uint32_t, const DB_NOTIFY*);
-
 /**
- * @brief      Dispatch request to appropriate handler
+ * Look up the exmdb client function pointers.
  *
- * @param      ctx_id     Request context identifier
- * @param      auth_info  Authentication context
- * @param      data       Request data
- * @param      len        Length of request data
- *
- * @return     Pair of response content and HTTP response code
+ * @tag: Log prefix of the front end
  */
-http_status EWSPlugin::dispatch(detail::ContextKey ctx_id, HTTP_AUTH_INFO &auth_info,
-    const void *data, uint64_t len) try
+backend::_exmdb::_exmdb(const char *tag)
 {
-	if (ctx_id < 0 || static_cast<size_t>(ctx_id) >= contexts.size())
-		return fault(ctx_id, http_status::server_error, "Invalid context ID");
-	std::unique_lock<std::mutex> lockProxy;
-	if (debug) {
-		if (debug->flags & DebugCtx::FL_LOCK)
-			lockProxy = std::unique_lock<std::mutex>(debug->requestLock);
-		if (debug->flags & DebugCtx::FL_RATELIMIT) {
-			auto now = tp_now();
-			std::this_thread::sleep_for(debug->last - now + debug->minRequestTime);
-			debug->last = now;
-		}
-		if (debug->flags & DebugCtx::FL_LOOP_DETECT) {
-			std::lock_guard hashGuard(debug->hashLock);
-			uint64_t hash = FNV()(data, len);
-			size_t count = debug->requestHashes[hash]++;
-			if (count > debug->loopThreshold)
-				mlog(LV_WARN, "[ews#%d]%s: Possible loop, request hash has been seen %zu time%s before", ctx_id,
-				     timestamp().c_str(), count, count == 1 ? "" : "s");
-		}
-	}
-
-	using namespace std::string_literals;
-	auto &pc = contexts[ctx_id] =
-	           std::make_unique<EWSContext>(ctx_id,
-	           auth_info, static_cast<const char *>(data), len, *this);
-	EWSContext& context = *pc;
-	const XMLElement *request = context.request().body->FirstChildElement();
-	if (!request)
-		return fault(ctx_id, http_status::bad_request, "Missing request node");
-	if (request->NextSibling())
-		mlog(LV_WARN, "[ews#%d]%s Additional request nodes found - ignoring", ctx_id, timestamp().c_str());
-	if (!rpc_new_stack())
-		mlog(LV_WARN, "[ews#%d]%s Failed to allocate stack, exmdb might not work", ctx_id, timestamp().c_str());
-	auto cl0 = HX::make_scope_exit([]{rpc_free_stack();});
-	bool enableLog = logEnabled(request->Name());
-	if (enableLog && request_logging >= 2)
-		mlog(LV_DEBUG, "[ews#%d]%s Incoming data: %.*s", ctx_id, timestamp().c_str(),
-		     len > INT_MAX ? INT_MAX : static_cast<int>(len), static_cast<const char *>(data));
-
-	XMLElement *responseContainer = context.response().body->InsertNewChildElement(request->Name());
-	responseContainer->SetAttribute("xmlns:m", Structures::NS_EWS_Messages::NS_URL);
-	responseContainer->SetAttribute("xmlns:t", Structures::NS_EWS_Types::NS_URL);
-	if (enableLog && request_logging)
-		mlog(LV_DEBUG, "[ews#%d]%s Processing %s", ctx_id, timestamp().c_str(), request->Name());
-	auto handler = requestMap.find(request->Name());
-	if (handler == requestMap.end()) {
-		std::string msg = fmt::format("Unknown request '{}'.", request->Name());
-		if (response_logging && enableLog)
-			mlog(LV_WARN, "[ews#%d]%s Done, code 500: unknown request '%s'", ctx_id, timestamp().c_str(), request->Name());
-		return fault(ctx_id, http_status::server_error, SOAP::Envelope::fault("SOAP:Server", msg.c_str()));
-	} else try {
-		handler->second(request, responseContainer, context);
-	} catch (const Exceptions::UnknownRequestError &err) {
-		if ((request_logging || response_logging) && enableLog)
-			mlog(LV_WARN, "[ews#%d]%s Error: %s", ctx_id, timestamp().c_str(), err.what());
-		return fault(ctx_id, http_status::server_error, SOAP::Envelope::fault("SOAP:Server", err.what()));
-	} catch (const Exceptions::InputError &err) {
-		if (response_logging && enableLog)
-			mlog(LV_WARN, "[ews#%d]%s Done, code 200, input error: '%s'", ctx_id, timestamp().c_str(), err.what());
-		return fault(ctx_id, http_status::ok, SOAP::Envelope::fault("SOAP:Client", err.what()));
-	} catch (const Exceptions::EWSError &err) {
-		if (response_logging && enableLog)
-			mlog(LV_WARN, "[ews#%d]%s Done, code 200, uncaught ews error: '%s'", ctx_id, timestamp().c_str(), err.what());
-		return fault(ctx_id, http_status::ok, SOAP::Envelope::fault(err.type.c_str(), err.what()));
-	}
-
-	context.log(enableLog);
-	return http_status::ok;
-} catch (const Exceptions::EWSError &err) {
-	/* Thrown before the handler runs, e.g. by ExchangeImpersonation */
-	mlog(LV_WARN, "[ews#%d]%s Done, code 200, ews error: '%s'", ctx_id, timestamp().c_str(), err.what());
-	return fault(ctx_id, http_status::ok, SOAP::Envelope::fault(err.type.c_str(), err.what()));
-} catch (const std::exception &err) {
-	mlog(LV_ERR, "[ews#%d]%s Error: %s", ctx_id, timestamp().c_str(), err.what());
-	return fault(ctx_id, http_status::server_error, SOAP::Envelope::fault("SOAP:Server", err.what()));
+#define EXMIDL(n, p) do { \
+	n = reinterpret_cast<decltype(n)>(service_query("exmdb_client_" #n, typeid(decltype(*(n))))); \
+	if ((n) == nullptr) { \
+		throw std::runtime_error(fmt::format("[{}]: failed to get the \"exmdb_client_" #n "\" service\n", tag)); \
+	} \
+} while (false);
+#define EXMIDU(n, p) EXMIDL(n, p)
+#define IDLOUT
+#include <gromox/exmdb_idef.hpp>
+#undef EXMIDL
+#undef EXMIDU
+#undef IDLOUT
+	register_proc = reinterpret_cast<decltype(register_proc)>(service_query("exmdb_client_register_proc", typeid(decltype(*register_proc))));
+	if (register_proc == nullptr)
+		throw std::runtime_error(fmt::format("[{}]: failed to get the \"exmdb_client_register_proc\" service\n", tag));
 }
 
 static constexpr cfg_directive x500_defaults[] = {
@@ -351,198 +214,6 @@ void backend::waiter_wake(int) const
 bool backend::waiter_drop(int) const
 {
 	return false;
-}
-
-EWSPlugin::EWSPlugin() : backend("ews")
-{
-	loadConfig();
-	contexts.resize(get_context_num());
-	start(ews_event_proc);
-}
-
-/**
- * Drops the cached subscriptions while the contexts and the hooks of this
- * class still exist. They reach waiter_drop when they die.
- */
-EWSPlugin::~EWSPlugin()
-{
-	shutdown();
-}
-
-/* Wakes up the waiter that linkSubscription named. Default: nobody. */
-void EWSPlugin::waiter_wake(int ctx_id) const
-{
-	wakeup_context(ctx_id);
-}
-
-/* Returns whether the wake up timer of the waiter is to be evicted */
-bool EWSPlugin::waiter_drop(int ctx_id) const
-{
-	auto &ctx = contexts[ctx_id];
-	if (ctx == nullptr)
-		return false;
-	ctx->disableEventStream();
-	return true;
-}
-
-/**
- * Look up the exmdb client function pointers.
- *
- * @tag: Log prefix of the front end
- */
-backend::_exmdb::_exmdb(const char *tag)
-{
-#define EXMIDL(n, p) do { \
-	n = reinterpret_cast<decltype(n)>(service_query("exmdb_client_" #n, typeid(decltype(*(n))))); \
-	if ((n) == nullptr) { \
-		throw std::runtime_error(fmt::format("[{}]: failed to get the \"exmdb_client_" #n "\" service\n", tag)); \
-	} \
-} while (false);
-#define EXMIDU(n, p) EXMIDL(n, p)
-#define IDLOUT
-#include <gromox/exmdb_idef.hpp>
-#undef EXMIDL
-#undef EXMIDU
-#undef IDLOUT
-	register_proc = reinterpret_cast<decltype(register_proc)>(service_query("exmdb_client_register_proc", typeid(decltype(*register_proc))));
-	if (register_proc == nullptr)
-		throw std::runtime_error(fmt::format("[{}]: failed to get the \"exmdb_client_register_proc\" service\n", tag));
-}
-
-static constexpr cfg_directive ews_cfg_defaults[] = {
-	{"ews_cache_attachment_instance_lifetime", "30000"},
-	{"ews_cache_embedded_instance_lifetime", "30000"},
-	{"ews_cache_interval", "5000"},
-	{"ews_cache_message_instance_lifetime", "30000"},
-	{"ews_event_stream_interval", "45000"},
-	{"ews_lenient_change_keys", "0", CFG_BOOL},
-	{"ews_log_filter", "!"},
-	{"ews_log_timestamp", ""},
-	{"ews_max_get_items", "0", CFG_SIZE},
-	{"ews_max_pending_events", "4000", CFG_SIZE},
-	{"ews_max_sync_changes", "512", CFG_SIZE},
-	{"ews_max_user_photo_size", "5M", CFG_SIZE},
-	{"ews_pretty_response", "0", CFG_BOOL},
-	{"ews_request_logging", "0"},
-	{"ews_response_logging", "0"},
-	{"ews_schema_version", "V2017_07_11"},
-	{"ews_streaming_subscription_timeout", "5min", CFG_TIME},
-	CFG_TABLE_END,
-};
-
-static constexpr struct cfg_directive ews_gxcfg_deflt[] = {
-	{"reported_server_version", "15.00.0847.4040"},
-	CFG_TABLE_END,
-};
-
-/**
- * @brief      Load configuration file
- */
-void EWSPlugin::loadConfig()
-{
-	auto gxcfg = config_file_initd("gromox.cfg", get_config_path(), ews_gxcfg_deflt);
-	if (gxcfg == nullptr) {
-		mlog(LV_INFO, "[ews]: Failed to load gromox.cfg: %s", strerror(errno));
-		return;
-	}
-	auto str = gxcfg->get_value("reported_server_version");
-	auto &ver = m_server_version;
-	sscanf(str, "%hu.%hu.%hu.%hu", &ver.server[0], &ver.server[1], &ver.server[2], &ver.server[3]);
-
-	auto cfg = config_file_initd("ews.cfg", get_config_path(), ews_cfg_defaults);
-	lenient_change_keys = cfg->get_ll("ews_lenient_change_keys");
-	pretty_response = cfg->get_ll("ews_pretty_response");
-	request_logging = cfg->get_ll("ews_request_logging");
-	response_logging = cfg->get_ll("ews_response_logging");
-
-	cache_interval = std::chrono::milliseconds(cfg->get_ll("ews_cache_interval"));
-	cache_attachment_instance_lifetime = std::chrono::milliseconds(cfg->get_ll("ews_cache_attachment_instance_lifetime"));
-	cache_message_instance_lifetime = std::chrono::milliseconds(cfg->get_ll("ews_cache_message_instance_lifetime"));
-	event_stream_interval = std::chrono::milliseconds(cfg->get_ll("ews_event_stream_interval"));
-	cache_embedded_instance_lifetime = std::chrono::milliseconds(cfg->get_ll("ews_cache_embedded_instance_lifetime"));
-	max_user_photo_size = cfg->get_ll("ews_max_user_photo_size");
-	max_sync_changes = cfg->get_ll("ews_max_sync_changes");
-	max_get_items = cfg->get_ll("ews_max_get_items");
-	max_pending_events = cfg->get_ll("ews_max_pending_events");
-	streaming_subscription_timeout = std::chrono::seconds(cfg->get_ll("ews_streaming_subscription_timeout"));
-	ver.schema = cfg->get_value("ews_schema_version");
-
-
-	const char* logFilter = cfg->get_value("ews_log_filter");
-	if (logFilter && strlen(logFilter)) {
-		invertFilter = *logFilter == '!';
-		logFilter += invertFilter;
-		for (const char *sep = strchr(logFilter, ','); sep != nullptr;
-		    logFilter = ++sep, sep = strchr(sep, ','))
-			logFilters.emplace_back(std::string_view(logFilter, sep - logFilter));
-		if (*logFilter)
-			logFilters.emplace_back(logFilter);
-		std::sort(logFilters.begin(), logFilters.end());
-	}
-	timestampFormat += cfg->get_value("ews_log_timestamp"); // Initially contains one space (' ')
-	if (timestampFormat.size() == 1) // If nothing was configured
-		timestampFormat.clear();    // Completely disable logging timestamps
-
-	const char* debugOpts = cfg->get_value("ews_debug");
-	if (debugOpts)
-		debug = std::make_unique<DebugCtx>(debugOpts);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-//Plugin management
-
-static std::unique_ptr<EWSPlugin> g_ews_plugin; ///< Current plugin
-
-/**
- * @brief      Initialize plugin
- *
- * @param      apidata  HPM API data
- *
- * @return     TRUE if initialization was successful, false otherwise
- */
-static BOOL ews_init(const struct dlfuncs &apidata)
-{
-	link_api(apidata);
-	LINK_HPM_API(apidata)
-	HPM_INTERFACE ifc{};
-	ifc.preproc = &EWSPlugin::preproc;
-	ifc.proc    = [](detail::ContextKey ctx, const void *cont, uint64_t len) STATIC_IN_CXX23 { return g_ews_plugin->proc(ctx, cont, len); };
-	ifc.retr    = [](detail::ContextKey ctx) STATIC_IN_CXX23 { return g_ews_plugin ? g_ews_plugin->retr(ctx) : HPM_RETRIEVE_DONE; };
-	ifc.term    = [](detail::ContextKey ctx) STATIC_IN_CXX23 { if (g_ews_plugin) g_ews_plugin->term(ctx); };
-	if (!register_interface(&ifc))
-		return false;
-	try {
-		g_ews_plugin.reset(new EWSPlugin());
-	} catch (const std::exception &e) {
-		mlog(LV_ERR, "[ews] failed to initialize plugin: %s", e.what());
-		return false;
-	}
-	return TRUE;
-}
-
-/**
- * @brief      Plugin main function
- *
- * Used for (de-)initializing the plugin
- *
- * @param      reason  Reason the function is called
- * @param      data    Additional, reason specific data
- *
- * @return     TRUE if successful, false otherwise
- */
-bool HPM_ews(enum plugin_op reason, const struct dlfuncs &data)
-{
-	if (reason == PLUGIN_INIT)
-		return ews_init(data);
-	else if (reason == PLUGIN_FREE)
-		g_ews_plugin.reset();
-	return TRUE;
-}
-
-static void ews_event_proc(const char* dir, BOOL table, uint32_t ID, const DB_NOTIFY* notification)
-{
-	if (g_ews_plugin)
-		g_ews_plugin->event(dir, table, ID, notification);
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
