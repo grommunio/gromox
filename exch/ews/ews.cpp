@@ -525,6 +525,13 @@ backend::backend(const char *t) : exmdb(t), tag(t)
 	mlog(LV_INFO, "[%s]: x500 org name is \"%s\"", tag, x500_org_name.c_str());
 }
 
+/**
+ * Leave the exmdb table empty and read no files. The caller sets the
+ * pointers.
+ */
+backend::backend(const char *t, no_services_t n) : exmdb(n), tag(t)
+{}
+
 backend::~backend()
 {
 	shutdown();

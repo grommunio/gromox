@@ -111,22 +111,26 @@ extern void link_api(const dlfuncs &);
  */
 class backend {
 	public:
+	struct no_services_t {};
+
 	explicit backend(const char *tag);
+	backend(const char *tag, no_services_t);
 	virtual ~backend();
 	NOMOVE(backend);
 
 	struct _exmdb {
 		explicit _exmdb(const char *tag);
+		explicit _exmdb(no_services_t) {}
 
-	#define EXMIDL(n, p) GX_WUR EXMIDL_RETTYPE (*n) p;
-	#define EXMIDU(n, p) EXMIDL_RETTYPE (*n) p;
+	#define EXMIDL(n, p) GX_WUR EXMIDL_RETTYPE (*n) p = nullptr;
+	#define EXMIDU(n, p) EXMIDL_RETTYPE (*n) p = nullptr;
 	#define IDLOUT
 	#include <gromox/exmdb_idef.hpp>
 	#undef EXMIDL
 	#undef EXMIDU
 	#undef IDLOUT
-		bool get_message_property(const char *, const char *, cpid_t, uint64_t, uint32_t, void **ppval) const;
-		void (*register_proc)(void *);
+		bool get_message_property(const char*, const char *, cpid_t, uint64_t, uint32_t, void **ppval) const;
+		void (*register_proc)(void *) = nullptr;
 	} exmdb;
 
 	struct ExmdbInstance {
