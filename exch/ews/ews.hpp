@@ -143,6 +143,7 @@ class EWSPlugin {
 		bool overflow = false; ///< Backlog hit ews_max_pending_events; faulted out so the client re-subscribes and resyncs
 	};
 
+	void start(void (*)(const char *, BOOL, uint32_t, const DB_NOTIFY *));
 	void event(const char*, BOOL, uint32_t, const DB_NOTIFY*) const;
 	bool linkSubscription(const Structures::tSubscriptionId &, const char *user, int waiter) const;
 	std::shared_ptr<ExmdbInstance> loadAttachmentInstance(const std::string&, uint64_t, uint64_t, uint32_t) const;
@@ -288,6 +289,8 @@ class EWSPlugin {
 	SOAP::VersionInfo m_server_version;
 	bool invertFilter = true;
 	bool teardown = false;
+
+	void shutdown();
 
 	void waiter_wake(int waiter) const;
 	bool waiter_drop(int waiter) const;

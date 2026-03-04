@@ -488,14 +488,35 @@ bool EWSPlugin::logEnabled(const std::string_view requestName) const
 EWSPlugin::EWSPlugin() : exmdb("ews"), tag("ews")
 {
 	loadConfig();
-	cache.run(cache_interval);
 	contexts.resize(get_context_num());
-	exmdb.register_proc(reinterpret_cast<void*>(ews_event_proc));
+	start(ews_event_proc);
 }
 
+/**
+ * Drops the cached subscriptions while the contexts still exist. They
+ * reach waiter_drop when they die.
+ */
 EWSPlugin::~EWSPlugin()
 {
+	shutdown();
+}
+
+/**
+ * Starts the cache scanner and register the exmdb notification
+ * function of the caller. Call once, after the tunables are set.
+ */
+void EWSPlugin::start(void (*event_proc)(const char *, BOOL, uint32_t, const DB_NOTIFY *))
+{
+	cache.run(cache_interval);
+	exmdb.register_proc(reinterpret_cast<void *>(event_proc));
+}
+
+/* Stops the scanner and drop all cached objects. May be called twice. */
+void EWSPlugin::shutdown()
+{
 	teardown = true;
+	cache.stop();
+	cache.evict_if([](const CacheKey &) { return true; });
 }
 
 /* Wakes up the waiter that linkSubscription named */
