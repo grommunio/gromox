@@ -87,6 +87,23 @@ extern void link_api(const dlfuncs &);
  * Mailbox backend of one front end
  *
  * @tag: Log prefix of the front end
+ * @x500_org_name:       Organization name or empty string if not configured
+ * @timestampFormat:     Format specification for log timestamps or empty to
+ *                       disable timestamps
+ * @lenient_change_keys: Accept UpdateItem without the current change key
+ * @max_sync_changes:    SyncFolderItems items per page. Clamps client
+ *                       MaxChangesReturned, 0=unlimited. Matches EXC's
+ *                       512 limit.
+ * @max_get_items:       Optional GetItem batch cap, 0=unlimited (EXC does not
+ *                       cap this. On overflow, yields ErrorServerBusy).
+ * @max_pending_events:  Per-subscription undelivered streaming-event cap,
+ *                       0=unlimited. Backlog past this faults the subscription
+ *                       out so the client re-subscribes and resyncs, instead
+ *                       of pinning RSS.
+ * @cache_interval:      Interval for cache cleanup
+ * @cache_attachment_instance_lifetime: Lifetime of attachment instances
+ * @cache_embedded_instance_lifetime: Lifetime of embedded instances
+ * @cache_message_instance_lifetime: Lifetime of message instances
  *
  * Holds the exmdb function table, the instance cache, the subscription
  * bookkeeping and the tunables.
@@ -97,7 +114,18 @@ class backend {
 	virtual ~backend();
 	NOMOVE(backend);
 
+	std::string timestamp() const;
+
 	const char *const tag = nullptr;
+	std::string x500_org_name, smtp_url, timestampFormat = " ";
+	bool lenient_change_keys = false;
+	uint32_t max_sync_changes = 512, max_get_items = 0;
+	uint32_t max_pending_events = 4000;
+	gromox::time_duration streaming_subscription_timeout = std::chrono::minutes(5);
+	gromox::time_duration cache_interval = std::chrono::seconds(5);
+	gromox::time_duration cache_attachment_instance_lifetime = std::chrono::seconds(30);
+	gromox::time_duration cache_embedded_instance_lifetime = std::chrono::seconds(30);
+	gromox::time_duration cache_message_instance_lifetime = std::chrono::seconds(30);
 };
 
 /**
@@ -174,7 +202,6 @@ class EWSPlugin : public backend {
 	std::shared_ptr<SubManager> make_submgr(const Structures::tSubscriptionId &, const char *) const;
 	detail::ExmdbSubscriptionKey subscribe(const std::string&, uint16_t, bool, uint64_t, detail::SubscriptionKey) const;
 	std::shared_ptr<SubManager> get_submgr(detail::SubscriptionKey, gromox::time_duration) const;
-	std::string timestamp() const;
 	void unlinkSubscription(detail::ContextKey) const;
 	void detachSubscription(const Structures::tSubscriptionId &, detail::ContextKey) const;
 	bool unsubscribe(detail::SubscriptionKey, const char*) const;
@@ -183,22 +210,10 @@ class EWSPlugin : public backend {
 
 	inline const SOAP::VersionInfo& server_version() const {return m_server_version;}
 
-	std::string x500_org_name; ///< organization name or empty string if not configured
-	std::string smtp_url;
-	std::string timestampFormat = " "; ///< format specification for log timestamps or empty to disable timestamps
 	int request_logging = 0; ///< 0 = none, 1 = request names, 2 = request data
 	int response_logging = 0; ///< 0 = none, 1 = response names, 2 = response data
 	int pretty_response = 0; ///< 0 = compact output, 1 = pretty printed response
-	bool lenient_change_keys = false; ///< Accept UpdateItem without the current change key
 	size_t max_user_photo_size = 5 << 20; ///< Maximum user photo file size (5 MiB)
-	uint32_t max_sync_changes = 512; ///< SyncFolderItems items per page; clamps client MaxChangesReturned, 0 = unlimited. Matches Exchange's 512 limit.
-	uint32_t max_get_items = 0; ///< Optional GetItem batch cap, 0 = unlimited (Exchange does not cap this; overflow -> ErrorServerBusy)
-	uint32_t max_pending_events = 4000; ///< Per-subscription undelivered streaming-event cap, 0 = unlimited. Backlog past this faults the subscription out so the client re-subscribes and resyncs, instead of pinning RSS.
-	gromox::time_duration streaming_subscription_timeout = std::chrono::minutes(5);
-	gromox::time_duration cache_interval = std::chrono::seconds(5); ///< Interval for cache cleanup
-	gromox::time_duration cache_attachment_instance_lifetime = std::chrono::seconds(30); ///< Lifetime of attachment instances
-	gromox::time_duration cache_embedded_instance_lifetime = std::chrono::seconds(30); ///< Lifetime of embedded instances
-	gromox::time_duration cache_message_instance_lifetime = std::chrono::seconds(30); ///< Lifetime of message instances
 	gromox::time_duration event_stream_interval = std::chrono::seconds(45); ///< How often to send updates for GetStreamingEvents
 
 	int retr(detail::ContextKey);

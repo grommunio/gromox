@@ -1388,7 +1388,7 @@ EWSPlugin::get_submgr(detail::SubscriptionKey subscriptionKey,
  *
  * @return     string containing the current time
  */
-std::string EWSPlugin::timestamp() const try
+std::string backend::timestamp() const try
 {
 	return timestampFormat.empty() ? std::string() :
 	       fmt::format(fmt::runtime(timestampFormat), std::chrono::system_clock::now());
