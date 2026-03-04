@@ -1175,7 +1175,7 @@ std::optional<uint64_t> EWSContext::findExistingByGoid(const sFolderSpec& calend
  *
  * @return     false if the instance could not be read
  */
-static bool attachment_nums(const EWSPlugin &plugin, const std::string &dir,
+static bool attachment_nums(const backend &plugin, const std::string &dir,
     uint32_t inst, std::vector<uint32_t> &nums)
 {
 	static constexpr proptag_t tags[] = {PR_ATTACH_NUM};
@@ -6681,7 +6681,7 @@ bool EWSContext::sendMeetingResponse(const tItemId &responseRef,
 	return true;
 }
 
-static propid_t acceptlang_propid(EWSPlugin &plugin, const std::string &dir)
+static propid_t acceptlang_propid(const backend &plugin, const std::string &dir)
 {
 	const PROPERTY_NAME arr[] = {{MNID_STRING, PS_INTERNET_HEADERS, 0, deconst("Accept-Language")}};
 	const PROPNAME_ARRAY pn = {std::size(arr), deconst(arr)};

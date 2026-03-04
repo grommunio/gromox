@@ -489,7 +489,39 @@ backend::backend(const char *t) : exmdb(t), tag(t)
 {}
 
 backend::~backend()
+{
+	shutdown();
+}
+
+/**
+ * Starts the cache scanner and register the exmdb notification
+ * function of the caller. Call once, after the tunables are set.
+ */
+void backend::start(void (*event_proc)(const char *, BOOL, uint32_t, const DB_NOTIFY *))
+{
+	cache.run(cache_interval);
+	exmdb.register_proc(reinterpret_cast<void *>(event_proc));
+}
+
+/**
+ * Stops the scanner and drop all cached objects. May be called twice. Objects
+ * dropped here still reach the hooks of the derived class, objects dropped by
+ * ~backend reach the defaults.
+ */
+void backend::shutdown()
+{
+	teardown = true;
+	cache.stop();
+	cache.evict_if([](const CacheKey &) { return true; });
+}
+
+void backend::waiter_wake(int) const
 {}
+
+bool backend::waiter_drop(int) const
+{
+	return false;
+}
 
 EWSPlugin::EWSPlugin() : backend("ews")
 {
@@ -499,33 +531,15 @@ EWSPlugin::EWSPlugin() : backend("ews")
 }
 
 /**
- * Drops the cached subscriptions while the contexts still exist. They
- * reach waiter_drop when they die.
+ * Drops the cached subscriptions while the contexts and the hooks of this
+ * class still exist. They reach waiter_drop when they die.
  */
 EWSPlugin::~EWSPlugin()
 {
 	shutdown();
 }
 
-/**
- * Starts the cache scanner and register the exmdb notification
- * function of the caller. Call once, after the tunables are set.
- */
-void EWSPlugin::start(void (*event_proc)(const char *, BOOL, uint32_t, const DB_NOTIFY *))
-{
-	cache.run(cache_interval);
-	exmdb.register_proc(reinterpret_cast<void *>(event_proc));
-}
-
-/* Stops the scanner and drop all cached objects. May be called twice. */
-void EWSPlugin::shutdown()
-{
-	teardown = true;
-	cache.stop();
-	cache.evict_if([](const CacheKey &) { return true; });
-}
-
-/* Wakes up the waiter that linkSubscription named */
+/* Wakes up the waiter that linkSubscription named. Default: nobody. */
 void EWSPlugin::waiter_wake(int ctx_id) const
 {
 	wakeup_context(ctx_id);
@@ -881,7 +895,7 @@ static void ews_event_proc(const char* dir, BOOL table, uint32_t ID, const DB_NO
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 //Cache
 
-EWSPlugin::ExmdbInstance::ExmdbInstance(const EWSPlugin &p,
+backend::ExmdbInstance::ExmdbInstance(const backend &p,
     const std::string &d, uint32_t i, std::shared_ptr<const ExmdbInstance> par) :
 	plugin(p), dir(d), instanceId(i), parent(std::move(par))
 {}
@@ -889,7 +903,7 @@ EWSPlugin::ExmdbInstance::ExmdbInstance(const EWSPlugin &p,
 /**
  * @brief     Unload instance
  */
-EWSPlugin::ExmdbInstance::~ExmdbInstance()
+backend::ExmdbInstance::~ExmdbInstance()
 {
 	plugin.exmdb.unload_instance(dir.c_str(), instanceId);
 }
@@ -898,27 +912,27 @@ EWSPlugin::ExmdbInstance::~ExmdbInstance()
  * @brief      Initialize subscription object
  *
  * @param      uname   Name of creating user
- * @param      plugin  Parent plugin
+ * @param      b       Parent backend
  */
-EWSPlugin::SubManager::SubManager(const char *uname, const EWSPlugin &plugin) :
-	ews(plugin), username(uname)
+backend::SubManager::SubManager(const char *uname, const backend &b) :
+	be(b), username(uname)
 {}
 
 /**
  * @brief      Cancel subscription
  */
-EWSPlugin::SubManager::~SubManager()
+backend::SubManager::~SubManager()
 {
 	for (const auto &subKey : inner_subs)
-		ews.unsubscribe(subKey);
+		be.unsubscribe(subKey);
 	if (waitingContext >= 0)
-		ews.unlinkSubscription(waitingContext);
+		be.unlinkSubscription(waitingContext);
 }
 
 /**
  * @brief      Wake up the waiter and die
  */
-EWSPlugin::WakeupNotify::~WakeupNotify()
+backend::WakeupNotify::~WakeupNotify()
 {
 	if (!be.teardown)
 		be.waiter_wake(ctx_id);
@@ -949,7 +963,7 @@ static bool in_folders(const DB_NOTIFY &n, const std::unordered_set<uint64_t> &f
 	}
 }
 
-void EWSPlugin::event(const char* dir, BOOL, uint32_t ID, const DB_NOTIFY* notification) const try
+void backend::event(const char* dir, BOOL, uint32_t ID, const DB_NOTIFY *notification) const try
 {
 	using namespace Structures;
 	detail::ExmdbSubscriptionKey key{dir, ID};
@@ -1100,12 +1114,13 @@ void EWSPlugin::event(const char* dir, BOOL, uint32_t ID, const DB_NOTIFY* notif
  *
  * @return     Message instance information
  */
-std::shared_ptr<EWSPlugin::ExmdbInstance> EWSPlugin::loadMessageInstance(const std::string& dir, uint64_t fid,
-                                                                         uint64_t mid) const
+std::shared_ptr<backend::ExmdbInstance>
+backend::loadMessageInstance(const std::string &dir, uint64_t fid,
+    uint64_t mid) const
 {
 	detail::MessageInstanceKey mkey{dir, mid};
 	try {
-		return std::get<std::shared_ptr<EWSPlugin::ExmdbInstance>>(cache.get(mkey, cache_message_instance_lifetime));
+		return std::get<std::shared_ptr<backend::ExmdbInstance>>(cache.get(mkey, cache_message_instance_lifetime));
 	} catch (const std::out_of_range &) {
 	}
 	uint32_t instanceId;
@@ -1122,7 +1137,7 @@ std::shared_ptr<EWSPlugin::ExmdbInstance> EWSPlugin::loadMessageInstance(const s
  * Saves by other clients change the change number. Read flag changes do
  * not, so the read flag is compared as well.
  */
-static bool instance_current(const EWSPlugin &plugin, const std::string &dir,
+static bool instance_current(const backend &plugin, const std::string &dir,
     uint32_t inst, uint64_t mid)
 {
 	static constexpr proptag_t tags[] = {PidTagChangeNumber, PR_READ};
@@ -1147,7 +1162,7 @@ static bool instance_current(const EWSPlugin &plugin, const std::string &dir,
  * An attachment with another number, or a new attachment with a number
  * the first instance had used, would make an id name the wrong attachment.
  */
-static bool same_numbering(const EWSPlugin &plugin, const std::string &dir,
+static bool same_numbering(const backend &plugin, const std::string &dir,
     uint32_t older, uint32_t newer)
 {
 	static constexpr proptag_t tags[] = {
@@ -1207,8 +1222,8 @@ static bool same_numbering(const EWSPlugin &plugin, const std::string &dir,
  *
  * @return     Message instance information
  */
-std::shared_ptr<EWSPlugin::ExmdbInstance>
-EWSPlugin::loadCurrentMessageInstance(const std::string &dir, uint64_t fid,
+std::shared_ptr<backend::ExmdbInstance>
+backend::loadCurrentMessageInstance(const std::string &dir, uint64_t fid,
     uint64_t mid, bool keepIds) const
 {
 	detail::MessageInstanceKey mkey{dir, mid};
@@ -1241,7 +1256,7 @@ EWSPlugin::loadCurrentMessageInstance(const std::string &dir, uint64_t fid,
  * @param      dir   Home directory of user or domain
  * @param      mid   Message ID
  */
-void EWSPlugin::unloadMessageInstance(const std::string &dir, uint64_t mid) const
+void backend::unloadMessageInstance(const std::string &dir, uint64_t mid) const
 {
 	cache.evict_if([&](const CacheKey &key) {
 		if (auto m = std::get_if<detail::MessageInstanceKey>(&key))
@@ -1258,7 +1273,7 @@ void EWSPlugin::unloadMessageInstance(const std::string &dir, uint64_t mid) cons
  * @param      mid   Message ID
  * @param      aid   Attachment number
  */
-void EWSPlugin::unloadAttachmentInstance(const std::string &dir, uint64_t mid,
+void backend::unloadAttachmentInstance(const std::string &dir, uint64_t mid,
     uint32_t aid) const
 {
 	cache.evict(detail::AttachmentInstanceKey{dir, mid, aid});
@@ -1279,7 +1294,7 @@ void EWSPlugin::unloadAttachmentInstance(const std::string &dir, uint64_t mid,
  *
  * @return     true if successful, false otherwise
  */
-bool EWSPlugin::linkSubscription(const Structures::tSubscriptionId &subscriptionId,
+bool backend::linkSubscription(const Structures::tSubscriptionId &subscriptionId,
     const char *user, int waiter) const
 {
 	auto mgr = get_submgr(subscriptionId.tsub_rawkey, subscriptionId.timeout);
@@ -1302,13 +1317,14 @@ bool EWSPlugin::linkSubscription(const Structures::tSubscriptionId &subscription
  *
  * @return     Attachment instance information
  */
-std::shared_ptr<EWSPlugin::ExmdbInstance> EWSPlugin::loadAttachmentInstance(const std::string& dir, uint64_t fid,
-                                                                            uint64_t mid, uint32_t aid) const
+std::shared_ptr<backend::ExmdbInstance>
+backend::loadAttachmentInstance(const std::string &dir, uint64_t fid,
+    uint64_t mid, uint32_t aid) const
 {
 	detail::AttachmentInstanceKey akey{dir, mid, aid};
 	auto messageInstance = loadMessageInstance(dir, fid, mid);
 	try {
-		auto instance = std::get<std::shared_ptr<EWSPlugin::ExmdbInstance>>(cache.get(akey, cache_attachment_instance_lifetime));
+		auto instance = std::get<std::shared_ptr<backend::ExmdbInstance>>(cache.get(akey, cache_attachment_instance_lifetime));
 		/* A reloaded message instance numbers its attachments anew */
 		if (instance->parent == messageInstance)
 			return instance;
@@ -1336,8 +1352,8 @@ std::shared_ptr<EWSPlugin::ExmdbInstance> EWSPlugin::loadAttachmentInstance(cons
  *
  * @return Pointer to created subscription
  */
-std::shared_ptr<EWSPlugin::SubManager>
-EWSPlugin::make_submgr(const Structures::tSubscriptionId &ID,
+std::shared_ptr<backend::SubManager>
+backend::make_submgr(const Structures::tSubscriptionId &ID,
     const char *username) const
 {
 	auto mgr = std::make_shared<SubManager>(username, *this);
@@ -1357,8 +1373,9 @@ EWSPlugin::make_submgr(const Structures::tSubscriptionId &ID,
  *
  * @return    Subscription key
  */
-detail::ExmdbSubscriptionKey EWSPlugin::subscribe(const std::string& maildir, uint16_t flags,
-                                                  bool all, uint64_t folderId, gromox::EWS::detail::SubscriptionKey parent) const
+detail::ExmdbSubscriptionKey backend::subscribe(const std::string &maildir,
+    uint16_t flags, bool all, uint64_t folderId,
+    gromox::EWS::detail::SubscriptionKey parent) const
 {
 	detail::ExmdbSubscriptionKey key{maildir, 0};
 	if (!exmdb.subscribe_notification(maildir.c_str(), flags,
@@ -1379,8 +1396,8 @@ detail::ExmdbSubscriptionKey EWSPlugin::subscribe(const std::string& maildir, ui
  *
  * @return     Pointer to subscription or nullptr if not found
  */
-std::shared_ptr<EWSPlugin::SubManager>
-EWSPlugin::get_submgr(detail::SubscriptionKey subscriptionKey,
+std::shared_ptr<backend::SubManager>
+backend::get_submgr(detail::SubscriptionKey subscriptionKey,
     time_duration timeout) const try
 {
 	return std::get<sptr<SubManager>>(cache.get(subscriptionKey, timeout));
@@ -1410,7 +1427,7 @@ std::string backend::timestamp() const try
  *
  * @param      ctx_id  Context to unlink
  */
-void EWSPlugin::unlinkSubscription(detail::ContextKey ctx_id) const
+void backend::unlinkSubscription(detail::ContextKey ctx_id) const
 {
 	if (waiter_drop(ctx_id))
 		cache.evict(ctx_id);
@@ -1427,7 +1444,7 @@ void EWSPlugin::unlinkSubscription(detail::ContextKey ctx_id) const
  * @param      id      Subscription to detach
  * @param      ctx_id  Context the subscription was attached to
  */
-void EWSPlugin::detachSubscription(const Structures::tSubscriptionId &id,
+void backend::detachSubscription(const Structures::tSubscriptionId &id,
     detail::ContextKey ctx_id) const
 {
 	auto mgr = get_submgr(id.tsub_rawkey, id.timeout);
@@ -1449,7 +1466,7 @@ void EWSPlugin::detachSubscription(const Structures::tSubscriptionId &id,
  *
  * @return true if subscription was removed, false otherwise
  */
-bool EWSPlugin::unsubscribe(detail::SubscriptionKey subscriptionKey,
+bool backend::unsubscribe(detail::SubscriptionKey subscriptionKey,
     const char *username) const try
 {
 	CacheKey key = subscriptionKey;
@@ -1467,7 +1484,7 @@ bool EWSPlugin::unsubscribe(detail::SubscriptionKey subscriptionKey,
  *
  * @param      key    Subscription key
  */
-void EWSPlugin::unsubscribe(const detail::ExmdbSubscriptionKey& key) const
+void backend::unsubscribe(const detail::ExmdbSubscriptionKey &key) const
 {
 	bool del = false;
 	{
@@ -1484,7 +1501,7 @@ void EWSPlugin::unsubscribe(const detail::ExmdbSubscriptionKey& key) const
  * @param     ID       Context ID
  * @param     timeout  Time until wake up
  */
-void EWSPlugin::wakeContext(detail::ContextKey ID, time_duration timeout) const
+void backend::wakeContext(detail::ContextKey ID, time_duration timeout) const
 {
 	/*
 	 * Reschedule an existing timer instead of emplacing a second one:
@@ -1549,12 +1566,13 @@ backend::mkMessageEntryId(const Structures::sMailboxInfo &mbinfo, uint64_t fid,
  *
  * @return     Embedded instance information
  */
-std::shared_ptr<EWSPlugin::ExmdbInstance> EWSPlugin::loadEmbeddedInstance(const std::string &dir,
+std::shared_ptr<backend::ExmdbInstance>
+backend::loadEmbeddedInstance(const std::string &dir,
     const std::shared_ptr<ExmdbInstance> &aInst) const
 {
 	detail::EmbeddedInstanceKey ekey{dir, aInst->instanceId};
 	try {
-		return std::get<std::shared_ptr<EWSPlugin::ExmdbInstance>>(cache.get(ekey, cache_embedded_instance_lifetime));
+		return std::get<std::shared_ptr<backend::ExmdbInstance>>(cache.get(ekey, cache_embedded_instance_lifetime));
 	} catch (const std::out_of_range &) {
 	}
 	uint32_t instanceId;
@@ -1572,7 +1590,7 @@ std::shared_ptr<EWSPlugin::ExmdbInstance> EWSPlugin::loadEmbeddedInstance(const 
  *
  * @param      interval  Scan interval
  */
-void EWSPlugin::ObjectCache::run(time_duration interval)
+void backend::ObjectCache::run(time_duration interval)
 {
 	if (running)
 		return;
@@ -1583,7 +1601,7 @@ void EWSPlugin::ObjectCache::run(time_duration interval)
 /**
  * @brief      Stop clean up thread
  */
-void EWSPlugin::ObjectCache::stop()
+void backend::ObjectCache::stop()
 {
 	if (!running)
 		return;
@@ -1603,7 +1621,7 @@ void EWSPlugin::ObjectCache::stop()
  *
  * @return     true if the object exists, false otherwise
  */
-bool EWSPlugin::ObjectCache::bump(const CacheKey &key, time_duration lifespan)
+bool backend::ObjectCache::bump(const CacheKey &key, time_duration lifespan)
 {
 	std::lock_guard guard(objectLock);
 	auto it = objects.find(key);
@@ -1624,7 +1642,7 @@ bool EWSPlugin::ObjectCache::bump(const CacheKey &key, time_duration lifespan)
  *
  * @return     Copy of the cached object
  */
-EWSPlugin::CacheObj EWSPlugin::ObjectCache::get(const CacheKey &key) const
+backend::CacheObj backend::ObjectCache::get(const CacheKey &key) const
 {
 	std::lock_guard guard(objectLock);
 	return objects.at(key).second;
@@ -1640,7 +1658,7 @@ EWSPlugin::CacheObj EWSPlugin::ObjectCache::get(const CacheKey &key) const
  *
  * @return     Copy of the cached object
  */
-EWSPlugin::CacheObj EWSPlugin::ObjectCache::get(const CacheKey &key,
+backend::CacheObj backend::ObjectCache::get(const CacheKey &key,
     time_duration lifespan)
 {
 	std::lock_guard guard(objectLock);
@@ -1654,7 +1672,7 @@ EWSPlugin::CacheObj EWSPlugin::ObjectCache::get(const CacheKey &key,
  *
  * @param      key       Object key
  */
-void EWSPlugin::ObjectCache::evict(const CacheKey &key) try
+void backend::ObjectCache::evict(const CacheKey &key) try
 {
 	node_t del; // delete object after releasing lock to avoid deadlocks
 	std::lock_guard guard(objectLock);
@@ -1666,7 +1684,7 @@ void EWSPlugin::ObjectCache::evict(const CacheKey &key) try
 /**
  * @brief      Scan cache for expired objects
  */
-void EWSPlugin::ObjectCache::scan()
+void backend::ObjectCache::scan()
 {
 	std::vector<node_t> del; // delete objects after releasing lock to avoid deadlocks
 	std::lock_guard guard(objectLock);
@@ -1683,7 +1701,7 @@ void EWSPlugin::ObjectCache::scan()
  *
  * @param sleepTime
  */
-void EWSPlugin::ObjectCache::periodicScan(time_duration sleepTime)
+void backend::ObjectCache::periodicScan(time_duration sleepTime)
 {
 	std::mutex notifyLock;
 	std::unique_lock notifyGuard(notifyLock);

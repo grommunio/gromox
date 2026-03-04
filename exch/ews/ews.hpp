@@ -5,8 +5,10 @@
 #include <condition_variable>
 #include <cstdint>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -19,6 +21,7 @@
 #include <gromox/hpm_common.h>
 #include <gromox/http.hpp>
 #include <gromox/mapi_types.hpp>
+#include <gromox/plugin.hpp>
 #include <include/gromox/pcl.hpp>
 
 #include "exceptions.hpp"
@@ -79,8 +82,6 @@ template<> struct std::hash<gromox::EWS::detail::EmbeddedInstanceKey> {
 
 namespace gromox::EWS {
 
-class EWSContext;
-
 extern void link_api(const dlfuncs &);
 
 /**
@@ -128,43 +129,14 @@ class backend {
 		void (*register_proc)(void *);
 	} exmdb;
 
-	Structures::sFolderEntryId mkFolderEntryId(const Structures::sMailboxInfo &, uint64_t) const;
-	Structures::sMessageEntryId mkMessageEntryId(const Structures::sMailboxInfo &, uint64_t, uint64_t) const;
-	std::string timestamp() const;
-
-	const char *const tag = nullptr;
-	std::string x500_org_name, smtp_url, timestampFormat = " ";
-	bool lenient_change_keys = false;
-	uint32_t max_sync_changes = 512, max_get_items = 0;
-	uint32_t max_pending_events = 4000;
-	gromox::time_duration streaming_subscription_timeout = std::chrono::minutes(5);
-	gromox::time_duration cache_interval = std::chrono::seconds(5);
-	gromox::time_duration cache_attachment_instance_lifetime = std::chrono::seconds(30);
-	gromox::time_duration cache_embedded_instance_lifetime = std::chrono::seconds(30);
-	gromox::time_duration cache_message_instance_lifetime = std::chrono::seconds(30);
-};
-
-/**
- * @brief      Aggregation of plugin data and functions
- */
-class EWSPlugin : public backend {
-	public:
-	using Handler = void (*)(const tinyxml2::XMLElement *, tinyxml2::XMLElement *, EWSContext &);
-
-	EWSPlugin();
-	~EWSPlugin();
-	http_status proc(detail::ContextKey, const void*, uint64_t);
-	static bool preproc(detail::ContextKey);
-	bool logEnabled(const std::string_view) const;
-
 	struct ExmdbInstance {
-		const EWSPlugin& plugin; ///< Plugin used to release the instance
+		const backend &plugin; ///< Backend used to release the instance
 		std::string dir; ///< Home directory of domain or user
 		uint32_t instanceId; ///< Instance ID
 		/* exmdb needs the parent instance to exist while this one is used */
 		std::shared_ptr<const ExmdbInstance> parent;
 
-		ExmdbInstance(const EWSPlugin &, const std::string &, uint32_t,
+		ExmdbInstance(const backend &, const std::string &, uint32_t,
 		    std::shared_ptr<const ExmdbInstance> = {});
 		ExmdbInstance(const ExmdbInstance&) = delete;
 		ExmdbInstance& operator=(const ExmdbInstance&) = delete;
@@ -175,11 +147,11 @@ class EWSPlugin : public backend {
 	 * @brief      Subscription management struct
 	 */
 	struct SubManager {
-		SubManager(const char *, const EWSPlugin &);
+		SubManager(const char *, const backend &);
 		~SubManager();
 		NOMOVE(SubManager);
 
-		const EWSPlugin& ews; ///< Parent plugin
+		const backend &be; ///< Parent backend
 		std::string username; ///< Name of the user who created the subscription
 		Structures::sMailboxInfo mailboxInfo; ///< Target mailbox metadata
 		std::mutex lock; ///< I/O mutex
@@ -199,34 +171,42 @@ class EWSPlugin : public backend {
 	std::shared_ptr<ExmdbInstance> loadCurrentMessageInstance(const std::string &, uint64_t, uint64_t, bool = false) const;
 	void unloadMessageInstance(const std::string&, uint64_t) const;
 	void unloadAttachmentInstance(const std::string &, uint64_t, uint32_t) const;
+	Structures::sFolderEntryId mkFolderEntryId(const Structures::sMailboxInfo &, uint64_t) const;
+	Structures::sMessageEntryId mkMessageEntryId(const Structures::sMailboxInfo &, uint64_t, uint64_t) const;
 	std::shared_ptr<SubManager> make_submgr(const Structures::tSubscriptionId &, const char *) const;
 	detail::ExmdbSubscriptionKey subscribe(const std::string&, uint16_t, bool, uint64_t, detail::SubscriptionKey) const;
 	std::shared_ptr<SubManager> get_submgr(detail::SubscriptionKey, gromox::time_duration) const;
+	std::string timestamp() const;
 	void unlinkSubscription(detail::ContextKey) const;
 	void detachSubscription(const Structures::tSubscriptionId &, detail::ContextKey) const;
 	bool unsubscribe(detail::SubscriptionKey, const char*) const;
 	void unsubscribe(const detail::ExmdbSubscriptionKey&) const;
 	void wakeContext(int, gromox::time_duration) const;
 
-	inline const SOAP::VersionInfo& server_version() const {return m_server_version;}
+	const char *const tag = nullptr;
+	std::string x500_org_name, smtp_url, timestampFormat = " ";
+	bool lenient_change_keys = false;
+	uint32_t max_sync_changes = 512, max_get_items = 0;
+	uint32_t max_pending_events = 4000;
+	gromox::time_duration streaming_subscription_timeout = std::chrono::minutes(5);
+	gromox::time_duration cache_interval = std::chrono::seconds(5);
+	gromox::time_duration cache_attachment_instance_lifetime = std::chrono::seconds(30);
+	gromox::time_duration cache_embedded_instance_lifetime = std::chrono::seconds(30);
+	gromox::time_duration cache_message_instance_lifetime = std::chrono::seconds(30);
 
-	int request_logging = 0; ///< 0 = none, 1 = request names, 2 = request data
-	int response_logging = 0; ///< 0 = none, 1 = response names, 2 = response data
-	int pretty_response = 0; ///< 0 = compact output, 1 = pretty printed response
-	size_t max_user_photo_size = 5 << 20; ///< Maximum user photo file size (5 MiB)
-	gromox::time_duration event_stream_interval = std::chrono::seconds(45); ///< How often to send updates for GetStreamingEvents
+	protected:
+	void shutdown();
+	virtual void waiter_wake(int waiter) const;
+	virtual bool waiter_drop(int waiter) const;
 
-	int retr(detail::ContextKey);
-	void term(detail::ContextKey);
+	bool teardown = false;
 
 	private:
 	template<typename T> using sptr = std::shared_ptr<T>;
 
-	struct DebugCtx;
-
 	struct WakeupNotify {
-		inline WakeupNotify(const EWSPlugin &b, detail::ContextKey id) : be(b), ctx_id(id) {}
-		const EWSPlugin &be;
+		inline WakeupNotify(const backend &b, detail::ContextKey id) : be(b), ctx_id(id) {}
+		const backend &be;
 		detail::ContextKey ctx_id;
 		~WakeupNotify();
 	};
@@ -234,14 +214,8 @@ class EWSPlugin : public backend {
 	using CacheKey = std::variant<detail::AttachmentInstanceKey, detail::MessageInstanceKey, detail::SubscriptionKey, detail::ContextKey, detail::EmbeddedInstanceKey>;
 	using CacheObj = std::variant<sptr<ExmdbInstance>, sptr<SubManager>, sptr<WakeupNotify>>;
 
-	static const std::unordered_map<std::string, Handler> requestMap;
-
-	static http_status fault(detail::ContextKey, http_status, const std::string_view);
-
 	mutable std::mutex subscriptionLock;
 	mutable std::unordered_map<detail::ExmdbSubscriptionKey, detail::SubscriptionKey> subscriptions;
-
-	std::vector<std::unique_ptr<EWSContext>> contexts;
 
 	/**
 	 * @brief      Timed object cache
@@ -314,17 +288,51 @@ class EWSPlugin : public backend {
 	};
 
 	mutable ObjectCache cache;
+};
+
+class EWSContext;
+
+/**
+ * Aggregation of plugin data and functions
+ */
+class EWSPlugin : public backend {
+	public:
+	using Handler = void (*)(const tinyxml2::XMLElement *, tinyxml2::XMLElement *, EWSContext &);
+
+	EWSPlugin();
+	~EWSPlugin();
+	http_status proc(detail::ContextKey, const void*, uint64_t);
+	static bool preproc(detail::ContextKey);
+	bool logEnabled(const std::string_view) const;
+
+	inline const SOAP::VersionInfo& server_version() const {return m_server_version;}
+
+	int request_logging = 0; ///< 0 = none, 1 = request names, 2 = request data
+	int response_logging = 0; ///< 0 = none, 1 = response names, 2 = response data
+	int pretty_response = 0; ///< 0 = compact output, 1 = pretty printed response
+	size_t max_user_photo_size = 5 << 20; ///< Maximum user photo file size (5 MiB)
+	gromox::time_duration event_stream_interval = std::chrono::seconds(45); ///< How often to send updates for GetStreamingEvents
+
+	int retr(detail::ContextKey);
+	void term(detail::ContextKey);
+
+	protected:
+	void waiter_wake(int) const override;
+	bool waiter_drop(int) const override;
+
+	private:
+	struct DebugCtx;
+
+	static const std::unordered_map<std::string, Handler> requestMap;
+
+	static http_status fault(detail::ContextKey, http_status, const std::string_view);
+
+	std::vector<std::unique_ptr<EWSContext>> contexts;
 
 	std::unique_ptr<DebugCtx> debug;
 	std::vector<std::string> logFilters;
 	SOAP::VersionInfo m_server_version;
 	bool invertFilter = true;
-	bool teardown = false;
-
-	void shutdown();
-
-	void waiter_wake(int waiter) const;
-	bool waiter_drop(int waiter) const;
 
 	http_status dispatch(detail::ContextKey, HTTP_AUTH_INFO &, const void *, uint64_t);
 	void loadConfig();
