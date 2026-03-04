@@ -97,7 +97,7 @@ class EWSPlugin {
 	bool logEnabled(const std::string_view) const;
 
 	struct _exmdb {
-		_exmdb();
+		explicit _exmdb(const char *tag);
 
 	#define EXMIDL(n, p) GX_WUR EXMIDL_RETTYPE (*n) p;
 	#define EXMIDU(n, p) EXMIDL_RETTYPE (*n) p;
@@ -165,6 +165,7 @@ class EWSPlugin {
 
 	inline const SOAP::VersionInfo& server_version() const {return m_server_version;}
 
+	const char *const tag; ///< Log prefix of the front end
 	std::string x500_org_name; ///< organization name or empty string if not configured
 	std::string smtp_url;
 	std::string timestampFormat = " "; ///< format specification for log timestamps or empty to disable timestamps

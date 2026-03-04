@@ -485,7 +485,7 @@ bool EWSPlugin::logEnabled(const std::string_view requestName) const
 	return std::binary_search(logFilters.begin(), logFilters.end(), requestName) != invertFilter;
 }
 
-EWSPlugin::EWSPlugin()
+EWSPlugin::EWSPlugin() : exmdb("ews"), tag("ews")
 {
 	loadConfig();
 	cache.run(cache_interval);
@@ -498,12 +498,12 @@ EWSPlugin::~EWSPlugin()
 	teardown = true;
 }
 
-EWSPlugin::_exmdb::_exmdb()
+EWSPlugin::_exmdb::_exmdb(const char *tag)
 {
 #define EXMIDL(n, p) do { \
 	n = reinterpret_cast<decltype(n)>(service_query("exmdb_client_" #n, typeid(decltype(*(n))))); \
 	if ((n) == nullptr) { \
-		throw std::runtime_error("[ews]: failed to get the \"exmdb_client_"# n"\" service\n"); \
+		throw std::runtime_error(fmt::format("[{}]: failed to get the \"exmdb_client_" #n "\" service\n", tag)); \
 	} \
 } while (false);
 #define EXMIDU(n, p) EXMIDL(n, p)
@@ -514,7 +514,7 @@ EWSPlugin::_exmdb::_exmdb()
 #undef IDLOUT
 	register_proc = reinterpret_cast<decltype(register_proc)>(service_query("exmdb_client_register_proc", typeid(decltype(*register_proc))));
 	if (register_proc == nullptr)
-		throw std::runtime_error("[ews]: failed to get the \"exmdb_client_register_proc\" service\n");
+		throw std::runtime_error(fmt::format("[{}]: failed to get the \"exmdb_client_register_proc\" service\n", tag));
 }
 
 static constexpr cfg_directive x500_defaults[] = {
@@ -565,11 +565,11 @@ void EWSPlugin::loadConfig()
 
 	auto cfg = config_file_initd("exmdb_provider.cfg", get_config_path(), x500_defaults);
 	if (!cfg) {
-		mlog(LV_INFO, "[ews]: Failed to load config file");
+		mlog(LV_INFO, "[%s]: Failed to load config file", tag);
 		return;
 	}
 	x500_org_name = cfg->get_value("x500_org_name");
-	mlog(LV_INFO, "[ews]: x500 org name is \"%s\"", x500_org_name.c_str());
+	mlog(LV_INFO, "[%s]: x500 org name is \"%s\"", tag, x500_org_name.c_str());
 
 	cfg = config_file_initd("ews.cfg", get_config_path(), ews_cfg_defaults);
 	lenient_change_keys = cfg->get_ll("ews_lenient_change_keys");
@@ -932,8 +932,8 @@ void EWSPlugin::event(const char* dir, BOOL, uint32_t ID, const DB_NOTIFY* notif
 	if (max_pending_events != 0 && mgr->events.size() >= max_pending_events) {
 		mgr->overflow = true;
 		mgr->events.clear();
-		mlog(LV_DEBUG, "[ews] %s: streaming event backlog exceeded ews_max_pending_events=%u; signalling resync",
-			mgr->username.c_str(), max_pending_events);
+		mlog(LV_DEBUG, "[%s] %s: streaming event backlog exceeded ews_max_pending_events=%u; signalling resync",
+			tag, mgr->username.c_str(), max_pending_events);
 		return;
 	}
 	sTimePoint now(clock::now());
@@ -1039,8 +1039,8 @@ void EWSPlugin::event(const char* dir, BOOL, uint32_t ID, const DB_NOTIFY* notif
 		 */
 	}
 } catch (const std::exception &err) {
-	mlog(LV_ERR, "[ews#evt] %s: Failed to process notification: %s",
-		err.what(), timestamp().c_str());
+	mlog(LV_ERR, "[%s#evt] %s: Failed to process notification: %s",
+		tag, err.what(), timestamp().c_str());
 }
 
 /**
@@ -1350,8 +1350,8 @@ std::string EWSPlugin::timestamp() const try
 	return timestampFormat.empty() ? std::string() :
 	       fmt::format(fmt::runtime(timestampFormat), std::chrono::system_clock::now());
 } catch (const fmt::format_error &err) {
-	mlog(LV_WARN, "ews: failed to format timestamp according to specification '%s': %s",
-	     timestampFormat.c_str(), err.what());
+	mlog(LV_WARN, "%s: failed to format timestamp according to specification '%s': %s",
+	     tag, timestampFormat.c_str(), err.what());
 	return {};
 }
 
