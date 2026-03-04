@@ -235,7 +235,7 @@ EWSPlugin::DebugCtx::DebugCtx(const std::string_view& opts)
 
 ///////////////////////////////////////////////////////////////////////////////
 
-bool EWSPlugin::_exmdb::get_message_property(const char *dir,
+bool backend::_exmdb::get_message_property(const char *dir,
     const char *username, cpid_t cpid, uint64_t message_id, proptag_t proptag,
     void **ppval) const
 {
@@ -485,13 +485,13 @@ bool EWSPlugin::logEnabled(const std::string_view requestName) const
 	return std::binary_search(logFilters.begin(), logFilters.end(), requestName) != invertFilter;
 }
 
-backend::backend(const char *t) : tag(t)
+backend::backend(const char *t) : exmdb(t), tag(t)
 {}
 
 backend::~backend()
 {}
 
-EWSPlugin::EWSPlugin() : backend("ews"), exmdb("ews")
+EWSPlugin::EWSPlugin() : backend("ews")
 {
 	loadConfig();
 	contexts.resize(get_context_num());
@@ -541,7 +541,12 @@ bool EWSPlugin::waiter_drop(int ctx_id) const
 	return true;
 }
 
-EWSPlugin::_exmdb::_exmdb(const char *tag)
+/**
+ * Look up the exmdb client function pointers.
+ *
+ * @tag: Log prefix of the front end
+ */
+backend::_exmdb::_exmdb(const char *tag)
 {
 #define EXMIDL(n, p) do { \
 	n = reinterpret_cast<decltype(n)>(service_query("exmdb_client_" #n, typeid(decltype(*(n))))); \

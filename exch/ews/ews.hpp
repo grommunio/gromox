@@ -114,6 +114,20 @@ class backend {
 	virtual ~backend();
 	NOMOVE(backend);
 
+	struct _exmdb {
+		explicit _exmdb(const char *tag);
+
+	#define EXMIDL(n, p) GX_WUR EXMIDL_RETTYPE (*n) p;
+	#define EXMIDU(n, p) EXMIDL_RETTYPE (*n) p;
+	#define IDLOUT
+	#include <gromox/exmdb_idef.hpp>
+	#undef EXMIDL
+	#undef EXMIDU
+	#undef IDLOUT
+		bool get_message_property(const char *, const char *, cpid_t, uint64_t, uint32_t, void **ppval) const;
+		void (*register_proc)(void *);
+	} exmdb;
+
 	Structures::sFolderEntryId mkFolderEntryId(const Structures::sMailboxInfo &, uint64_t) const;
 	Structures::sMessageEntryId mkMessageEntryId(const Structures::sMailboxInfo &, uint64_t, uint64_t) const;
 	std::string timestamp() const;
@@ -142,20 +156,6 @@ class EWSPlugin : public backend {
 	http_status proc(detail::ContextKey, const void*, uint64_t);
 	static bool preproc(detail::ContextKey);
 	bool logEnabled(const std::string_view) const;
-
-	struct _exmdb {
-		explicit _exmdb(const char *tag);
-
-	#define EXMIDL(n, p) GX_WUR EXMIDL_RETTYPE (*n) p;
-	#define EXMIDU(n, p) EXMIDL_RETTYPE (*n) p;
-	#define IDLOUT
-	#include <gromox/exmdb_idef.hpp>
-	#undef EXMIDL
-	#undef EXMIDU
-	#undef IDLOUT
-		bool get_message_property(const char*, const char*, cpid_t, uint64_t, uint32_t, void **ppval) const;
-		void (*register_proc)(void*);
-	} exmdb;
 
 	struct ExmdbInstance {
 		const EWSPlugin& plugin; ///< Plugin used to release the instance
