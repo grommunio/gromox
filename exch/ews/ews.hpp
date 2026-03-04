@@ -2,13 +2,17 @@
 // SPDX-FileCopyrightText: 2022–2026 grommunio GmbH
 // This file is part of Gromox.
 #pragma once
+#include <condition_variable>
 #include <cstdint>
 #include <list>
+#include <mutex>
 #include <optional>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
 #include <vector>
+#include <gromox/atomic.hpp>
 #include <gromox/clock.hpp>
 #include <gromox/element_data.hpp>
 #include <gromox/ext_buffer.hpp>
@@ -17,7 +21,6 @@
 #include <gromox/mapi_types.hpp>
 #include <include/gromox/pcl.hpp>
 
-#include "ObjectCache.hpp"
 #include "exceptions.hpp"
 #include "soaputil.hpp"
 #include "structures.hpp"
