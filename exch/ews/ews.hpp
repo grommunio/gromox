@@ -84,9 +84,26 @@ class EWSContext;
 extern void link_api(const dlfuncs &);
 
 /**
+ * Mailbox backend of one front end
+ *
+ * @tag: Log prefix of the front end
+ *
+ * Holds the exmdb function table, the instance cache, the subscription
+ * bookkeeping and the tunables.
+ */
+class backend {
+	public:
+	explicit backend(const char *tag);
+	virtual ~backend();
+	NOMOVE(backend);
+
+	const char *const tag = nullptr;
+};
+
+/**
  * @brief      Aggregation of plugin data and functions
  */
-class EWSPlugin {
+class EWSPlugin : public backend {
 	public:
 	using Handler = void (*)(const tinyxml2::XMLElement *, tinyxml2::XMLElement *, EWSContext &);
 
@@ -166,7 +183,6 @@ class EWSPlugin {
 
 	inline const SOAP::VersionInfo& server_version() const {return m_server_version;}
 
-	const char *const tag; ///< Log prefix of the front end
 	std::string x500_org_name; ///< organization name or empty string if not configured
 	std::string smtp_url;
 	std::string timestampFormat = " "; ///< format specification for log timestamps or empty to disable timestamps

@@ -485,7 +485,13 @@ bool EWSPlugin::logEnabled(const std::string_view requestName) const
 	return std::binary_search(logFilters.begin(), logFilters.end(), requestName) != invertFilter;
 }
 
-EWSPlugin::EWSPlugin() : exmdb("ews"), tag("ews")
+backend::backend(const char *t) : tag(t)
+{}
+
+backend::~backend()
+{}
+
+EWSPlugin::EWSPlugin() : backend("ews"), exmdb("ews")
 {
 	loadConfig();
 	contexts.resize(get_context_num());
