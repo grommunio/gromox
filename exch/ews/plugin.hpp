@@ -21,6 +21,54 @@
 
 namespace gromox::EWS {
 
+class EWSContext;
+
+/**
+ * Aggregation of plugin data and functions
+ */
+class EWSPlugin : public backend {
+	public:
+	using Handler = void (*)(const tinyxml2::XMLElement *, tinyxml2::XMLElement *, EWSContext &);
+
+	EWSPlugin();
+	~EWSPlugin();
+	http_status proc(detail::ContextKey, const void*, uint64_t);
+	static bool preproc(detail::ContextKey);
+	bool logEnabled(const std::string_view) const;
+
+	inline const SOAP::VersionInfo& server_version() const {return m_server_version;}
+
+	int request_logging = 0; ///< 0 = none, 1 = request names, 2 = request data
+	int response_logging = 0; ///< 0 = none, 1 = response names, 2 = response data
+	int pretty_response = 0; ///< 0 = compact output, 1 = pretty printed response
+	size_t max_user_photo_size = 5 << 20; ///< Maximum user photo file size (5 MiB)
+	gromox::time_duration event_stream_interval = std::chrono::seconds(45); ///< How often to send updates for GetStreamingEvents
+
+	int retr(detail::ContextKey);
+	void term(detail::ContextKey);
+
+	protected:
+	void waiter_wake(int) const override;
+	bool waiter_drop(int) const override;
+
+	private:
+	struct DebugCtx;
+
+	static const std::unordered_map<std::string, Handler> requestMap;
+
+	static http_status fault(detail::ContextKey, http_status, const std::string_view);
+
+	std::vector<std::unique_ptr<EWSContext>> contexts;
+
+	std::unique_ptr<DebugCtx> debug;
+	std::vector<std::string> logFilters;
+	SOAP::VersionInfo m_server_version;
+	bool invertFilter = true;
+
+	http_status dispatch(detail::ContextKey, HTTP_AUTH_INFO &, const void *, uint64_t);
+	void loadConfig();
+};
+
 namespace detail {
 
 /**
