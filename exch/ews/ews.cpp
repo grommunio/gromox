@@ -21,6 +21,7 @@
 #include <gromox/hpm_common.h>
 #include <gromox/notify_types.hpp>
 #include <gromox/paths.h>
+#include <gromox/plugin.hpp>
 #include <gromox/propval.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/svc_loader.hpp>
@@ -51,6 +52,11 @@ using namespace tinyxml2;
 using Exceptions::DispatchError;
 
 namespace {
+
+/* Host functions, set by link_api */
+decltype(dlfuncs::ndr_stack_alloc) g_stack_alloc;
+decltype(dlfuncs::get_config_path) g_config_path;
+decltype(dlfuncs::get_data_path) g_data_path;
 
 /**
  * @brief     Convert replica ID to replica GUID
@@ -154,6 +160,19 @@ static void writechunk(detail::ContextKey ctx_id, std::string_view data,
 
 } // anonymous namespace
 
+/* Binds the host functions the backend calls. */
+void gromox::EWS::link_api(const dlfuncs &f)
+{
+	g_stack_alloc = f.ndr_stack_alloc;
+	g_config_path = f.get_config_path;
+	g_data_path   = f.get_data_path;
+}
+
+void *gromox::EWS::detail::stack_alloc(size_t size)
+{
+	/* 0 is NDR_STACK_IN, which only the plugin headers define */
+	return g_stack_alloc(0, size);
+}
 
 /**
  * @brief      Context data for debugging purposes
@@ -232,7 +251,7 @@ bool EWSPlugin::_exmdb::get_message_property(const char *dir,
 
 void* EWSContext::alloc(size_t count)
 {
-	return ndr_stack_alloc(NDR_STACK_IN, count);
+	return detail::stack_alloc(count);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -482,7 +501,7 @@ EWSPlugin::~EWSPlugin()
 EWSPlugin::_exmdb::_exmdb()
 {
 #define EXMIDL(n, p) do { \
-	query_service2("exmdb_client_" #n, n); \
+	n = reinterpret_cast<decltype(n)>(service_query("exmdb_client_" #n, typeid(decltype(*(n))))); \
 	if ((n) == nullptr) { \
 		throw std::runtime_error("[ews]: failed to get the \"exmdb_client_"# n"\" service\n"); \
 	} \
@@ -493,8 +512,8 @@ EWSPlugin::_exmdb::_exmdb()
 #undef EXMIDL
 #undef EXMIDU
 #undef IDLOUT
-	query_service2("exmdb_client_register_proc", register_proc);
-	 if (register_proc == nullptr)
+	register_proc = reinterpret_cast<decltype(register_proc)>(service_query("exmdb_client_register_proc", typeid(decltype(*register_proc))));
+	if (register_proc == nullptr)
 		throw std::runtime_error("[ews]: failed to get the \"exmdb_client_register_proc\" service\n");
 }
 
@@ -613,6 +632,7 @@ static std::unique_ptr<EWSPlugin> g_ews_plugin; ///< Current plugin
  */
 static BOOL ews_init(const struct dlfuncs &apidata)
 {
+	link_api(apidata);
 	LINK_HPM_API(apidata)
 	if (service_run_library({"libgxs_mysql_adaptor.so", SVC_mysql_adaptor}) != PLUGIN_LOAD_OK)
 		return false;

@@ -57,6 +57,8 @@ struct EmbeddedInstanceKey {
 	{ return aid == o.aid && dir == o.dir; }
 };
 
+extern void *stack_alloc(size_t);
+
 } // namespace gromox::EWS::detail
 
 template<> struct std::hash<gromox::EWS::detail::AttachmentInstanceKey> {
@@ -78,6 +80,8 @@ template<> struct std::hash<gromox::EWS::detail::EmbeddedInstanceKey> {
 namespace gromox::EWS {
 
 class EWSContext;
+
+extern void link_api(const dlfuncs &);
 
 /**
  * @brief      Aggregation of plugin data and functions
