@@ -1502,7 +1502,8 @@ void EWSPlugin::wakeContext(detail::ContextKey ID, time_duration timeout) const
  *
  * @return     Folder entry ID
  */
-gromox::EWS::Structures::sFolderEntryId EWSPlugin::mkFolderEntryId(const Structures::sMailboxInfo& mbinfo, uint64_t fid) const
+gromox::EWS::Structures::sFolderEntryId
+backend::mkFolderEntryId(const Structures::sMailboxInfo &mbinfo, uint64_t fid) const
 {
 	Structures::sFolderEntryId feid{};
 	feid.provider_uid  = mbinfo.mailboxGuid;
@@ -1521,7 +1522,9 @@ gromox::EWS::Structures::sFolderEntryId EWSPlugin::mkFolderEntryId(const Structu
  *
  * @return     Message entry ID
  */
-Structures::sMessageEntryId EWSPlugin::mkMessageEntryId(const Structures::sMailboxInfo& mbinfo, uint64_t fid, uint64_t mid) const
+Structures::sMessageEntryId
+backend::mkMessageEntryId(const Structures::sMailboxInfo &mbinfo, uint64_t fid,
+    uint64_t mid) const
 {
 	Structures::sMessageEntryId meid{};
 	meid.provider_uid   = mbinfo.mailboxGuid;
