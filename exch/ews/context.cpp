@@ -34,6 +34,7 @@
 #include "exceptions.hpp"
 #include "ews.hpp"
 #include "exceptions.hpp"
+#include "requests.hpp"
 #include "structures.hpp"
 #include "../bounce_exch.cpp"
 
@@ -895,6 +896,20 @@ std::optional<sRecurrenceFrame> make_recurrence_frame(const SOAP::Envelope &req,
 	return frame;
 }
 
+/**
+ * @brief      Get the MailboxCulture header of a request
+ *
+ * @param      req   Request envelope
+ *
+ * @return     Locale string, empty if the header is absent or empty
+ */
+std::string culture_from_context(const SOAP::Envelope &req)
+{
+	auto hdr = req.header != nullptr ?
+	           req.header->FirstChildElement("MailboxCulture") : nullptr;
+	return znul(hdr != nullptr ? hdr->GetText() : nullptr);
+}
+
 } // Anonymous namespace
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -905,11 +920,14 @@ EWSContext::EWSContext(detail::ContextKey id, const HTTP_AUTH_INFO &ai,
 	m_request(data, length), m_response(p.server_version()), m_plugin(p),
 	m_created(tp_now()),
 	m_recurrence_frame(make_recurrence_frame(m_request,
-	                   get_request(id)->f_user_agent))
+	                   get_request(id)->f_user_agent)),
+	m_culture(culture_from_context(m_request)),
+	m_tz_context(Requests::timezone_from_context(m_request))
 {
 	tinyxml2::XMLElement *imp = nullptr;
 	if (m_request.header && (imp = m_request.header->FirstChildElement("ExchangeImpersonation")) &&
-	   (imp = imp->FirstChildElement("ConnectingSID")) && (imp = imp->FirstChildElement()))
+	    (imp = imp->FirstChildElement("ConnectingSID")) &&
+	    (imp = imp->FirstChildElement()))
 		impersonate(imp->Name(), imp->GetText());
 }
 
@@ -923,10 +941,7 @@ EWSContext::EWSContext(detail::ContextKey id, const HTTP_AUTH_INFO &ai,
  */
 const char *EWSContext::culture() const
 {
-	auto hdr = m_request.header != nullptr ?
-	           m_request.header->FirstChildElement("MailboxCulture") : nullptr;
-	auto text = hdr != nullptr ? hdr->GetText() : nullptr;
-	return !znoval(text) ? text : znul(m_auth_info.lang);
+	return m_culture.empty() ? znul(m_auth_info.lang) : m_culture.c_str();
 }
 
 EWSContext::~EWSContext()

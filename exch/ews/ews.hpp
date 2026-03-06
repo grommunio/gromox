@@ -487,6 +487,8 @@ class EWSContext {
 	inline const EWSPlugin& plugin() const {return m_plugin;}
 	inline const SOAP::Envelope& request() const {return m_request;}
 	inline SOAP::Envelope& response() {return m_response;}
+	/* Return the time zone of the request, if it names one */
+	inline const std::optional<Structures::tSerializableTimeZone> &tz_context() const { return m_tz_context; }
 
 	inline http_status code() const {return m_code;}
 	inline void code(http_status c) {m_code = c;}
@@ -604,6 +606,8 @@ private:
 	gromox::time_point m_created{};
 	std::unique_ptr<NotificationContext> m_notify;
 	std::optional<Structures::sRecurrenceFrame> m_recurrence_frame; ///< Time zone of recurrences in the request
+	std::string m_culture; ///< Language the request asks for, or empty
+	std::optional<Structures::tSerializableTimeZone> m_tz_context; ///< Time zone the request asks for
 	mutable std::unordered_map<std::string, bool> m_seesPrivateItems; ///< Whether the user sees private items, per store
 };
 

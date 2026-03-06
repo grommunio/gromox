@@ -134,6 +134,9 @@ EWSFUNC(mUpdateUserConfigurationRequest);
 
 #undef EWSFUNC
 
+/* Read the TimeZoneContext header of a request */
+extern std::optional<Structures::tSerializableTimeZone> timezone_from_context(const SOAP::Envelope &);
+
 /*
  * Request core functions. Failures before the per-item loop are thrown as
  * EWSError, later ones are reported in the response messages.

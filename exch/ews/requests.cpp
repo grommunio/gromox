@@ -311,6 +311,8 @@ static inline std::string &tolower_inplace(std::string &str)
 	return str;
 }
 
+} // anonymous namespace
+
 /**
  * @brief      Derive timezone information from request headers
  *
@@ -318,13 +320,13 @@ static inline std::string &tolower_inplace(std::string &str)
  * header. The header layout is simplified to a single Period definition by
  * Exchange clients and the Bias is expressed as an ISO-8601 duration string.
  *
- * @param      ctx   Request context
+ * @param      req   Request envelope
  *
  * @return     Populated timezone on success, empty optional otherwise
  */
-std::optional<tSerializableTimeZone> timezone_from_context(const EWSContext& ctx)
+std::optional<tSerializableTimeZone> timezone_from_context(const SOAP::Envelope &req)
 {
-	const XMLElement *tag = ctx.request().header;
+	const tinyxml2::XMLElement *tag = req.header;
 	if (tag == nullptr)
 		return std::nullopt;
 	/* SOAP::Envelope::clean() strips namespace prefixes from element names */
@@ -361,6 +363,8 @@ std::optional<tSerializableTimeZone> timezone_from_context(const EWSContext& ctx
 		minutes = -minutes;
 	return tSerializableTimeZone(minutes);
 }
+
+namespace {
 
 static std::string extract_domain(const char *address)
 {
@@ -3523,10 +3527,8 @@ mGetUserAvailabilityResponse execute(mGetUserAvailabilityRequest &&request, cons
 {
 	if (!request.FreeBusyViewOptions && !request.SuggestionsViewOptions)
 		throw EWSError::InvalidFreeBusyViewType(E3013);
-	if (!request.TimeZone) {
-		if (auto tz = timezone_from_context(ctx))
-			request.TimeZone.emplace(std::move(*tz));
-	}
+	if (!request.TimeZone && ctx.tz_context())
+		request.TimeZone.emplace(*ctx.tz_context());
 
 	mGetUserAvailabilityResponse data;
 	data.FreeBusyResponseArray.emplace().reserve(request.MailboxDataArray.size());
