@@ -32,7 +32,7 @@
 #include <gromox/usercvt.hpp>
 #include "ews.hpp"
 #include "structures.hpp"
-#include "requests.hpp"
+#include "ops.hpp"
 
 using namespace gromox::EWS;
 using namespace gromox::EWS::Exceptions;
