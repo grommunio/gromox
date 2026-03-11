@@ -2663,6 +2663,125 @@ mGetUserOofSettingsResponse execute(mGetUserOofSettingsRequest &&request, const 
 }
 
 /**
+ * Load the organizational photo of a mailbox
+ *
+ * @ctx: Request context
+ * @dir: Store directory
+ *
+ * Returns the photo data, or nullopt if the store has none.
+ */
+std::optional<std::string> load_user_photo(const EWSContext &ctx, const std::string &dir)
+{
+	PROPERTY_NAME photo = {MNID_STRING, PSETID_Gromox, 0, deconst("photo")};
+	PROPNAME_ARRAY propNames{1, &photo};
+	PROPID_ARRAY propIds = ctx.getNamedPropIds(dir, propNames);
+	if (propIds.size() != 1)
+		throw std::runtime_error("failed to get photo property id");
+	const proptag_t tag = PROP_TAG(PT_BINARY, propIds[0]);
+	TPROPVAL_ARRAY props;
+	if (!ctx.plugin().exmdb.get_store_properties(dir.c_str(),
+	    CP_ACP, {&tag, 1}, &props))
+		throw std::runtime_error("failed to get some store property");
+	auto photodata = props.get<const BINARY>(tag);
+	if (photodata == nullptr || photodata->cb == 0)
+		return std::nullopt;
+	return std::string(*photodata);
+}
+
+/**
+ * @brief      Process CopyFolder or MoveFolder
+ *
+ * @param      request   Request data
+ * @param      ctx       Request context
+ *
+ * @return     Response data
+ */
+sMoveCopyFolderResponse execute(const mBaseMoveCopyFolder &request, const EWSContext &ctx)
+{
+	sFolderSpec dstFolder = ctx.resolveFolder(request.ToFolderId.FolderId);
+	std::string dir = ctx.getDir(dstFolder);
+	uint32_t accountId = ctx.getAccountId(ctx.auth_info().username, false);
+
+	bool dstAccess = ctx.permissions(dir, dstFolder.folderId);
+
+	using MCResponse = sMoveCopyFolderResponse;
+	auto data = request.copy ? MCResponse(std::in_place_index_t<0>{}) :
+	            MCResponse(std::in_place_index_t<1>{});
+	std::visit([&](auto& d){d.ResponseMessages.reserve(request.FolderIds.size());}, data);
+
+	sShape shape = sShape(tFolderResponseShape());
+
+	for (const tFolderId &folderId : request.FolderIds) try {
+		if (!dstAccess)
+			throw EWSError::AccessDenied(E3167);
+		sFolderSpec folder = ctx.resolveFolder(folderId);
+		if (folder.location != dstFolder.location)
+			/* Attempt to move to a different store */
+			throw EWSError::CrossMailboxMoveCopy(E3168);
+		folder.folderId = ctx.moveCopyFolder(dir, folder, dstFolder.folderId, accountId, request.copy);
+		auto& msg = std::visit([&](auto& d) -> mFolderInfoResponseMessage&
+			                    {return static_cast<mFolderInfoResponseMessage&>(d.ResponseMessages.emplace_back());}, data);
+		msg.Folders.emplace_back(ctx.loadFolder(dir, folder.folderId, shape));
+		msg.success();
+	} catch (const EWSError &err) {
+		std::visit([&](auto& d){d.ResponseMessages.emplace_back(err);}, data);
+	}
+
+	return data;
+}
+
+/**
+ * @brief      Process CopyItem or MoveItem
+ *
+ * @param      request   Request data
+ * @param      ctx       Request context
+ *
+ * @return     Response data
+ */
+sMoveCopyItemResponse execute(const mBaseMoveCopyItem &request, const EWSContext &ctx)
+{
+	sFolderSpec dstFolder = ctx.resolveFolder(request.ToFolderId.FolderId);
+	std::string dir = ctx.getDir(dstFolder);
+
+	bool dstAccess = ctx.permissions(dir, dstFolder.folderId);
+
+	using MCResponse = sMoveCopyItemResponse;
+	auto data = request.copy ? MCResponse(std::in_place_index_t<0>{}) :
+	            MCResponse(std::in_place_index_t<1>{});
+	std::visit([&](auto& d){d.ResponseMessages.reserve(request.ItemIds.size());}, data);
+
+	sShape shape = sShape(tItemResponseShape());
+
+	for (const auto &id : request.ItemIds) try {
+		tItemId itemId = id.itemId();
+		if (!dstAccess)
+			throw EWSError::AccessDenied(E3184);
+		if (id.isOccurrence())
+			throw EWSError::CalendarCannotMoveOrCopyOccurrence(E3480);
+		ctx.assertIdType(itemId.type, tItemId::ID_ITEM);
+		sMessageEntryId meid(itemId.Id.data(), itemId.Id.size());
+		sFolderSpec sourceFolder = ctx.resolveFolder(meid);
+		if (sourceFolder.target != dstFolder.target)
+			throw EWSError::CrossMailboxMoveCopy(E3186);
+		ctx.validate(dir, meid);
+		auto rights = ctx.permissions(dir, sourceFolder.folderId);
+		if (!(rights & frightsReadAny))
+			throw EWSError::AccessDenied(E3185);
+		ctx.assertCanReadPrivate(dir, sourceFolder, rights, meid.messageId());
+		uint64_t newItemId = ctx.moveCopyItem(dir, meid, dstFolder.folderId, request.copy);
+		auto& msg = std::visit([&](auto& d) -> mItemInfoResponseMessage&
+			                   {return static_cast<mItemInfoResponseMessage&>(d.ResponseMessages.emplace_back());}, data);
+		if (request.ReturnNewItemIds.value_or(true))
+			msg.Items.emplace_back(ctx.loadItem(dir, dstFolder.folderId, newItemId, shape));
+		msg.success();
+	} catch (const EWSError &err) {
+		std::visit([&](auto& d){d.ResponseMessages.emplace_back(err);}, data);
+	}
+
+	return data;
+}
+
+/**
  * @brief      Process SetUserOofSettingsRequest
  *
  * Provides functionality of SetUserOofSettingsRequest
@@ -2951,6 +3070,163 @@ mGetItemResponse execute(mGetItemRequest &&request, const EWSContext &ctx)
 	}
 
 	return data;
+}
+
+/**
+ * @brief      Process SendItem
+ *
+ * @param      request   Request data
+ * @param      ctx       Request context
+ *
+ * @return     Response data
+ */
+mSendItemResponse execute(mSendItemRequest &&request, const EWSContext &ctx)
+{
+	mSendItemResponse data;
+
+	// Specified as explicit error in the documentation
+	if (!request.SaveItemToFolder && request.SavedItemFolderId) {
+		data.ResponseMessages.emplace_back(EWSError::InvalidSendItemSaveSettings(E3140));
+		return data;
+	}
+	sFolderSpec saveFolder = request.SavedItemFolderId ?
+		ctx.resolveFolder(request.SavedItemFolderId->FolderId) :
+		sFolderSpec(tDistinguishedFolderId(Enum::sentitems));
+	if (request.SavedItemFolderId && !(ctx.permissions(ctx.getDir(saveFolder), saveFolder.folderId) & frightsCreate)) {
+		data.ResponseMessages.emplace_back(EWSError::AccessDenied(E3141));
+		return data;
+	}
+
+	data.ResponseMessages.reserve(request.ItemIds.size());
+	for (const auto &id: request.ItemIds) try {
+		tItemId itemId = id.itemId();
+		if (id.isOccurrence())
+			throw EWSError::InvalidId(E3482);
+		ctx.assertIdType(itemId.type, tItemId::ID_ITEM);
+		sMessageEntryId meid(itemId.Id.data(), itemId.Id.size());
+		sFolderSpec folder = ctx.resolveFolder(meid);
+		std::string dir = ctx.getDir(folder);
+		auto rights = ctx.permissions(dir, folder.folderId);
+		if (!(rights & frightsReadAny))
+			throw EWSError::AccessDenied(E3142);
+		ctx.assertCanReadPrivate(dir, folder, rights, meid.messageId());
+
+		MESSAGE_CONTENT *rdcontent = nullptr;
+		if (!ctx.plugin().exmdb.read_message(dir.c_str(),
+		    ctx.effectiveUser(folder), CP_ACP, meid.messageId(),
+		    &rdcontent) || rdcontent == nullptr)
+			throw EWSError::ItemNotFound(E3403);
+		/* read_message memory is ndr_stack backed, so dup() before editing */
+		message_content_ptr content(rdcontent->dup());
+		if (content == nullptr)
+			throw EWSError::NotEnoughMemory(E3532);
+		ctx.stampSubmitIdentity(dir, *content);
+		ctx.validate_sendas_perms(*content);
+		uint64_t saveFid = 0;
+		if (request.SavedItemFolderId) {
+			if (saveFolder.target != folder.target)
+				throw EWSError::CrossMailboxMoveCopy(E3496);
+			saveFid = saveFolder.folderId;
+		} else if (folder.location == sFolderSpec::PRIVATE) {
+			saveFid = eid_t(1, PRIVATE_FID_SENT_ITEMS);
+		}
+		ctx.send(dir, meid.messageId().gcv(), *content);
+
+		/* Exchange moves the sent item to the save folder or drops it */
+		auto username = ctx.effectiveUser(folder);
+		if (!request.SaveItemToFolder) {
+			auto eid = meid.messageId();
+			BOOL partial = false;
+			if (!ctx.plugin().exmdb.delete_messages(dir.c_str(),
+			    CP_ACP, username, folder.folderId, {&eid, 1}, false,
+			    &partial) || partial)
+				throw EWSError::CannotDeleteObject(E3497);
+		} else {
+			auto flags = content->proplist.get<const uint32_t>(PR_MESSAGE_FLAGS);
+			uint32_t newFlags = (flags != nullptr ? *flags : 0) &
+			                    ~(MSGFLAG_SUBMITTED | MSGFLAG_UNSENT);
+			const TAGGED_PROPVAL sprops[] = {
+				{PR_MESSAGE_FLAGS, &newFlags},
+				{PR_READ, deconst(&byte_value_one)},
+			};
+			const TPROPVAL_ARRAY proplist = {std::size(sprops), deconst(sprops)};
+			/* The copy made by the move gets a change number of its own */
+			bool move = saveFid != 0 && saveFid != folder.folderId;
+			PROBLEM_ARRAY problems;
+			bool ok = move ?
+			          ctx.plugin().exmdb.set_message_properties(dir.c_str(),
+			          username, CP_ACP, meid.messageId(), &proplist, &problems) :
+			          ctx.setItemProps(dir, username, meid.messageId(), proplist);
+			if (!ok)
+				throw EWSError::ItemSave(E3498);
+			if (move)
+				ctx.moveCopyItem(dir, meid, saveFid, false);
+		}
+
+		data.ResponseMessages.emplace_back().success();
+	} catch (const EWSError &err) {
+		data.ResponseMessages.emplace_back(err);
+	}
+
+	return data;
+}
+
+/**
+ * @brief      Update one folder
+ *
+ * @param      ctx      Request context
+ * @param      folder   Folder to update
+ * @param      patch    Source of the changes
+ *
+ * @return     Folder with id only
+ */
+sFolder update_folder(const EWSContext &ctx, const sFolderSpec &folder,
+    const folder_patch &patch)
+{
+	auto actor = ctx.actor();
+	std::string dir = ctx.getDir(folder);
+	if (!(ctx.permissions(dir, folder.folderId) & frightsEditAny))
+		throw EWSError::AccessDenied(E3174);
+	sShape shape;
+	patch.declare(patch.arg, shape);
+	ctx.getNamedTags(dir, shape, true);
+	patch.apply(patch.arg, shape);
+	const auto &upd = shape.upd();
+	bool permission_change = upd.permissionSet || upd.calendarPermissionSet;
+	TPROPVAL_ARRAY props = shape.write();
+	PROPTAG_ARRAY tagsRm = shape.remove();
+	PROBLEM_ARRAY problems;
+	if (!ctx.plugin().exmdb.set_folder_properties(dir.c_str(), CP_ACP,
+	    folder.folderId, &props, &problems))
+		throw EWSError::FolderSave(E3175);
+	if (!ctx.plugin().exmdb.remove_folder_properties(dir.c_str(),
+	    folder.folderId, tagsRm))
+		throw EWSError::FolderSave(E3176);
+	if (upd.permissionSet) {
+		upd.permissionSet.raise();
+		ctx.writePermissions(dir, folder.folderId, upd.permissionSet.value->write());
+	} else if (upd.calendarPermissionSet) {
+		upd.calendarPermissionSet.raise();
+		ctx.writePermissions(dir, folder.folderId, upd.calendarPermissionSet.value->write());
+	}
+	ctx.updated(dir, folder);
+	sShape idOnly((tFolderResponseShape()));
+	idOnly.add(PR_DISPLAY_NAME);
+	sFolder result = ctx.loadFolder(dir, folder.folderId, idOnly);
+
+	if (permission_change) {
+		auto folder_name =
+			idOnly.get<const char>(PR_DISPLAY_NAME, sShape::FL_ANY);
+
+		std::string mailbox = "public folders";
+		if (folder.location == sFolderSpec::PRIVATE)
+			mailbox = "mailbox " + *folder.target;
+
+		mlog(LV_INFO, "ews-audit: %s changed permissions on folder \"%s\" in %s",
+			znul(actor), txt2cstr(folder_name).c_str(),
+			mailbox.c_str());
+	}
+	return result;
 }
 
 }
