@@ -41,18 +41,6 @@ struct finditem_arg {
 	const gromox::EWS::Structures::tBasePagingType *paging = nullptr;
 };
 
-/**
- * What SyncFolderItems needs beyond a sync page
- *
- * @fai:      Sync the associated items as well
- * @reported: A thrown EWSError belongs into the response message
- * @updated:  Per changed item: the client knew an older version
- */
-struct sync_soap {
-	bool fai = false, reported = false;
-	std::vector<bool> updated;
-};
-
 }
 
 namespace gromox::EWS::Requests {
@@ -2118,7 +2106,7 @@ static sGetEssdn essdnResolver(const EWSContext &ctx)
  * can depend on the row count. Its response attributes are filled in.
  * Returns folders in the requested range.
  */
-static folder_result do_find_folders(const EWSContext &ctx, const folder_query &q,
+folder_result find_folders(const EWSContext &ctx, const folder_query &q,
     sShape &shape, uint8_t tableFlags, const tBasePagingType *paging,
     tFindResponsePagingAttributes *attr)
 {
@@ -2189,7 +2177,7 @@ static folder_result do_find_folders(const EWSContext &ctx, const folder_query &
 folder_result find_folders(const EWSContext &ctx, const folder_query &q,
     sShape &shape)
 {
-	return do_find_folders(ctx, q, shape, q.deep ? TABLE_FLAG_DEPTH : 0,
+	return find_folders(ctx, q, shape, q.deep ? TABLE_FLAG_DEPTH : 0,
 	       nullptr, nullptr);
 }
 
@@ -2229,7 +2217,7 @@ void process(mFindFolderRequest &&request, XMLElement *response, const EWSContex
 		q.parent = ctx.resolveFolder(folderId);
 		mFindFolderResponseMessage msg;
 		auto &root = msg.RootFolder.emplace();
-		auto found = do_find_folders(ctx, q, shape, tableFlags, paging, &root);
+		auto found = find_folders(ctx, q, shape, tableFlags, paging, &root);
 		root.Folders = std::move(found.folders);
 		root.IncludesLastItemInRange = found.last;
 		root.TotalItemsInView = found.total;
@@ -2283,7 +2271,7 @@ static void unclamp_binaries(const EWSContext &ctx, const std::string &dir,
  * window restriction of a calendar view. The response attributes of the
  * view are filled in. Returns items in the requested range.
  */
-static find_result do_find_items(const EWSContext &ctx, const find_query &q,
+find_result find_items(const EWSContext &ctx, const find_query &q,
     sShape &shape, const tBasePagingType *paging,
     tFindResponsePagingAttributes *attr)
 {
@@ -2491,7 +2479,7 @@ static find_result do_find_items(const EWSContext &ctx, const find_query &q,
  */
 find_result find_items(const EWSContext &ctx, const find_query &q, sShape &shape)
 {
-	return do_find_items(ctx, q, shape, nullptr, nullptr);
+	return find_items(ctx, q, shape, nullptr, nullptr);
 }
 
 static RESTRICTION *finditem_res(void *arg, const sGetNameId &getId,
@@ -2554,7 +2542,7 @@ void process(mFindItemRequest &&request, XMLElement *response, const EWSContext 
 		q.folder = ctx.resolveFolder(folderId);
 		mFindItemResponseMessage msg;
 		auto &root = msg.RootFolder.emplace();
-		auto found = do_find_items(ctx, q, shape, paging, &root);
+		auto found = find_items(ctx, q, shape, paging, &root);
 		root.Items = std::move(found.items);
 		root.IncludesLastItemInRange = found.last;
 		root.TotalItemsInView = found.total;
@@ -4491,9 +4479,9 @@ void process(mSyncFolderHierarchyRequest &&request, XMLElement *response, const 
  *
  * Returns the changes of the page.
  */
-static sync_page do_sync_items(const EWSContext &ctx, const sFolderSpec &spec,
+sync_page sync_items(const EWSContext &ctx, const sFolderSpec &spec,
     sSyncState &syncState, res_builder filter, void *arg, uint32_t maxItems,
-    sShape &shape, sync_soap *soap)
+    sShape &shape, sync_extra *extra)
 {
 	sFolderSpec folder = spec;
 	if (!folder.target)
@@ -4502,8 +4490,8 @@ static sync_page do_sync_items(const EWSContext &ctx, const sFolderSpec &spec,
 
 	auto rights = itemRights(ctx, dir, folder.folderId);
 	if (!(rights & itemReadRights)) {
-		if (soap != nullptr)
-			soap->reported = true;
+		if (extra != nullptr)
+			extra->reported = true;
 		throw EWSError::AccessDenied(E3138);
 	}
 	auto& exmdb = ctx.plugin().exmdb;
@@ -4522,7 +4510,7 @@ static sync_page do_sync_items(const EWSContext &ctx, const sFolderSpec &spec,
 	uint32_t fai_count, normal_count;
 	uint64_t fai_total, normal_total, last_cn, last_readcn;
 	EID_ARRAY updated_mids, chg_mids, given_mids, deleted_mids, nolonger_mids, read_mids, unread_mids;
-	bool getFai = soap != nullptr && soap->fai;
+	bool getFai = extra != nullptr && extra->fai;
 	auto pseen_fai = getFai ? &syncState.seen_fai : nullptr;
 	if (!exmdb.get_content_sync(dir.c_str(), folder.folderId, ctx.effectiveUser(folder),
 	    &syncState.given, &syncState.seen, pseen_fai, &syncState.read,
@@ -4542,8 +4530,8 @@ static sync_page do_sync_items(const EWSContext &ctx, const sFolderSpec &spec,
 		maxItems = maxSync;
 	bool clipped = false;
 
-	if (soap != nullptr)
-		soap->reported = true;
+	if (extra != nullptr)
+		extra->reported = true;
 	sync_page page;
 	if (deleted_mids.size() > maxItems)
 		deleted_mids.resize(maxItems);
@@ -4570,8 +4558,8 @@ static sync_page do_sync_items(const EWSContext &ctx, const sFolderSpec &spec,
 			continue;
 		try {
 			page.changed.emplace_back(ctx.loadItem(dir, folder.folderId, mid, shape));
-			if (soap != nullptr)
-				soap->updated.push_back(ct_contains(updated_mids, mid));
+			if (extra != nullptr)
+				extra->updated.push_back(ct_contains(updated_mids, mid));
 		} catch (const std::exception &e) {
 			mlog(LV_WARN, "[ews] skipping mid %llxh in sync: %s",
 				static_cast<unsigned long long>(mid), e.what());
@@ -4613,26 +4601,6 @@ static sync_page do_sync_items(const EWSContext &ctx, const sFolderSpec &spec,
 }
 
 /**
- * Collect the changes of a folder since a sync state
- *
- * @ctx:     Request context
- * @folder:  Folder to sync
- * @state:   State of the client, advanced to the page end
- * @filter:  Builder for a filter on the items or nullptr
- * @arg:     Argument for the builder
- * @max:     Maximum number of changes to return
- * @shape:   Requested item shape
- *
- * Returns changes of the page.
- */
-sync_page sync_items(const EWSContext &ctx, const sFolderSpec &folder,
-    sSyncState &state, res_builder filter, void *arg, uint32_t max,
-    sShape &shape)
-{
-	return do_sync_items(ctx, folder, state, filter, arg, max, shape, nullptr);
-}
-
-/**
  * Process SyncFolderItems
  *
  * @request:   Request data
@@ -4652,10 +4620,10 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
 
 	mSyncFolderItemsResponse data;
 	sShape shape(request.ItemShape);
-	sync_soap soap;
+	sync_extra soap;
 	soap.fai = request.SyncScope && *request.SyncScope == Enum::NormalAndAssociatedItems;
 	try {
-		auto page = do_sync_items(ctx, folder, syncState, nullptr, nullptr,
+		auto page = sync_items(ctx, folder, syncState, nullptr, nullptr,
 		            request.MaxChangesReturned, shape, &soap);
 		mSyncFolderItemsResponseMessage msg;
 		msg.Changes.reserve(page.deleted.size() + page.changed.size() + page.read.size());

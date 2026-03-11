@@ -76,6 +76,18 @@ struct sync_page {
 	bool last = true;
 };
 
+/**
+ * What a caller [SyncFolderItems] may want beyond a sync page
+ *
+ * @fai:      Sync the associated items as well
+ * @reported: A thrown EWSError belongs into the response message
+ * @updated:  Per changed item: the client knew an older version
+ */
+struct sync_extra {
+	bool fai = false, reported = false;
+	std::vector<bool> updated;
+};
+
 #define EWSFUNC(in) void process(gromox::EWS::Structures::in &&, tinyxml2::XMLElement *, const gromox::EWS::EWSContext &)
 #define EWSFUNC_NC(in) void process(gromox::EWS::Structures::in &&, tinyxml2::XMLElement *, gromox::EWS::EWSContext &)
 
@@ -166,8 +178,10 @@ extern sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, cons
 extern Structures::sFolder update_folder(const EWSContext &, const Structures::sFolderSpec &, const folder_patch &);
 extern std::optional<std::string> load_user_photo(const EWSContext &, const std::string &dir);
 extern find_result find_items(const EWSContext &, const find_query &, Structures::sShape &);
+extern find_result find_items(const EWSContext &, const find_query &, Structures::sShape &, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);
 extern folder_result find_folders(const EWSContext &, const folder_query &, Structures::sShape &);
-extern sync_page sync_items(const EWSContext &, const Structures::sFolderSpec &, Structures::sSyncState &, res_builder filter, void *arg, uint32_t max, Structures::sShape &);
+extern folder_result find_folders(const EWSContext &, const folder_query &, Structures::sShape &, uint8_t table_flags, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);
+extern sync_page sync_items(const EWSContext &, const Structures::sFolderSpec &, Structures::sSyncState &, res_builder filter, void *arg, uint32_t max, Structures::sShape &, sync_extra * = nullptr);
 extern void widen_addr(RESTRICTION &, const char *field_uri, const Structures::sGetEssdn &);
 
 static constexpr uint32_t fbRights = frightsFreeBusySimple | frightsFreeBusyDetailed;
