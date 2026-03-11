@@ -1792,6 +1792,74 @@ find_result find_items(const EWSContext &ctx, const find_query &q, sShape &shape
 }
 
 /**
+ * @brief      Process GetAttachment
+ *
+ * @param      request   Request data
+ * @param      ctx       Request context
+ *
+ * @return     Response data
+ */
+mGetAttachmentResponse execute(mGetAttachmentRequest &&request, const EWSContext &ctx)
+{
+	mGetAttachmentResponse data;
+	data.ResponseMessages.reserve(request.AttachmentIds.size());
+	for (const tRequestAttachmentId &raid : request.AttachmentIds) try {
+		sAttachmentId aid(raid.Id.data(), raid.Id.size());
+		sFolderSpec parentFolder = ctx.resolveFolder(aid);
+		std::string dir = ctx.getDir(parentFolder);
+		ctx.validate(dir, aid);
+		auto rights = ctx.permissions(dir, parentFolder.folderId);
+		if (!(rights & frightsReadAny))
+			throw EWSError::AccessDenied(E3135);
+		ctx.assertCanReadPrivate(dir, parentFolder, rights, aid.messageId());
+		mGetAttachmentResponseMessage msg;
+		msg.Attachments.emplace_back(ctx.loadAttachment(dir, aid));
+		msg.success();
+		data.ResponseMessages.emplace_back(std::move(msg));
+	} catch (const EWSError &err) {
+		data.ResponseMessages.emplace_back(err);
+	}
+
+	return data;
+}
+
+/**
+ * @brief      Process GetFolder
+ *
+ * Return properties of a list of folders.
+ *
+ * @param      request   Request data
+ * @param      ctx       Request context
+ *
+ * @return     Response data
+ */
+mGetFolderResponse execute(mGetFolderRequest &&request, const EWSContext &ctx)
+{
+	sShape shape(request.FolderShape);
+
+	mGetFolderResponse data;
+	data.ResponseMessages.reserve(request.FolderIds.size());
+	for (auto &folderId : request.FolderIds) try {
+		sFolderSpec folder;
+		folder = ctx.resolveFolder(folderId);
+		if (!folder.target)
+			folder.target = ctx.auth_info().username;
+		folder.normalize();
+		std::string dir = ctx.getDir(folder);
+		if (!(itemRights(ctx, dir, folder.folderId) & (frightsVisible | fbRights)))
+			throw EWSError::AccessDenied(E3136);
+		mGetFolderResponseMessage msg;
+		msg.Folders.emplace_back(ctx.loadFolder(dir, folder.folderId, shape));
+		msg.success();
+		data.ResponseMessages.emplace_back(std::move(msg));
+	} catch (const EWSError &err) {
+		data.ResponseMessages.emplace_back(err);
+	}
+
+	return data;
+}
+
+/**
  * Collect the changes of a folder since a sync state
  *
  * @ctx:        Request context
@@ -1924,6 +1992,94 @@ sync_page sync_items(const EWSContext &ctx, const sFolderSpec &spec,
 	}
 	page.last = !clipped;
 	return page;
+}
+
+/**
+ * @brief      Process GetItem
+ *
+ * @param      request   Request data
+ * @param      ctx       Request context
+ *
+ * @return     Response data
+ *
+ * @todo optimize shape generation
+ */
+mGetItemResponse execute(mGetItemRequest &&request, const EWSContext &ctx)
+{
+	mGetItemResponse data;
+	data.ResponseMessages.reserve(request.ItemIds.size());
+	sShape shape(request.ItemShape);
+	shape.add(PR_SUBJECT);
+	/* Like Exchange, unlike FindItem */
+	if (request.ItemShape.BaseShape.index() >= 1)
+		shape.special |= sShape::Attendees;
+	auto actor = ctx.actor();
+	uint32_t max_get = ctx.plugin().max_get_items, gotten = 0;
+
+	for (const auto &id : request.ItemIds) try {
+		if (max_get != 0 && gotten++ >= max_get)
+			throw EWSError::ServerBusy(E3453);
+
+		tItemId itemId = id.itemId();
+		sMessageEntryId eid(itemId.Id.data(), itemId.Id.size());
+		sFolderSpec parentFolder = ctx.resolveFolder(eid);
+		std::string dir = ctx.getDir(parentFolder);
+		ctx.validate(dir, eid);
+		auto rights = itemRights(ctx, dir, parentFolder.folderId);
+		if (!(rights & itemReadRights))
+			throw EWSError::AccessDenied(E3139);
+		ctx.restrictShape(dir, parentFolder, rights, shape);
+		mGetItemResponseMessage msg;
+		auto mid = eid.messageId();
+		if (id.holds_alternative<tOccurrenceItemId>()) {
+			const tOccurrenceItemId& occurrenceId = std::get<tOccurrenceItemId>(id.asVariant());
+			auto basedate = ctx.resolveOccurrenceIndex(dir, mid, occurrenceId.InstanceIndex);
+			msg.Items.emplace_back(ctx.loadOccurrence(dir, parentFolder.folderId, mid, basedate, shape));
+		} else if (itemId.type == tItemId::ID_OCCURRENCE) {
+			sOccurrenceId oid(itemId.Id.data(), itemId.Id.size());
+			msg.Items.emplace_back(ctx.loadOccurrence(dir, parentFolder.folderId, mid, oid.basedate, shape));
+		} else {
+			msg.Items.emplace_back(ctx.loadItem(dir, parentFolder.folderId, mid, shape));
+		}
+		if (shape.specials() & sShape::Conflicts && parentFolder.location == sFolderSpec::PRIVATE)
+			std::visit([&](auto &item) {
+				if constexpr (std::is_base_of_v<sCalendarMeetingRequestCommon, std::decay_t<decltype(item)>>) {
+					auto s = shape.get<uint64_t>(NtCommonStart, sShape::FL_ANY);
+					auto e = shape.get<uint64_t>(NtCommonEnd, sShape::FL_ANY);
+					time_t start = item.Start ? clock::to_time_t(item.Start->time) :
+					               s != nullptr ? rop_util_nttime_to_unix(*s) : 0;
+					time_t end = item.End ? clock::to_time_t(item.End->time) :
+					             e != nullptr ? rop_util_nttime_to_unix(*e) : 0;
+					if (start == 0 || end == 0)
+						return;
+					item.loadConflicts(dir == ctx.auth_info().maildir ? nullptr :
+						ctx.auth_info().username, dir.c_str(),
+						ctx.plugin().x500_org_name.c_str(),
+						shape.get<BINARY>(NtCleanGlobalObjectId, sShape::FL_ANY), start, end);
+					if (item.ConflictingMeetings)
+						ctx.conflictItemIds(parentFolder, dir, *item.ConflictingMeetings);
+					if (item.AdjacentMeetings)
+						ctx.conflictItemIds(parentFolder, dir, *item.AdjacentMeetings);
+				}
+			}, msg.Items.back());
+
+		auto subject = shape.get<const char>(PR_SUBJECT, sShape::FL_ANY);
+		std::string mailbox = "public folders";
+		if (parentFolder.location == sFolderSpec::PRIVATE)
+			mailbox = "mailbox " + *parentFolder.target;
+
+		mlog(LV_INFO, "ews-audit: %s accessed message \"%s\" in %s",
+			znul(actor), txt2cstr(subject).c_str(), mailbox.c_str());
+
+		msg.success();
+		data.ResponseMessages.emplace_back(std::move(msg));
+	} catch (const EWSError &err) {
+		data.ResponseMessages.emplace_back(err);
+	} catch (const std::exception &) {
+		data.ResponseMessages.emplace_back(EWSError::ItemCorrupt(E3303));
+	}
+
+	return data;
 }
 
 }
