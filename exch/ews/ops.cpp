@@ -37,6 +37,12 @@ using namespace gromox;
 using namespace gromox::EWS::Exceptions;
 using namespace gromox::EWS::Structures;
 
+static inline std::string &tolower_inplace(std::string &str)
+{
+	std::transform(str.begin(), str.end(), str.begin(), HX_tolower);
+	return str;
+}
+
 /**
  * @brief      Returns whether a folder is a calendar folder
  */
@@ -2446,6 +2452,281 @@ mUpdateInboxRulesResponse execute(mUpdateInboxRulesRequest &&request, const EWSC
 		data = mUpdateInboxRulesResponse();
 		static_cast<mResponseMessageType &>(data) = mResponseMessageType(err);
 	}
+	return data;
+}
+
+/**
+ * @brief      Process GetServerTimeZones
+ *
+ * @param      request   Request data
+ * @param      ctx       Request context
+ *
+ * @return     Response data
+ */
+mGetServerTimeZonesResponse execute(mGetServerTimeZonesRequest &&request, const EWSContext &)
+{
+	bool full = request.ReturnFullTimeZoneData.value_or(true);
+	std::vector<std::string_view> blobs;
+	if (request.Ids) {
+		for (const auto &id : *request.Ids)
+			if (auto tzd = wintz_to_tzdef(id.c_str()))
+				blobs.emplace_back(*tzd);
+	} else {
+		blobs = wintz_all_tzdefs();
+	}
+	mGetServerTimeZonesResponseMessage msg;
+	for (auto blob : blobs) {
+		auto tzdef = EXT_PULL::bin_to_tzdef(blob);
+		if (tzdef && tzdef->keyname.size() > 0)
+			msg.TimeZoneDefinitions.emplace_back(std::move(*tzdef), full);
+	}
+	std::sort(msg.TimeZoneDefinitions.begin(), msg.TimeZoneDefinitions.end(),
+		[](const tServerTimeZone &a, const tServerTimeZone &b) { return a.tz.keyname < b.tz.keyname; });
+	msg.success();
+	mGetServerTimeZonesResponse data;
+	data.ResponseMessages.emplace_back(std::move(msg));
+	return data;
+}
+
+/**
+ * @brief      Process GetUserAvailabilityRequest
+ *
+ * Resolves the request timezone and returns free/busy data for the selected
+ * mailboxes. Any per-mailbox failures are reported through the response
+ * messages instead of aborting the whole SOAP request.
+ *
+ * @param      request   Request data
+ * @param      ctx       Request context
+ *
+ * @return     Response data
+ */
+mGetUserAvailabilityResponse execute(mGetUserAvailabilityRequest &&request, const EWSContext &ctx)
+{
+	if (!request.FreeBusyViewOptions && !request.SuggestionsViewOptions)
+		throw EWSError::InvalidFreeBusyViewType(E3013);
+	if (!request.TimeZone && ctx.tz_context())
+		request.TimeZone.emplace(*ctx.tz_context());
+
+	mGetUserAvailabilityResponse data;
+	data.FreeBusyResponseArray.emplace().reserve(request.MailboxDataArray.size());
+
+	if (!request.TimeZone) {
+		const auto err = EWSError::TimeZone(E3014);
+		for (size_t i = 0; i < request.MailboxDataArray.size(); ++i) {
+			auto& fbr = data.FreeBusyResponseArray->emplace_back();
+			fbr.ResponseMessage.emplace(err);
+		}
+		return data;
+	}
+
+	tDuration &TimeWindow = request.FreeBusyViewOptions ?
+	                        request.FreeBusyViewOptions->TimeWindow :
+	                        request.SuggestionsViewOptions->DetailedSuggestionsWindow;
+
+	tFreeBusyViewOptions default_view_options;
+	const auto &view_options = request.FreeBusyViewOptions ?
+	                           *request.FreeBusyViewOptions :
+	                           default_view_options;
+
+	const tSerializableTimeZone& timezone = *request.TimeZone;
+	const auto windowStart = timezone.remove(TimeWindow.StartTime);
+	const auto windowEnd = timezone.remove(TimeWindow.EndTime);
+	auto start = clock::to_time_t(windowStart);
+	auto end   = clock::to_time_t(windowEnd);
+	auto interval = view_options.interval();
+	if (view_options.merged() && (interval < 5 || interval > 1440 ||
+	    interval * 60 > end - start))
+		throw EWSError::InvalidMergedFreeBusyInterval(E3614);
+	if (view_options.merged() && end - start > 62 * 86400)
+		throw EWSError::TimeIntervalTooBig(E3615);
+
+	for (const tMailboxData &MailboxData : request.MailboxDataArray) try {
+		std::string maildir;
+		try {
+			maildir = ctx.get_maildir(MailboxData.Email);
+		} catch (const EWSError &) {
+			/* Not a local mailbox: report an empty view like Exchange */
+			auto &fbr = data.FreeBusyResponseArray->emplace_back();
+			fbr.FreeBusyView.emplace();
+			fbr.ResponseMessage.emplace(EWSError::MailRecipientNotFound(E3499));
+			continue;
+		}
+		/* No user means the owner, see get_freebusy() */
+		tFreeBusyView fbv(maildir == ctx.auth_info().maildir ? nullptr :
+			ctx.auth_info().username, maildir.c_str(),
+			ctx.plugin().x500_org_name.c_str(), start, end,
+			view_options);
+		mFreeBusyResponse& fbr = data.FreeBusyResponseArray->emplace_back(std::move(fbv));
+		if (fbr.FreeBusyView && fbr.FreeBusyView->CalendarEventArray) {
+			for (auto &event : *fbr.FreeBusyView->CalendarEventArray) {
+				event.StartTime.offset = timezone.offset(event.StartTime.time);
+				event.EndTime.offset = timezone.offset(event.EndTime.time);
+			}
+		}
+		fbr.ResponseMessage.emplace().success();
+	} catch (const EWSError &err) {
+		mFreeBusyResponse& fbr = data.FreeBusyResponseArray->emplace_back();
+		if (err.type == "ErrorNoFreeBusyAccess")
+			fbr.FreeBusyView.emplace();
+		fbr.ResponseMessage.emplace(err);
+	} catch (const std::exception &err) {
+		mlog(LV_ERR, "[ews#%d] failed to resolve availability for %s: %s",
+		    ctx.context_id(), MailboxData.Email.Address.c_str(), err.what());
+		mFreeBusyResponse& fbr = data.FreeBusyResponseArray->emplace_back();
+		fbr.ResponseMessage.emplace(EWSError::InternalServerError(err.what()));
+	}
+
+	return data;
+}
+
+/**
+ * @brief      Process GetUserOofSettingsRequest
+ *
+ * Provides the functionality of GetUserOofSettingsRequest
+ *
+ * @todo       Check if error handling can be improved
+ *             (using the response message instead of SOAP faults)
+ *
+ * @param      request   Request data
+ * @param      ctx       Request context
+ *
+ * @return     Response data
+ */
+mGetUserOofSettingsResponse execute(mGetUserOofSettingsRequest &&request, const EWSContext &ctx)
+{
+	ctx.normalize(request.Mailbox);
+	if (strcasecmp(request.Mailbox.Address.c_str(), ctx.auth_info().username)) {
+		mGetUserOofSettingsResponse data;
+		data.ResponseMessage = mResponseMessageType(EWSError::AccessDenied(E3011));
+		return data;
+	}
+
+	//Initialize response data structure
+	mGetUserOofSettingsResponse data;
+	data.OofSettings.emplace();
+
+	//Get OOF state
+	std::string maildir = ctx.get_maildir(request.Mailbox);
+	static constexpr proptag_t oof_tags[] = {
+		PR_EC_OUTOFOFFICE, PR_EC_ALLOW_EXTERNAL, PR_EC_EXTERNAL_AUDIENCE,
+		PR_EC_OUTOFOFFICE_FROM, PR_EC_OUTOFOFFICE_UNTIL,
+		PR_EC_OUTOFOFFICE_MSG, PR_EC_EXTERNAL_REPLY,
+	};
+	TPROPVAL_ARRAY props{};
+	if (!ctx.plugin().exmdb.autoreply_getprop(maildir.c_str(), CP_UTF8,
+	    {oof_tags, std::size(oof_tags)}, &props))
+		throw DispatchError(E3011);
+	auto oof_state = props.get<const uint32_t>(PR_EC_OUTOFOFFICE);
+	switch (oof_state != nullptr ? *oof_state : 0) {
+	case 1:
+		data.OofSettings->OofState = "Enabled"; break;
+	case 2:
+		data.OofSettings->OofState = "Scheduled"; break;
+	default:
+		data.OofSettings->OofState = "Disabled"; break;
+	}
+	auto allow_ext = props.get<const uint8_t>(PR_EC_ALLOW_EXTERNAL);
+	auto ext_audience = props.get<const uint8_t>(PR_EC_EXTERNAL_AUDIENCE);
+	if (allow_ext != nullptr && *allow_ext)
+		data.OofSettings->ExternalAudience = (ext_audience != nullptr && *ext_audience) ? "Known" : "All";
+	else
+		data.OofSettings->ExternalAudience = "None";
+	auto start_time = props.get<const mapitime_t>(PR_EC_OUTOFOFFICE_FROM);
+	auto end_time = props.get<const mapitime_t>(PR_EC_OUTOFOFFICE_UNTIL);
+	if (start_time != nullptr && end_time != nullptr) {
+		auto &Duration = data.OofSettings->Duration.emplace();
+		Duration.StartTime = rop_util_nttime_to_unix2(*start_time);
+		Duration.EndTime = rop_util_nttime_to_unix2(*end_time);
+	} else {
+		/*
+		 * Even when OOF is inactive, some Outlooks crash when XML tags
+		 * are missing.
+		 */
+		auto &dur = data.OofSettings->Duration.emplace();
+		dur.StartTime = clock::now();
+		dur.EndTime = dur.StartTime + std::chrono::days(1);
+	}
+	auto int_reply = props.get<const char>(PR_EC_OUTOFOFFICE_MSG);
+	if (int_reply != nullptr)
+		data.OofSettings->InternalReply.emplace(std::string(int_reply));
+	else
+		data.OofSettings->InternalReply.emplace(std::string{});
+	auto ext_reply = props.get<const char>(PR_EC_EXTERNAL_REPLY);
+	if (ext_reply != nullptr)
+		data.OofSettings->ExternalReply.emplace(std::string(ext_reply));
+	else
+		data.OofSettings->ExternalReply.emplace(std::string{});
+
+	//Finalize response
+	data.ResponseMessage.success();
+	return data;
+}
+
+/**
+ * @brief      Process SetUserOofSettingsRequest
+ *
+ * Provides functionality of SetUserOofSettingsRequest
+ *
+ * @todo       Check if error handling can be improved
+ *             (using the response message instead of SOAP faults)
+ *
+ * @param      request   Request data
+ * @param      ctx       Request context
+ *
+ * @return     Response data
+ */
+mSetUserOofSettingsResponse execute(mSetUserOofSettingsRequest &&request, const EWSContext &ctx)
+{
+	ctx.normalize(request.Mailbox);
+	if (strcasecmp(request.Mailbox.Address.c_str(), ctx.auth_info().username)) {
+		mSetUserOofSettingsResponse data;
+		data.ResponseMessage = mResponseMessageType(EWSError::AccessDenied(E3012));
+		return data;
+	}
+	std::string maildir = ctx.get_maildir(request.Mailbox);
+
+	tUserOofSettings& OofSettings = request.UserOofSettings;
+
+	uint32_t oof_state = OofSettings.OofState;
+	std::string externalAudience = OofSettings.ExternalAudience;
+	uint8_t allow_external_oof = tolower_inplace(externalAudience) != "none";
+	//Note: counterintuitive but intentional: known -> 1, all -> 0
+	uint8_t external_audience = externalAudience == "known";
+	if (allow_external_oof && !external_audience && externalAudience != "all")
+		throw DispatchError(E3009(OofSettings.ExternalAudience));
+
+	std::vector<TAGGED_PROPVAL> pvs;
+	pvs.emplace_back(PR_EC_OUTOFOFFICE, &oof_state);
+	pvs.emplace_back(PR_EC_ALLOW_EXTERNAL, &allow_external_oof);
+	pvs.emplace_back(PR_EC_EXTERNAL_AUDIENCE, &external_audience);
+	mapitime_t nt_start{}, nt_end{};
+	if (OofSettings.Duration) {
+		nt_start = rop_util_unix_to_nttime(OofSettings.Duration->StartTime);
+		nt_end = rop_util_unix_to_nttime(OofSettings.Duration->EndTime);
+		pvs.emplace_back(PR_EC_OUTOFOFFICE_FROM, &nt_start);
+		pvs.emplace_back(PR_EC_OUTOFOFFICE_UNTIL, &nt_end);
+	}
+	std::string int_msg, ext_msg;
+	if (OofSettings.InternalReply && OofSettings.InternalReply->Message)
+		int_msg = *OofSettings.InternalReply->Message;
+	pvs.emplace_back(PR_EC_OUTOFOFFICE_MSG, deconst(int_msg.c_str()));
+	if (OofSettings.ExternalReply && OofSettings.ExternalReply->Message)
+		ext_msg = *OofSettings.ExternalReply->Message;
+	pvs.emplace_back(PR_EC_EXTERNAL_REPLY, deconst(ext_msg.c_str()));
+	/*
+	 * Exchange has no OOF reply subject, its replies are titled
+	 * "Automatic reply: <subject>". Drop one a non-EWS client stored.
+	 */
+	pvs.emplace_back(PR_EC_OUTOFOFFICE_SUBJECT, deconst(""));
+	pvs.emplace_back(PR_EC_EXTERNAL_SUBJECT, deconst(""));
+	TPROPVAL_ARRAY vals = {static_cast<uint16_t>(pvs.size()), pvs.data()};
+	PROBLEM_ARRAY problems{};
+	if (!ctx.plugin().exmdb.autoreply_setprop(maildir.c_str(), CP_UTF8,
+	    &vals, &problems))
+		throw DispatchError(E3012);
+
+	mSetUserOofSettingsResponse data;
+	data.ResponseMessage.success();
 	return data;
 }
 
