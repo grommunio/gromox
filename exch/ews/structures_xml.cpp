@@ -19,7 +19,7 @@
 #include <gromox/namedtags.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
-#include "ews.hpp"
+#include "plugin.hpp"
 #include "structures.hpp"
 #include "requests.hpp"
 

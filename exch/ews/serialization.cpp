@@ -11,7 +11,7 @@
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
 #include "exceptions.hpp"
-#include "ews.hpp"
+#include "plugin.hpp"
 #include "rules_xml.hpp"
 #include "serialization.hpp"
 #include "structures.hpp"

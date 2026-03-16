@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2022-2024 grommunio GmbH
 // This file is part of Gromox.
-
 #pragma once
-
 #include "ops.hpp"
+#include "plugin.hpp"
 #include "structures.hpp"
-#include "ews.hpp"
 
 namespace tinyxml2 {
 class XMLElement;
@@ -71,8 +69,5 @@ EWSFUNC(mUpdateItemRequest);
 EWSFUNC(mUpdateUserConfigurationRequest);
 
 #undef EWSFUNC
-
-/* Read the TimeZoneContext header of a request */
-extern std::optional<Structures::tSerializableTimeZone> timezone_from_context(const SOAP::Envelope &);
 
 }

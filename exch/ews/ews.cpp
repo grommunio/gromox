@@ -249,12 +249,6 @@ bool backend::_exmdb::get_message_property(const char *dir,
 	return true;
 }
 
-
-void* EWSContext::alloc(size_t count)
-{
-	return detail::stack_alloc(count);
-}
-
 ///////////////////////////////////////////////////////////////////////////////
 
 /**
@@ -785,33 +779,33 @@ int EWSContext::notify()
 	if (nctx.state == NS::S_WRITE) {
 		/* Just wrote something -> got to sleep and set a wake up timer */
 		nctx.state = NS::S_SLEEP;
-		m_plugin.wakeContext(m_ctx_id, m_plugin.event_stream_interval);
+		plugin().wakeContext(context_id(), plugin().event_stream_interval);
 		return HPM_RETRIEVE_WAIT;
 	}
 
-	XMLPrinter printer(nullptr, !m_plugin.pretty_response);
-	bool logResponse = m_log && m_plugin.response_logging >= 2;
+	XMLPrinter printer(nullptr, !plugin().pretty_response);
+	bool logResponse = m_log && plugin().response_logging >= 2;
 	auto loglevel = m_code == http_status::ok ? LV_DEBUG : LV_ERR;
 
 	if (nctx.state == NS::S_INIT) {
 		/* First call after initialization -> write context data */
 		m_response.doc.Print(&printer);
-		writeheader(m_ctx_id, m_code, 0, true);
-		writechunk(m_ctx_id, to_sv(printer), logResponse, loglevel);
+		writeheader(context_id(), m_code, 0, true);
+		writechunk(context_id(), to_sv(printer), logResponse, loglevel);
 		nctx.state = NS::S_WRITE;
 		return HPM_RETRIEVE_WRITE;
 	}
 
 	mGetStreamingEventsResponse data;
 	mGetStreamingEventsResponseMessage& msg = data.ResponseMessages.emplace_back();
-	SOAP::Envelope envelope(m_plugin.server_version(), SOAP::Envelope::WITHOUT_DECL);
+	SOAP::Envelope envelope(plugin().server_version(), SOAP::Envelope::WITHOUT_DECL);
 	tinyxml2::XMLElement *response = envelope.body->InsertNewChildElement("m:GetStreamingEventsResponse");
 	response->SetAttribute("xmlns:m", Structures::NS_EWS_Messages::NS_URL);
 	response->SetAttribute("xmlns:t", Structures::NS_EWS_Types::NS_URL);
 	auto flush = [&]() {
 		data.serialize(response);
 		envelope.doc.Print(&printer);
-		writechunk(m_ctx_id, to_sv(printer), logResponse, loglevel);
+		writechunk(context_id(), to_sv(printer), logResponse, loglevel);
 		return HPM_RETRIEVE_WRITE;
 	};
 
@@ -821,7 +815,7 @@ int EWSContext::notify()
 		msg.success();
 		nctx.state = NS::S_CLOSED;
 		int ret = flush();
-		write_response(m_ctx_id, "0\r\n\r\n", 5);
+		write_response(context_id(), "0\r\n\r\n", 5);
 		return ret;
 	}
 
@@ -860,7 +854,7 @@ int EWSContext::notify()
 	 */
 	msg.ConnectionStatus = nctx.state == NS::S_CLOSING ? Enum::Closed : Enum::OK;
 	if (nctx.state == NS::S_SLEEP)
-		m_plugin.wakeContext(m_ctx_id, m_plugin.event_stream_interval);
+		plugin().wakeContext(context_id(), plugin().event_stream_interval);
 	return flush();
 }
 

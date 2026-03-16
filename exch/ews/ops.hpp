@@ -6,7 +6,8 @@
 #include <utility>
 #include <variant>
 #include <vector>
-#include "ews.hpp"
+#include "context.hpp"
+#include "plugin.hpp"
 #include "structures.hpp"
 
 namespace gromox::EWS::Requests {
@@ -16,7 +17,7 @@ using sMoveCopyItemResponse = std::variant<Structures::mCopyItemResponse, Struct
 
 /*
  * Built per store because named property ids differ. Results are
- * allocated with EWSContext::construct (alloc_context or NDR stack).
+ * allocated with context::construct (alloc_context or NDR stack).
  */
 using res_builder  = RESTRICTION *(*)(void *arg, const Structures::sGetNameId &, const Structures::sGetEssdn &);
 using sort_builder = SORTORDER_SET *(*)(void *arg, const Structures::sGetNameId &);
@@ -90,7 +91,7 @@ struct sync_extra {
  * Request core functions. Failures before the per-item loop are thrown as
  * EWSError, later ones are reported in the response messages.
  */
-#define E(name) extern Structures::m ## name ## Response execute(Structures::m ## name ## Request &&, const EWSContext &)
+#define E(name) extern Structures::m ## name ## Response execute(Structures::m ## name ## Request &&, const context &)
 E(CreateAttachment);
 E(CreateFolder);
 E(CreateItem);
@@ -110,29 +111,29 @@ E(SendItem);
 E(SetUserOofSettings);
 E(UpdateInboxRules);
 #undef E
-extern sMoveCopyFolderResponse execute(const Structures::mBaseMoveCopyFolder &, const EWSContext &);
-extern sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, const EWSContext &);
-extern Structures::sFolder update_folder(const EWSContext &, const Structures::sFolderSpec &, const folder_patch &);
-extern std::optional<std::string> load_user_photo(const EWSContext &, const std::string &dir);
-extern find_result find_items(const EWSContext &, const find_query &, Structures::sShape &);
-extern find_result find_items(const EWSContext &, const find_query &, Structures::sShape &, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);
-extern folder_result find_folders(const EWSContext &, const folder_query &, Structures::sShape &);
-extern folder_result find_folders(const EWSContext &, const folder_query &, Structures::sShape &, uint8_t table_flags, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);
-extern sync_page sync_items(const EWSContext &, const Structures::sFolderSpec &, Structures::sSyncState &, res_builder filter, void *arg, uint32_t max, Structures::sShape &, sync_extra * = nullptr);
+extern sMoveCopyFolderResponse execute(const Structures::mBaseMoveCopyFolder &, const context &);
+extern sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, const context &);
+extern Structures::sFolder update_folder(const context &, const Structures::sFolderSpec &, const folder_patch &);
+extern std::optional<std::string> load_user_photo(const context &, const std::string &dir);
+extern find_result find_items(const context &, const find_query &, Structures::sShape &);
+extern find_result find_items(const context &, const find_query &, Structures::sShape &, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);
+extern folder_result find_folders(const context &, const folder_query &, Structures::sShape &);
+extern folder_result find_folders(const context &, const folder_query &, Structures::sShape &, uint8_t table_flags, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);
+extern sync_page sync_items(const context &, const Structures::sFolderSpec &, Structures::sSyncState &, res_builder filter, void *arg, uint32_t max, Structures::sShape &, sync_extra * = nullptr);
 extern void widen_addr(RESTRICTION &, const char *field_uri, const Structures::sGetEssdn &);
 
 static constexpr uint32_t fbRights = frightsFreeBusySimple | frightsFreeBusyDetailed;
 /* Rights that let a reader read some properties of the items in a folder */
 static constexpr uint32_t itemReadRights = frightsReadAny | fbRights;
 
-extern bool isCalendar(const EWSContext &, const std::string &dir, uint64_t fid);
-extern uint32_t itemRights(const EWSContext &, const std::string &dir, uint64_t fid);
+extern bool isCalendar(const context &, const std::string &dir, uint64_t fid);
+extern uint32_t itemRights(const context &, const std::string &dir, uint64_t fid);
 extern RESTRICTION *matchPrivate(bool priv);
 extern void limitRestriction(const Structures::sShape &, RESTRICTION &);
 extern bool limitQuery(const Structures::sShape &, RESTRICTION *&res, SORTORDER_SET *&sort, SORTORDER_SET *&priv_sort);
 
-extern void findpeople_search_recipient_history(const EWSContext &, const std::string &query, std::vector<Structures::tPersona> &out);
-extern void findpeople_search_contacts(const EWSContext &, const std::string &query, std::vector<Structures::tPersona> &out);
+extern void findpeople_search_recipient_history(const context &, const std::string &query, std::vector<Structures::tPersona> &out);
+extern void findpeople_search_contacts(const context &, const std::string &query, std::vector<Structures::tPersona> &out);
 
 /**
  * Rows of the Inbox rules table that EWS manages
@@ -151,11 +152,11 @@ struct rule_row {
  */
 class RulesEnv final : public Rules::Env {
 	public:
-	RulesEnv(const EWSContext &c, const std::string &d, const std::string &u) :
-		ctx(c), exmdb(c.plugin().exmdb), dir(d), user(u)
+	RulesEnv(const context &c, const std::string &d, const std::string &u) :
+		ctx(c), exmdb(c.be().exmdb), dir(d), user(u)
 	{}
 
-	void *alloc(size_t z) override { return EWSContext::alloc(z); }
+	void *alloc(size_t z) override { return context::alloc(z); }
 
 	uint16_t keywords_propid(bool create) override;
 	uint16_t flagrequest_propid(bool create) override;
@@ -181,13 +182,13 @@ class RulesEnv final : public Rules::Env {
 		}
 	}
 
-	const EWSContext &ctx;
-	const EWSPlugin::_exmdb &exmdb;
+	const context &ctx;
+	const backend::_exmdb &exmdb;
 	std::string dir, user;
 };
 
-extern std::pair<std::string, std::string> rules_mailbox(const EWSContext &, const std::optional<std::string> &smtp);
-extern std::vector<eid_t> find_rule_blobs(const EWSContext &, const std::string &dir);
-extern std::vector<rule_row> load_rules(const EWSContext &, const std::string &dir, bool all = false);
+extern std::pair<std::string, std::string> rules_mailbox(const context &, const std::optional<std::string> &smtp);
+extern std::vector<eid_t> find_rule_blobs(const context &, const std::string &dir);
+extern std::vector<rule_row> load_rules(const context &, const std::string &dir, bool all = false);
 
 }

@@ -13,6 +13,7 @@
 #include <functional>
 #include <sstream>
 #include <fmt/format.h>
+#include <libHX/ctype_helper.h>
 #include <libHX/endian.h>
 #include <libHX/scope.hpp>
 #include <libHX/string.h>
@@ -31,15 +32,14 @@
 #include <gromox/usercvt.hpp>
 #include <gromox/textmaps.hpp>
 #include <gromox/util.hpp>
+#include "context.hpp"
 #include "ews.hpp"
 #include "exceptions.hpp"
-#include "requests.hpp"
+#include "plugin.hpp"
 #include "structures.hpp"
 #include "../bounce_exch.cpp"
 
 using LLU = unsigned long long;
-
-DECLARE_HPM_API(gromox::EWS, extern);
 
 namespace gromox::EWS {
 
@@ -114,7 +114,7 @@ static void writeProp(sShape &shape, const std::optional<std::string> &value, pr
 static void writeProp(sShape &shape, const std::optional<sTimePoint> &value, proptag_t tag)
 {
 	if (value)
-		shape.write(TAGGED_PROPVAL{tag, EWSContext::construct<uint64_t>(value->toNT())});
+		shape.write(TAGGED_PROPVAL{tag, context::construct<uint64_t>(value->toNT())});
 }
 
 /**
@@ -135,7 +135,7 @@ void writeProp(sShape &shape, const std::optional<std::string> &value,
 void writeBoolProp(sShape &shape, const std::optional<bool> &value, proptag_t tag)
 {
 	if (value)
-		shape.write(TAGGED_PROPVAL{tag, EWSContext::construct<uint8_t>(*value ? 1 : 0)});
+		shape.write(TAGGED_PROPVAL{tag, context::construct<uint8_t>(*value ? 1 : 0)});
 }
 
 uint64_t toNT(const time_point& tp)
@@ -369,7 +369,7 @@ void uid_to_goid(const char* uid, BINARY &goid_bin)
 	if (strncasecmp(uid, EncodedGlobalId_hex, 32) == 0) {
 		if (!decode_hex_binary(uid, tmp_buff, std::size(tmp_buff)))
 			throw EWSError::CorruptData(E3296(uid));
-		ext_pull.init(tmp_buff, uid_len / 2, EWSContext::alloc, 0);
+		ext_pull.init(tmp_buff, uid_len / 2, context::alloc, 0);
 		if (ext_pull.g_goid(&goid) != pack_result::ok)
 			throw EWSError::InternalServerError(E3297(uid));
 		if (ext_pull.m_offset == uid_len / 2 &&
@@ -383,7 +383,7 @@ void uid_to_goid(const char* uid, BINARY &goid_bin)
 		goid.year = goid.month = goid.day = 0;
 		goid.creationtime = 0;
 		goid.data.cb = 12 + uid_len;
-		goid.data.pv = EWSContext::alloc(goid.data.cb);
+		goid.data.pv = context::alloc(goid.data.cb);
 		if (goid.data.pv == nullptr)
 			throw EWSError::NotEnoughMemory(E3298);
 		static_assert(sizeof(ThirdPartyGlobalId) == 12);
@@ -394,7 +394,7 @@ void uid_to_goid(const char* uid, BINARY &goid_bin)
 	    ext_push.p_goid(goid) != pack_result::ok)
 		throw EWSError::InternalServerError(E3299);
 	goid_bin.cb = ext_push.m_offset;
-	goid_bin.pv = EWSContext::alloc(goid_bin.cb);
+	goid_bin.pv = context::alloc(goid_bin.cb);
 	if (goid_bin.pv == nullptr)
 		throw EWSError::NotEnoughMemory(E3321);
 	memcpy(goid_bin.pv, ext_push.m_udata, goid_bin.cb);
@@ -832,103 +832,23 @@ void shift_recurrence(tRecurrenceType &rec, const sRecurrenceFrame &frame,
 	rec.shift(days);
 }
 
-bool has_element(const tinyxml2::XMLElement *xml, const char *name)
-{
-	for (; xml != nullptr; xml = xml->NextSiblingElement())
-		if (strcmp(xml->Name(), name) == 0 ||
-		    has_element(xml->FirstChildElement(), name))
-			return true;
-	return false;
-}
-
-/**
- * @brief      Determine the time zone of a request's recurrence data
- *
- * Exchange takes recurrence patterns and range dates in the item's time
- * zone, whatever the request's TimeZoneContext says. macOS Calendar frames
- * them in the time zone of the request instead, that is TimeZoneContext or
- * UTC without one. Requests with MeetingTimeZone (Exchange 2007 style)
- * carry the zone with the item and are not converted. A TimeZoneContext
- * that cannot be resolved (including one lacking the mandatory
- * TimeZoneDefinition) leaves the recurrence unconverted rather than
- * guessing UTC.
- *
- * @param      req         Request envelope
- * @param      user_agent  User-Agent of the request
- *
- * @return     Frame, or nothing for no conversion
- */
-std::optional<sRecurrenceFrame> make_recurrence_frame(const SOAP::Envelope &req,
-    const std::string &user_agent)
-{
-	if (has_element(req.body, "MeetingTimeZone"))
-		return std::nullopt;
-	sRecurrenceFrame frame;
-	if (!user_agent.starts_with("AppleExchangeWebServices/")) {
-		frame.item_local = true;
-		return frame;
-	}
-	auto def = req.header != nullptr ? req.header->FirstChildElement("TimeZoneContext") : nullptr;
-	if (def == nullptr)
-		return frame;
-	def = def->FirstChildElement("TimeZoneDefinition");
-	if (def == nullptr)
-		return std::nullopt;
-	auto tzdef = lookup_tz_get_tzdef(def->Attribute("Id"));
-	if (tzdef) {
-		frame.tz = std::move(*tzdef);
-		return frame;
-	}
-	auto period = def->FirstChildElement("Periods");
-	period = period != nullptr ? period->FirstChildElement("Period") : nullptr;
-	auto bias = period != nullptr ? period->Attribute("Bias") : nullptr;
-	if (bias == nullptr)
-		return std::nullopt;
-	bool negative = *bias == '-';
-	if (*bias == '-' || *bias == '+')
-		++bias;
-	char *end = nullptr;
-	auto sec = HX_strtoull8601p_sec(bias, &end);
-	if (end == nullptr || end == bias)
-		return std::nullopt;
-	frame.bias = negative ? sec / 60 : -static_cast<int32_t>(sec / 60);
-	return frame;
-}
-
-/**
- * @brief      Get the MailboxCulture header of a request
- *
- * @param      req   Request envelope
- *
- * @return     Locale string, empty if the header is absent or empty
- */
-std::string culture_from_context(const SOAP::Envelope &req)
-{
-	auto hdr = req.header != nullptr ?
-	           req.header->FirstChildElement("MailboxCulture") : nullptr;
-	return znul(hdr != nullptr ? hdr->GetText() : nullptr);
-}
-
 } // Anonymous namespace
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-EWSContext::EWSContext(detail::ContextKey id, const HTTP_AUTH_INFO &ai,
-    const char *data, uint64_t length, EWSPlugin &p) :
-	m_ctx_id(id), m_auth_info(ai), m_actor(ai.username),
-	m_request(data, length), m_response(p.server_version()), m_plugin(p),
-	m_created(tp_now()),
-	m_recurrence_frame(make_recurrence_frame(m_request,
-	                   get_request(id)->f_user_agent)),
-	m_culture(culture_from_context(m_request)),
-	m_tz_context(Requests::timezone_from_context(m_request))
-{
-	tinyxml2::XMLElement *imp = nullptr;
-	if (m_request.header && (imp = m_request.header->FirstChildElement("ExchangeImpersonation")) &&
-	    (imp = imp->FirstChildElement("ConnectingSID")) &&
-	    (imp = imp->FirstChildElement()))
-		impersonate(imp->Name(), imp->GetText());
-}
+/**
+ * @id:     ID of the caller's request context
+ * @who:    User the context works for
+ * @b:      Backend
+ * @opts:   Request settings
+ */
+context::context(detail::ContextKey id, const identity &who, const backend &b,
+    context_opts opts) :
+	m_ctx_id(id), m_auth_info(who), m_actor(who.username), m_be(b),
+	m_recurrence_frame(std::move(opts.recurrence_frame)),
+	m_culture(std::move(opts.culture)),
+	m_tz_context(std::move(opts.tz_context))
+{}
 
 /**
  * @brief      Get the language for text the server writes
@@ -938,16 +858,37 @@ EWSContext::EWSContext(detail::ContextKey id, const HTTP_AUTH_INFO &ai,
  *
  * @return     Locale string, possibly empty
  */
-const char *EWSContext::culture() const
+const char *context::culture() const
 {
 	return m_culture.empty() ? znul(m_auth_info.lang) : m_culture.c_str();
 }
 
-EWSContext::~EWSContext()
+/**
+ * Switch auth_info() to another mailbox.
+ *
+ * @user:     Name of the user
+ * @maildir:  Store directory of the user
+ *
+ * The caller ought to have checked the rights.
+ */
+void context::act_as(std::string user, std::string maildir)
 {
-	if (m_notify)
-		for (const auto &sub : m_notify->nct_subs)
-			m_plugin.detachSubscription(sub, m_ctx_id);
+	m_act_user    = std::move(user);
+	m_act_maildir = std::move(maildir);
+	m_auth_info.username = m_act_user.c_str();
+	m_auth_info.maildir  = m_act_maildir.c_str();
+}
+
+/**
+ * @brief      Allocate memory that lives as long as the request
+ *
+ * @param      count  Number of bytes
+ *
+ * @return     Pointer to the memory, or nullptr
+ */
+void *context::alloc(size_t count)
+{
+	return detail::stack_alloc(count);
 }
 
 /**
@@ -957,7 +898,7 @@ EWSContext::~EWSContext()
  *
  * @return     Pointer to copied C-string
  */
-char *EWSContext::cpystr(const std::string_view src)
+char *context::cpystr(const std::string_view src)
 {
 	char* dst = alloc<char>(src.size()+1);
 	strncpy(dst, src.data(), src.size());
@@ -974,11 +915,12 @@ char *EWSContext::cpystr(const std::string_view src)
  *
  * @return     Folder object containing FolderId
  */
-sFolder EWSContext::create(const std::string& dir, const sFolderSpec& parent, const sFolder& folder) const
+sFolder context::create(const std::string &dir, const sFolderSpec &parent,
+    const sFolder &folder) const
 {
 	sShape shape;
 	uint64_t changeNumber;
-	if (!m_plugin.exmdb.allocate_cn(dir.c_str(), &changeNumber))
+	if (!m_be.exmdb.allocate_cn(dir.c_str(), &changeNumber))
 		throw DispatchError(E3153);
 	const auto &baseFolder =
 		std::visit([](const auto &f) STATIC_IN_CXX23 -> const tBaseFolderType & {
@@ -1030,7 +972,7 @@ sFolder EWSContext::create(const std::string& dir, const sFolderSpec& parent, co
 	getNamedTags(dir, shape, true);
 	TPROPVAL_ARRAY props = shape.write();
 	ec_error_t err = ecSuccess;
-	if (!m_plugin.exmdb.create_folder(dir.c_str(), CP_ACP, &props,
+	if (!m_be.exmdb.create_folder(dir.c_str(), CP_ACP, &props,
 	    &created.folderId, &err))
 		throw EWSError::FolderSave(E3154);
 	if (err == ecDuplicateName)
@@ -1054,7 +996,7 @@ sFolder EWSContext::create(const std::string& dir, const sFolderSpec& parent, co
  *
  * @return     Item object containing ItemId
  */
-sItem EWSContext::create(const std::string& dir, const sFolderSpec& parent,
+sItem context::create(const std::string &dir, const sFolderSpec &parent,
     const MESSAGE_CONTENT &content, bool withAttachments) const
 {
 	ec_error_t error;
@@ -1064,7 +1006,7 @@ sItem EWSContext::create(const std::string& dir, const sFolderSpec& parent,
 	if (!content.proplist.has(PidTagChangeNumber))
 		throw EWSError::ItemSave(E3254);
 	uint64_t outmid = 0, outcn = 0;
-	if (!m_plugin.exmdb.write_message(dir.c_str(), CP_ACP, parent.folderId,
+	if (!m_be.exmdb.write_message(dir.c_str(), CP_ACP, parent.folderId,
 	    &content, {}, &outmid, &outcn, &error) || error != ecSuccess)
 		throw EWSError::ItemSave(E3324);
 
@@ -1081,7 +1023,7 @@ sItem EWSContext::create(const std::string& dir, const sFolderSpec& parent,
  * @param      dir       Store directory
  * @param      meetings  Meetings with their free/busy UIDs
  */
-void EWSContext::conflictItemIds(const sFolderSpec &folder, const std::string &dir,
+void context::conflictItemIds(const sFolderSpec &folder, const std::string &dir,
     std::vector<tConflictingMeeting> &meetings) const
 {
 	sFolderSpec calendar = folder;
@@ -1112,7 +1054,9 @@ void EWSContext::conflictItemIds(const sFolderSpec &folder, const std::string &d
  *
  * @return PidTagMid value of item matching goid or clean goid
  */
-std::optional<uint64_t> EWSContext::findExistingByGoid(const sFolderSpec& calendarFolder, const std::string& calendarDir,
+std::optional<uint64_t>
+context::findExistingByGoid(const sFolderSpec &calendarFolder,
+    const std::string &calendarDir,
 	const MESSAGE_CONTENT& content) const
 {
 	std::array<RESTRICTION_PROPERTY, 2> propertyRestrictions{};
@@ -1159,19 +1103,19 @@ std::optional<uint64_t> EWSContext::findExistingByGoid(const sFolderSpec& calend
 
 	uint32_t tableId = 0, rowCount = 0;
 	const char *calUser = effectiveUser(calendarFolder);
-	if (!m_plugin.exmdb.load_content_table(calendarDir.c_str(), CP_ACP,
+	if (!m_be.exmdb.load_content_table(calendarDir.c_str(), CP_ACP,
 	    calendarFolder.folderId, calUser, TABLE_FLAG_NONOTIFICATIONS,
 	    &restriction, nullptr, &tableId, &rowCount))
 		throw EWSError::ItemPropertyRequestFailed(E3245);
 	auto unloadTable = HX::make_scope_exit([&, tableId]{
-		m_plugin.exmdb.unload_table(calendarDir.c_str(), tableId);
+		m_be.exmdb.unload_table(calendarDir.c_str(), tableId);
 	});
 	if (rowCount == 0)
 		return std::nullopt;
 
 	static constexpr proptag_t midTagValue = PidTagMid;
 	TARRAY_SET rows{};
-	if (!m_plugin.exmdb.query_table(calendarDir.c_str(), calUser, CP_ACP,
+	if (!m_be.exmdb.query_table(calendarDir.c_str(), calUser, CP_ACP,
 	    tableId, {&midTagValue, 1}, 0, 1, &rows))
 		throw EWSError::ItemCorrupt(E3284);
 	if (rows.count == 0 || rows.pparray[0] == nullptr)
@@ -1219,7 +1163,7 @@ static bool goid_is_instance(const BINARY *goid_bin)
 		return false;
 	GLOBALOBJECTID goid{};
 	EXT_PULL ep;
-	ep.init(goid_bin->pb, goid_bin->cb, EWSContext::alloc, 0);
+	ep.init(goid_bin->pb, goid_bin->cb, context::alloc, 0);
 	if (ep.g_goid(&goid) != pack_result::ok)
 		return false;
 	return goid.year != 0 || goid.month != 0 || goid.day != 0;
@@ -1236,7 +1180,7 @@ static uint32_t goid_basedate(const BINARY *goid_bin)
 		return 0;
 	GLOBALOBJECTID goid{};
 	EXT_PULL ep;
-	ep.init(goid_bin->pb, goid_bin->cb, EWSContext::alloc, 0);
+	ep.init(goid_bin->pb, goid_bin->cb, context::alloc, 0);
 	if (ep.g_goid(&goid) != pack_result::ok || goid.year < 1601 ||
 	    goid.year > 4500 || goid.month < 1 || goid.month > 12 ||
 	    goid.day < 1 || goid.day > ical_get_monthdays(goid.year, goid.month))
@@ -1260,7 +1204,7 @@ static uint32_t goid_basedate(const BINARY *goid_bin)
  * @return     The principal's username, or nothing if the message is no
  *             delegate copy for someone other than @owner
  */
-std::optional<std::string> EWSContext::delegatePrincipal(const TPROPVAL_ARRAY &props,
+std::optional<std::string> context::delegatePrincipal(const TPROPVAL_ARRAY &props,
     const std::string &owner) const try
 {
 	auto dlg = props.get<const uint8_t>(PR_DELEGATED_BY_RULE);
@@ -1286,7 +1230,7 @@ std::optional<std::string> EWSContext::delegatePrincipal(const TPROPVAL_ARRAY &p
  *
  * @throw      EWSError::AccessDenied
  */
-void EWSContext::checkPrincipalCalendar(const std::string &principal) const
+void context::checkPrincipalCalendar(const std::string &principal) const
 {
 	sFolderSpec cal;
 	cal.location = sFolderSpec::PRIVATE;
@@ -1307,7 +1251,7 @@ void EWSContext::checkPrincipalCalendar(const std::string &principal) const
  * @param      dst  Store to translate them to
  * @param      mc   Message, with recipients and attachments
  */
-void EWSContext::remapNamedProps(const std::string &src, const std::string &dst,
+void context::remapNamedProps(const std::string &src, const std::string &dst,
     MESSAGE_CONTENT &mc) const
 {
 	if (src == dst)
@@ -1336,7 +1280,7 @@ void EWSContext::remapNamedProps(const std::string &src, const std::string &dst,
 	if (ids.empty())
 		return;
 	PROPNAME_ARRAY names{};
-	if (!m_plugin.exmdb.get_named_propnames(src.c_str(), ids, &names) ||
+	if (!m_be.exmdb.get_named_propnames(src.c_str(), ids, &names) ||
 	    names.count != ids.size())
 		throw EWSError::ItemSave(E3591);
 	auto nids = getNamedPropIds(dst, names, true);
@@ -1370,11 +1314,11 @@ void EWSContext::remapNamedProps(const std::string &src, const std::string &dst,
  * @param      basedate  Occurrence date
  * @param      seqTag    Tag of PidLidAppointmentSequence in @p dir
  */
-uint32_t EWSContext::occurrenceSequence(const std::string &dir, uint64_t mid,
+uint32_t context::occurrenceSequence(const std::string &dir, uint64_t mid,
     uint32_t basedate, proptag_t seqTag) const
 {
 	MESSAGE_CONTENT *ct = nullptr;
-	if (!m_plugin.exmdb.read_message(dir.c_str(), nullptr, CP_ACP, mid, &ct) ||
+	if (!m_be.exmdb.read_message(dir.c_str(), nullptr, CP_ACP, mid, &ct) ||
 	    ct == nullptr)
 		return 0;
 	auto mseq = ct->proplist.get<const uint32_t>(seqTag);
@@ -1413,7 +1357,7 @@ uint32_t EWSContext::occurrenceSequence(const std::string &dir, uint64_t mid,
  *
  * @return     Message ID of the series, none if there is no series
  */
-std::optional<uint64_t> EWSContext::acceptOccurrence(const sFolderSpec &cal,
+std::optional<uint64_t> context::acceptOccurrence(const sFolderSpec &cal,
     const std::string &calDir, const TPROPVAL_ARRAY &req, uint32_t basedate,
     uint32_t response) const
 {
@@ -1483,7 +1427,7 @@ std::optional<uint64_t> EWSContext::acceptOccurrence(const sFolderSpec &cal,
  *
  * @return Message ID of the calendar item or of the series
  */
-std::optional<uint64_t> EWSContext::createCalendarItemFromMeetingRequest(const tItemId &refId,
+std::optional<uint64_t> context::createCalendarItemFromMeetingRequest(const tItemId &refId,
     uint32_t response, const std::string *owner, uint32_t *basedate) const
 {
 	if (basedate != nullptr)
@@ -1497,7 +1441,7 @@ std::optional<uint64_t> EWSContext::createCalendarItemFromMeetingRequest(const t
 	const char *username = effectiveUser(requestFolder);
 
 	MESSAGE_CONTENT *content = nullptr;
-	if (!m_plugin.exmdb.read_message(dir.c_str(), username, CP_ACP, requestId.messageId(), &content) ||
+	if (!m_be.exmdb.read_message(dir.c_str(), username, CP_ACP, requestId.messageId(), &content) ||
 	    content == nullptr)
 		throw EWSError::ItemNotFound(E3143);
 
@@ -1629,7 +1573,7 @@ std::optional<uint64_t> EWSContext::createCalendarItemFromMeetingRequest(const t
 
 	ec_error_t err = ecSuccess;
 	uint64_t newMid = 0, newCn = 0;
-	if (!m_plugin.exmdb.write_message(calendarDir.c_str(), CP_ACP, requestFolder.folderId,
+	if (!m_be.exmdb.write_message(calendarDir.c_str(), CP_ACP, requestFolder.folderId,
 	        calendarItem.get(), {}, &newMid, &newCn, &err) || err != ecSuccess)
 		throw EWSError::ItemSave(E3329);
 	return existingMid ? *existingMid : newMid;
@@ -1645,7 +1589,7 @@ std::optional<uint64_t> EWSContext::createCalendarItemFromMeetingRequest(const t
  * @return Message ID in that calendar, none for a single occurrence or
  *         when there is no Meeting object
  */
-std::optional<uint64_t> EWSContext::findMeetingObject(const tItemId &refId,
+std::optional<uint64_t> context::findMeetingObject(const tItemId &refId,
     const std::string *owner) const
 {
 	assertIdType(refId.type, tItemId::ID_ITEM);
@@ -1684,15 +1628,6 @@ std::optional<uint64_t> EWSContext::findMeetingObject(const tItemId &refId,
 }
 
 /**
- * @brief      Schedule notification stream for closing
- */
-void EWSContext::disableEventStream()
-{
-	if (m_notify)
-		m_notify->state = NotificationContext::S_CLOSING;
-}
-
-/**
  * @brief      Get effective username for exmdb operations
  *
  * Some exmdb calls do implicit access checks for public folders, in which case
@@ -1703,23 +1638,9 @@ void EWSContext::disableEventStream()
  *
  * @return      username if public folder, nullptr if
  */
-const char* EWSContext::effectiveUser(const sFolderSpec& folder) const
+const char *context::effectiveUser(const sFolderSpec &folder) const
 {
 	return folder.location == sFolderSpec::PUBLIC ? m_auth_info.username : nullptr;
-}
-
-/**
- * @brief      Initialize notification context
- *
- * @param      timeout   Stream timeout (minutes)
- */
-void EWSContext::enableEventStream(int timeout)
-{
-	m_state = S_STREAM_NOTIFY;
-	auto expire = tp_now() + std::chrono::minutes(timeout);
-	if (m_notify)
-		mlog(LV_DEBUG, "EWSContext::m_notify already populated, programming error");
-	m_notify = std::make_unique<NotificationContext>(expire);
 }
 
 /**
@@ -1768,7 +1689,8 @@ static std::string take_transport_headers(vmime::header &gen, std::string_view x
  *
  * @return     Serialized content
  */
-std::string EWSContext::exportContent(const std::string& dir, const MESSAGE_CONTENT& content, const std::string& log_id) const
+std::string context::exportContent(const std::string &dir,
+    const MESSAGE_CONTENT &content, const std::string &log_id) const
 {
 	auto mail = vmime::make_shared<vmime::message>();
 	oxcmail_converter cvt;
@@ -1804,7 +1726,7 @@ std::string EWSContext::exportContent(const std::string& dir, const MESSAGE_CONT
  *
  * @return Account ID
  */
-uint32_t EWSContext::getAccountId(const std::string& name, bool isDomain) const
+uint32_t context::getAccountId(const std::string &name, bool isDomain) const
 {
 	uint32_t accountId;
 	BOOL res;
@@ -1826,12 +1748,12 @@ uint32_t EWSContext::getAccountId(const std::string& name, bool isDomain) const
  *
  * @return     Array of property IDs
  */
-propid_t EWSContext::getNamedPropId(const std::string &dir,
+propid_t context::getNamedPropId(const std::string &dir,
     const PROPERTY_NAME &propName, bool create) const
 {
 	PROPNAME_ARRAY propNames{1, deconst(&propName)};
 	PROPID_ARRAY namedIds{};
-	if (!m_plugin.exmdb.get_named_propids(dir.c_str(), create ? TRUE : false,
+	if (!m_be.exmdb.get_named_propids(dir.c_str(), create ? TRUE : false,
 	    &propNames, &namedIds) || namedIds.size() != 1)
 		throw DispatchError(E3246);
 	return namedIds[0];
@@ -1846,10 +1768,11 @@ propid_t EWSContext::getNamedPropId(const std::string &dir,
  *
  * @return     Array of property IDs
  */
-PROPID_ARRAY EWSContext::getNamedPropIds(const std::string& dir, const PROPNAME_ARRAY& propNames, bool create) const
+PROPID_ARRAY context::getNamedPropIds(const std::string &dir,
+    const PROPNAME_ARRAY &propNames, bool create) const
 {
 	PROPID_ARRAY namedIds{};
-	if (!m_plugin.exmdb.get_named_propids(dir.c_str(), create ? TRUE : false, &propNames, &namedIds))
+	if (!m_be.exmdb.get_named_propids(dir.c_str(), create ? TRUE : false, &propNames, &namedIds))
 		throw DispatchError(E3069);
 	return namedIds;
 }
@@ -1863,7 +1786,8 @@ PROPID_ARRAY EWSContext::getNamedPropIds(const std::string& dir, const PROPNAME_
  * @param      shape  Shape to load tags into
  * @param      create Whether to create requested names if necessary
  */
-void EWSContext::getNamedTags(const std::string& dir, sShape& shape, bool create) const
+void context::getNamedTags(const std::string &dir, sShape &shape,
+    bool create) const
 {
 	if (shape.store == dir)
 		return;
@@ -1885,10 +1809,10 @@ void EWSContext::getNamedTags(const std::string& dir, sShape& shape, bool create
  *
  * @return     Property name
  */
-PROPERTY_NAME *EWSContext::getPropertyName(const std::string &dir, propid_t id) const
+PROPERTY_NAME *context::getPropertyName(const std::string &dir, propid_t id) const
 {
 	PROPNAME_ARRAY propnames{};
-	if (!m_plugin.exmdb.get_named_propnames(dir.c_str(), {id}, &propnames) ||
+	if (!m_be.exmdb.get_named_propnames(dir.c_str(), {id}, &propnames) ||
 	    propnames.size() != 1)
 		throw DispatchError(E3070);
 	return propnames.ppropname;
@@ -1905,11 +1829,11 @@ PROPERTY_NAME *EWSContext::getPropertyName(const std::string &dir, propid_t id) 
  *
  * @todo       This should probably verify the domain id as well (currently ignored)
  */
-std::string EWSContext::essdn_to_username(const std::string& essdn) const
+std::string context::essdn_to_username(const std::string &essdn) const
 {
 	std::string username;
 	auto err = gromox::cvt_essdn_to_username(essdn.c_str(),
-	           m_plugin.x500_org_name.c_str(), mysql_adaptor_userid_to_name, username);
+	           m_be.x500_org_name.c_str(), mysql_adaptor_userid_to_name, username);
 	if (err == ecSuccess)
 		return username;
 	if (err == ecUnknownUser)
@@ -1924,7 +1848,7 @@ std::string EWSContext::essdn_to_username(const std::string& essdn) const
  *
  * @return     Owner of a private store, the caller otherwise
  */
-std::string EWSContext::storeOwner(const std::string &dir) const
+std::string context::storeOwner(const std::string &dir) const
 {
 	if (dir == m_auth_info.maildir)
 		return m_auth_info.username;
@@ -1944,12 +1868,12 @@ std::string EWSContext::storeOwner(const std::string &dir) const
  *
  * @param      dir   Home directory of the store
  */
-bool EWSContext::actsAsOwner(const std::string &dir) const
+bool context::actsAsOwner(const std::string &dir) const
 {
 	if (dir == m_auth_info.maildir)
 		return true;
 	uint32_t perm = 0;
-	return m_plugin.exmdb.get_mbox_perm(dir.c_str(),
+	return m_be.exmdb.get_mbox_perm(dir.c_str(),
 	       m_auth_info.username, &perm) && (perm & frightsGromoxStoreOwner);
 }
 
@@ -1958,10 +1882,10 @@ bool EWSContext::actsAsOwner(const std::string &dir) const
  *
  * @param      dir   Home directory of the store
  */
-bool EWSContext::onSendAsList(const std::string &dir) const
+bool context::onSendAsList(const std::string &dir) const
 {
 	std::vector<std::string> list;
-	if (!m_plugin.exmdb.read_delegates(dir.c_str(), 1, &list))
+	if (!m_be.exmdb.read_delegates(dir.c_str(), 1, &list))
 		return false;
 	for (const auto &d : list)
 		if (strcasecmp(d.c_str(), m_auth_info.username) == 0 ||
@@ -1979,14 +1903,14 @@ bool EWSContext::onSendAsList(const std::string &dir) const
  *
  * @param      dir   Home directory of the store
  */
-std::vector<TAGGED_PROPVAL> EWSContext::meetingIdentity(const std::string &dir) const
+std::vector<TAGGED_PROPVAL> context::meetingIdentity(const std::string &dir) const
 {
 	auto copyStr = [](const std::string &str) {
 		return strcpy(alloc<char>(str.size() + 1), str.c_str());
 	};
 	auto mkAbEid = [&](const char *user) {
 		std::string essdn;
-		if (cvt_username_to_essdn(user, m_plugin.x500_org_name.c_str(),
+		if (cvt_username_to_essdn(user, m_be.x500_org_name.c_str(),
 		    mysql_adaptor_get_user_ids, mysql_adaptor_get_domain_ids, essdn) != ecSuccess)
 			throw DispatchError(E3379);
 		EMSAB_ENTRYID abEid{0, DT_MAILUSER, essdn.data()};
@@ -2037,7 +1961,7 @@ std::vector<TAGGED_PROPVAL> EWSContext::meetingIdentity(const std::string &dir) 
  *
  * @return     Path to the user's maildir
  */
-std::string EWSContext::get_maildir(const std::string& username) const
+std::string context::get_maildir(const std::string &username) const
 {
 	sql_meta_result mres;
 	if (mysql_adaptor_meta(username.c_str(), WANTPRIV_METAONLY, mres) != 0)
@@ -2054,7 +1978,7 @@ std::string EWSContext::get_maildir(const std::string& username) const
  *
  * @return     Path to the user's maildir
  */
-std::string EWSContext::get_maildir(const tMailbox& Mailbox) const
+std::string context::get_maildir(const tMailbox &Mailbox) const
 {
 	std::string RoutingType = Mailbox.RoutingType.value_or("smtp");
 	std::string Address = Mailbox.Address;
@@ -2079,7 +2003,7 @@ std::string EWSContext::get_maildir(const tMailbox& Mailbox) const
  *
  * @return     Home directory of user or domain
  */
-std::string EWSContext::getDir(const sFolderSpec& folder) const
+std::string context::getDir(const sFolderSpec &folder) const
 {
 	const char *target = folder.target ? folder.target->c_str() : m_auth_info.username;
 	const char *at = strchr(target, '@');
@@ -2109,9 +2033,10 @@ std::string EWSContext::getDir(const sFolderSpec& folder) const
  *
  * @return List of events and indicator whether there are more events
  */
-std::pair<std::list<sNotificationEvent>, bool> EWSContext::getEvents(const tSubscriptionId& subscriptionId) const
+std::pair<std::list<sNotificationEvent>, bool>
+context::getEvents(const tSubscriptionId &subscriptionId) const
 {
-	auto mgr = m_plugin.get_submgr(subscriptionId.tsub_rawkey, subscriptionId.timeout);
+	auto mgr = m_be.get_submgr(subscriptionId.tsub_rawkey, subscriptionId.timeout);
 	if (mgr == nullptr)
 		throw EWSError::InvalidSubscription(E3202);
 	std::lock_guard evguard(mgr->lock);
@@ -2119,7 +2044,7 @@ std::pair<std::list<sNotificationEvent>, bool> EWSContext::getEvents(const tSubs
 		throw EWSError::AccessDenied(E3203);
 	if (mgr->overflow)
 		/*
-		 * Backlog was previously dropped in EWSPlugin::event() because
+		 * Backlog was previously dropped in backend::event() because
 		 * the client could not keep up. Fault the subscription to make
 		 * the caller (streaming notify() / pull GetEvents) report it
 		 * in ErrorSubscriptionIds.
@@ -2147,7 +2072,8 @@ std::pair<std::list<sNotificationEvent>, bool> EWSContext::getEvents(const tSubs
  *
  * @return    Tagged property containing the entry ID
  */
-TAGGED_PROPVAL EWSContext::getFolderEntryId(const std::string& dir, uint64_t folderId) const
+TAGGED_PROPVAL context::getFolderEntryId(const std::string &dir,
+    uint64_t folderId) const
 {
 	static constexpr proptag_t propids[] = {PR_ENTRYID};
 	static constexpr PROPTAG_ARRAY proptags = {1, deconst(propids)};
@@ -2166,11 +2092,11 @@ TAGGED_PROPVAL EWSContext::getFolderEntryId(const std::string& dir, uint64_t fol
  *
  * @return    Property values
  */
-TPROPVAL_ARRAY EWSContext::getFolderProps(const std::string &dir,
+TPROPVAL_ARRAY context::getFolderProps(const std::string &dir,
     uint64_t folderId, proptag_cspan tags) const
 {
 	TPROPVAL_ARRAY result;
-	if (!m_plugin.exmdb.get_folder_properties(dir.c_str(), CP_ACP,
+	if (!m_be.exmdb.get_folder_properties(dir.c_str(), CP_ACP,
 	    folderId, tags, &result))
 		throw EWSError::FolderPropertyRequestFailed(E3023);
 	return result;
@@ -2185,7 +2111,7 @@ TPROPVAL_ARRAY EWSContext::getFolderProps(const std::string &dir,
  *
  * @return    Tagged property containing the entry ID
  */
-TAGGED_PROPVAL EWSContext::getItemEntryId(const std::string& dir, uint64_t mid) const
+TAGGED_PROPVAL context::getItemEntryId(const std::string &dir, uint64_t mid) const
 {
 	static constexpr proptag_t propids[] = {PR_ENTRYID};
 	static constexpr PROPTAG_ARRAY proptags = {1, deconst(propids)};
@@ -2204,7 +2130,7 @@ TAGGED_PROPVAL EWSContext::getItemEntryId(const std::string& dir, uint64_t mid) 
  *
  * @return     Pointer to property value or nullptr if not found
  */
-const void *EWSContext::getFolderProp(const std::string &dir, uint64_t fid,
+const void *context::getFolderProp(const std::string &dir, uint64_t fid,
     proptag_t tag) const
 {
 	PROPTAG_ARRAY proptags{1, &tag};
@@ -2223,7 +2149,7 @@ const void *EWSContext::getFolderProp(const std::string &dir, uint64_t fid,
  *
  * @return     Pointer to property value or nullptr if not found
  */
-const void *EWSContext::getItemProp(const std::string &dir, uint64_t mid,
+const void *context::getItemProp(const std::string &dir, uint64_t mid,
     proptag_t tag) const
 {
 	PROPTAG_ARRAY proptags{1, &tag};
@@ -2242,11 +2168,11 @@ const void *EWSContext::getItemProp(const std::string &dir, uint64_t mid,
  *
  * @return    Property values
  */
-TPROPVAL_ARRAY EWSContext::getItemProps(const std::string &dir, uint64_t mid,
+TPROPVAL_ARRAY context::getItemProps(const std::string &dir, uint64_t mid,
     proptag_cspan props) const
 {
 	TPROPVAL_ARRAY result;
-	if (!m_plugin.exmdb.get_message_properties(dir.c_str(), m_auth_info.username,
+	if (!m_be.exmdb.get_message_properties(dir.c_str(), m_auth_info.username,
 	    CP_ACP, mid, props, &result))
 		throw EWSError::ItemPropertyRequestFailed(E3025);
 	return result;
@@ -2259,11 +2185,11 @@ TPROPVAL_ARRAY EWSContext::getItemProps(const std::string &dir, uint64_t mid,
  *
  * @return     GUID of the mailbox
  */
-GUID EWSContext::getMailboxGuid(const std::string& dir) const
+GUID context::getMailboxGuid(const std::string &dir) const
 {
 	static constexpr proptag_t recordKeyTag = PR_STORE_RECORD_KEY;
 	TPROPVAL_ARRAY recordKeyProp;
-	if (!m_plugin.exmdb.get_store_properties(dir.c_str(), CP_ACP,
+	if (!m_be.exmdb.get_store_properties(dir.c_str(), CP_ACP,
 	    {&recordKeyTag, 1}, &recordKeyProp) ||
 	   recordKeyProp.count != 1 || recordKeyProp.ppropval->proptag != PR_STORE_RECORD_KEY)
 		throw DispatchError(E3194);
@@ -2283,49 +2209,13 @@ GUID EWSContext::getMailboxGuid(const std::string& dir) const
  *
  * @return     Mailbox metadata struct
  */
-sMailboxInfo EWSContext::getMailboxInfo(const std::string& dir, bool isDomain) const
+sMailboxInfo context::getMailboxInfo(const std::string &dir, bool isDomain) const
 {
 	sMailboxInfo mbinfo{getMailboxGuid(dir), 0, isDomain};
 	auto getId = isDomain ? mysql_adaptor_get_id_from_homedir : mysql_adaptor_get_id_from_maildir;
 	if (!getId(dir.c_str(), &mbinfo.accountId))
 		throw EWSError::CannotFindUser(E3192(isDomain ? "domain" : "user", dir));
 	return mbinfo;
-}
-
-/**
- * @brief      Setup impersonation for user
- *
- * @param      addrtype    Address type
- * @param      addr        Smtp address of the user to impersonate
- */
-void EWSContext::impersonate(const char* addrtype, const char* addr)
-{
-	if (!addrtype || !addr || *addr == '\0')
-		return;
-	if (strcasecmp(addrtype, "sid") == 0)
-		/*
-		 * SID-based impersonation is part of MS-OXWSCDATA but not yet
-		 * implemented. To add support, we need to use ldap to resolve
-		 * SID (objectSid attribute) to username
-		 *
-		 * For now, SID impersonation returns "unsupported ConnectingSID".
-		 */
-		throw EWSError::ImpersonationFailed(E3276);
-	if (strcasecmp(addrtype, "PrincipalName") != 0 &&
-	    strcasecmp(addrtype, "PrimarySmtpAddress") != 0 &&
-	    strcasecmp(addrtype, "SmtpAddress") != 0)
-		throw EWSError::ImpersonationFailed(E3242(addrtype));
-
-	sql_meta_result mres;
-	if (mysql_adaptor_meta(addr, WANTPRIV_METAONLY, mres) != 0)
-		throw EWSError::CannotFindUser(E3330(addr));
-	if (!(permissions(mres.maildir, eid_t{1, PRIVATE_FID_IPMSUBTREE}) & frightsGromoxStoreOwner))
-		throw EWSError::ImpersonateUserDenied(E3243(
-		      znul(m_auth_info.username), mres.username));
-	impersonationUser    = std::move(mres.username);
-	impersonationMaildir = std::move(mres.maildir);
-	m_auth_info.username = impersonationUser.c_str();
-	m_auth_info.maildir = impersonationMaildir.c_str();
 }
 
 /**
@@ -2336,27 +2226,28 @@ void EWSContext::impersonate(const char* addrtype, const char* addr)
  *
  * @return    Attachment structure
  */
-sAttachment EWSContext::loadAttachment(const std::string& dir, const sAttachmentId& aid) const
+sAttachment context::loadAttachment(const std::string &dir,
+    const sAttachmentId &aid) const
 {
-	m_plugin.loadCurrentMessageInstance(dir, aid.folderId(),
+	m_be.loadCurrentMessageInstance(dir, aid.folderId(),
 		aid.messageId(), true);
-	auto aInst = m_plugin.loadAttachmentInstance(dir, aid.folderId(), aid.messageId(), aid.attachment_num);
+	auto aInst = m_be.loadAttachmentInstance(dir, aid.folderId(), aid.messageId(), aid.attachment_num);
 	static constexpr proptag_t tagIDs[] = {
 		PR_ATTACH_METHOD, PR_DISPLAY_NAME, PR_ATTACH_MIME_TAG,
 		PR_ATTACH_DATA_BIN, PR_ATTACH_CONTENT_ID,
 		PR_ATTACH_LONG_FILENAME, PR_ATTACH_FLAGS,
 	};
 	TPROPVAL_ARRAY props;
-	if (!m_plugin.exmdb.get_instance_properties(dir.c_str(), 0,
+	if (!m_be.exmdb.get_instance_properties(dir.c_str(), 0,
 	    aInst->instanceId, proptag_cspan{tagIDs}, &props))
 		throw DispatchError(E3083);
 	sShape shape(props);
 
 	auto method = props.get<const uint32_t>(PR_ATTACH_METHOD);
 	if (method != nullptr && *method == ATTACH_EMBEDDED_MSG) {
-		auto eInst = m_plugin.loadEmbeddedInstance(dir, aInst);
+		auto eInst = m_be.loadEmbeddedInstance(dir, aInst);
 		MESSAGE_CONTENT content{};
-		if (!m_plugin.exmdb.read_message_instance(dir.c_str(),
+		if (!m_be.exmdb.read_message_instance(dir.c_str(),
 		    eInst->instanceId, &content))
 			throw DispatchError(E3208);
 		auto log_id = dir + ":a" + std::to_string(aid.attachment_num);
@@ -2373,10 +2264,11 @@ sAttachment EWSContext::loadAttachment(const std::string& dir, const sAttachment
  *
  * @return     Property table containing `PR_MEMBER_ID`, `PR_MEMBER_NAME`, `PR_MEMBER_RIGHTS` and `PR_SMTP_ADDRESS` tags
  */
-TARRAY_SET EWSContext::loadPermissions(const std::string& dir, uint64_t fid, bool freebusy) const
+TARRAY_SET context::loadPermissions(const std::string &dir, uint64_t fid,
+    bool freebusy) const
 {
 	uint32_t tableId, rowCount;
-	const auto& exmdb = m_plugin.exmdb;
+	const auto& exmdb = m_be.exmdb;
 	uint32_t flags = freebusy ? PERMISSIONS_TABLE_FLAG_INCLUDEFREEBUSY : 0;
 	if (!exmdb.load_permission_table(dir.c_str(), fid, flags, &tableId, &rowCount))
 		throw EWSError::ItemCorrupt(E3283);
@@ -2397,7 +2289,8 @@ TARRAY_SET EWSContext::loadPermissions(const std::string& dir, uint64_t fid, boo
  * @param     folder  Folder object to store data in
  * @param     special Bit mask of attributes to load
  */
-void EWSContext::loadSpecial(const std::string& dir, uint64_t fId, tBaseFolderType& folder, uint64_t special) const
+void context::loadSpecial(const std::string &dir, uint64_t fId,
+    tBaseFolderType &folder, uint64_t special) const
 {
 	if (special & sShape::Rights)
 		folder.EffectiveRights.emplace(permissions(dir, fId));
@@ -2414,7 +2307,8 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fId, tBaseFolderTy
  * @param     folder  Folder object to store data in
  * @param     special Bit mask of attributes to load
  */
-void EWSContext::loadSpecial(const std::string& dir, uint64_t fId, tCalendarFolderType& folder, uint64_t special) const
+void context::loadSpecial(const std::string &dir, uint64_t fId,
+    tCalendarFolderType &folder, uint64_t special) const
 {
 	loadSpecial(dir, fId, static_cast<tBaseFolderType&>(folder), special);
 	if (special & sShape::Permissions)
@@ -2432,7 +2326,8 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fId, tCalendarFold
  * @param     folder  Folder object to store data in
  * @param     special Bit mask of attributes to load
  */
-void EWSContext::loadSpecial(const std::string& dir, uint64_t fId, tContactsFolderType& folder, uint64_t special) const
+void context::loadSpecial(const std::string &dir, uint64_t fId,
+    tContactsFolderType &folder, uint64_t special) const
 {
 	loadSpecial(dir, fId, static_cast<tBaseFolderType&>(folder), special);
 	if (special & sShape::Permissions)
@@ -2447,7 +2342,8 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fId, tContactsFold
  * @param     folder  Folder object to store data in
  * @param     special Bit mask of attributes to load
  */
-void EWSContext::loadSpecial(const std::string& dir, uint64_t fId, tFolderType& folder, uint64_t special) const
+void context::loadSpecial(const std::string &dir, uint64_t fId,
+    tFolderType &folder, uint64_t special) const
 {
 	loadSpecial(dir, fId, static_cast<tBaseFolderType&>(folder), special);
 	if (special & sShape::Permissions)
@@ -2462,7 +2358,8 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fId, tFolderType& 
  *
  * @return     Folder data
  */
-sFolder EWSContext::loadFolder(const std::string& dir, uint64_t folderId, Structures::sShape& shape) const
+sFolder context::loadFolder(const std::string &dir, uint64_t folderId,
+    Structures::sShape &shape) const
 {
 	shape.clean();
 	getNamedTags(dir, shape);
@@ -2486,9 +2383,10 @@ sFolder EWSContext::loadFolder(const std::string& dir, uint64_t folderId, Struct
  * @param     item    Message object to store data in
  * @param     special Bit mask of attributes to load
  */
-void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid, tItem& item, uint64_t special) const
+void context::loadSpecial(const std::string &dir, uint64_t fid, uint64_t mid,
+    tItem &item, uint64_t special) const
 {
-	auto& exmdb = m_plugin.exmdb;
+	auto &exmdb = m_be.exmdb;
 	if (special & sShape::MimeContent) {
 		MESSAGE_CONTENT *content = nullptr;
 		if (!exmdb.read_message(dir.c_str(), nullptr, CP_ACP, mid, &content) ||
@@ -2508,14 +2406,14 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid,
 			PR_ATTACH_FLAGS, PR_ATTACH_SIZE,
 			PR_ATTACHMENT_HIDDEN,
 		};
-		auto mInst = m_plugin.loadCurrentMessageInstance(dir, fid, mid);
+		auto mInst = m_be.loadCurrentMessageInstance(dir, fid, mid);
 		std::vector<uint32_t> nums;
-		if (!attachment_nums(m_plugin, dir, mInst->instanceId, nums))
+		if (!attachment_nums(m_be, dir, mInst->instanceId, nums))
 			throw DispatchError(E3079);
 		sAttachmentId aid(this->getItemEntryId(dir, mid), 0);
 		item.Attachments.emplace().reserve(nums.size());
 		for (auto i : nums) {
-			auto aInst = m_plugin.loadAttachmentInstance(dir, fid, mid, i);
+			auto aInst = m_be.loadAttachmentInstance(dir, fid, mid, i);
 			TPROPVAL_ARRAY props;
 			if (!exmdb.get_instance_properties(dir.c_str(), 0,
 			    aInst->instanceId, proptag_cspan{tagIDs}, &props))
@@ -2526,7 +2424,7 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid,
 			sShape shape(props);
 			auto method = props.get<const uint32_t>(PR_ATTACH_METHOD);
 			if (method != nullptr && *method == ATTACH_EMBEDDED_MSG) {
-				auto eInst = m_plugin.loadEmbeddedInstance(dir, aInst);
+				auto eInst = m_be.loadEmbeddedInstance(dir, aInst);
 				MESSAGE_CONTENT eInstContent{};
 				if (!exmdb.read_message_instance(dir.c_str(), eInst->instanceId, &eInstContent))
 					throw DispatchError(E3333);
@@ -2600,7 +2498,8 @@ static std::vector<tEmailAddressType> reply_to_list(const BINARY &entries)
  * @param     message Message object to store data in
  * @param     special Bit mask of attributes to load
  */
-void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid, tMessage& message, uint64_t special) const
+void context::loadSpecial(const std::string &dir, uint64_t fid, uint64_t mid,
+    tMessage &message, uint64_t special) const
 {
 	loadSpecial(dir, fid, mid, static_cast<tItem&>(message), special);
 	if (!(special & sShape::Recipients))
@@ -2608,7 +2507,7 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid,
 
 	if (special & (sShape::ToRecipients | sShape::CcRecipients | sShape::BccRecipients)) {
 		TARRAY_SET rcpts;
-		if (!m_plugin.exmdb.get_message_rcpts(dir.c_str(), mid, &rcpts)) {
+		if (!m_be.exmdb.get_message_rcpts(dir.c_str(), mid, &rcpts)) {
 			mlog(LV_ERR, "[ews] failed to load message recipients (%s:%llu)",
 				dir.c_str(), LLU{mid});
 		} else {
@@ -2638,7 +2537,7 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid,
 		return;
 
 	void *propval = nullptr;
-	if (!m_plugin.exmdb.get_message_property(dir.c_str(), nullptr, CP_ACP, mid,
+	if (!m_be.exmdb.get_message_property(dir.c_str(), nullptr, CP_ACP, mid,
 	    PR_REPLY_RECIPIENT_ENTRIES, &propval) || propval == nullptr)
 		return;
 	auto list = reply_to_list(*static_cast<const BINARY *>(propval));
@@ -2661,7 +2560,7 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid,
  * @param     meetReq Meeting request to store data in
  * @param     special Bit mask of attributes to load
  */
-void EWSContext::loadSpecial(const std::string &dir, uint64_t fid,
+void context::loadSpecial(const std::string &dir, uint64_t fid,
     uint64_t mid, tMeetingMessage &meetMsg, uint64_t special) const
 {
 	loadSpecial(dir, fid, mid, static_cast<tMessage &>(meetMsg), special);
@@ -2689,17 +2588,17 @@ void EWSContext::loadSpecial(const std::string &dir, uint64_t fid,
 	const RESTRICTION_PROPERTY rprop = {RELOP_EQ, cgoid_tag, {cgoid_tag, deconst(goid)}};
 	const RESTRICTION rst = {RES_PROPERTY, {deconst(&rprop)}};
 	uint32_t table_id = 0, row_count = 0;
-	if (!m_plugin.exmdb.load_content_table(calDir.c_str(),
+	if (!m_be.exmdb.load_content_table(calDir.c_str(),
 	    CP_ACP, calFolder.folderId, nullptr,
 	    TABLE_FLAG_NONOTIFICATIONS, &rst, nullptr,
 	    &table_id, &row_count) || row_count == 0)
 		return;
 	auto cl_tbl = HX::make_scope_exit([&]() {
-		m_plugin.exmdb.unload_table(calDir.c_str(), table_id);
+		m_be.exmdb.unload_table(calDir.c_str(), table_id);
 	});
 	static constexpr proptag_t eid_tag = PR_ENTRYID;
 	TARRAY_SET rows{};
-	if (!m_plugin.exmdb.query_table(calDir.c_str(), nullptr,
+	if (!m_be.exmdb.query_table(calDir.c_str(), nullptr,
 	    CP_ACP, table_id, {&eid_tag, 1}, 0, 1, &rows) ||
 	    rows.count == 0 || rows.pparray[0] == nullptr)
 		return;
@@ -2710,7 +2609,7 @@ void EWSContext::loadSpecial(const std::string &dir, uint64_t fid,
 	meetMsg.AssociatedCalendarItemId->Id.assign(*eid);
 }
 
-void EWSContext::loadSpecial(const std::string &dir, uint64_t fid, uint64_t mid,
+void context::loadSpecial(const std::string &dir, uint64_t fid, uint64_t mid,
     tMeetingRequestMessage &meetReq, uint64_t special) const
 {
 	loadSpecial(dir, fid, mid,
@@ -2718,7 +2617,7 @@ void EWSContext::loadSpecial(const std::string &dir, uint64_t fid, uint64_t mid,
 	if (!(special & sShape::Attendees))
 		return;
 	TARRAY_SET rcpts;
-	if (!m_plugin.exmdb.get_message_rcpts(dir.c_str(), mid, &rcpts)) {
+	if (!m_be.exmdb.get_message_rcpts(dir.c_str(), mid, &rcpts)) {
 		mlog(LV_ERR, "[ews] failed to load meeting request "
 		     "attendees (%s:%llu)", dir.c_str(), LLU{mid});
 		return;
@@ -2756,7 +2655,8 @@ void EWSContext::loadSpecial(const std::string &dir, uint64_t fid, uint64_t mid,
  * @param     calItem Calendar object to store data in
  * @param     special Bit mask of attributes to load
  */
-void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid, tCalendarItem& calItem, uint64_t special) const
+void context::loadSpecial(const std::string &dir, uint64_t fid, uint64_t mid,
+    tCalendarItem &calItem, uint64_t special) const
 {
 	loadSpecial(dir, fid, mid, static_cast<tItem&>(calItem), special);
 	if (!(special & sShape::Attendees))
@@ -2773,7 +2673,7 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid,
 	if (!meeting)
 		return;
 	TARRAY_SET rcpts;
-	if (!m_plugin.exmdb.get_message_rcpts(dir.c_str(), mid, &rcpts)) {
+	if (!m_be.exmdb.get_message_rcpts(dir.c_str(), mid, &rcpts)) {
 		mlog(LV_ERR, "[ews] failed to load calItem recipients (%s:%llu)",
 			dir.c_str(), LLU{mid});
 		return;
@@ -2809,7 +2709,8 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid,
  * @param shape       Requested item shape
  * @param props       Properties to update
  */
-void EWSContext::updateProps(tCalendarItem& calItem, sShape& shape, const TPROPVAL_ARRAY& props) const
+void context::updateProps(tCalendarItem &calItem, sShape &shape,
+    const TPROPVAL_ARRAY &props) const
 {
 	shape.clean(true);
 	shape.properties(props);
@@ -2826,10 +2727,11 @@ void EWSContext::updateProps(tCalendarItem& calItem, sShape& shape, const TPROPV
  *
  * @return     The s item.
  */
-sItem EWSContext::loadItem(const std::string&dir, uint64_t fid, uint64_t mid, sShape& shape) const
+sItem context::loadItem(const std::string &dir, uint64_t fid, uint64_t mid,
+    sShape &shape) const
 {
 	shape.clean();
-	shape.x500Org = m_plugin.x500_org_name.c_str();
+	shape.x500Org = m_be.x500_org_name.c_str();
 	getNamedTags(dir, shape);
 	shape.properties(getItemProps(dir, mid, shape.proptags()));
 	sItem item = tItem::create(shape);
@@ -2841,7 +2743,7 @@ sItem EWSContext::loadItem(const std::string&dir, uint64_t fid, uint64_t mid, sS
 /**
  * @brief      Convert a local-as-UTC rtime of the series to UTC
  */
-clock::time_point EWSContext::sOccurrenceSeries::toUtc(uint32_t rtime) const
+clock::time_point context::sOccurrenceSeries::toUtc(uint32_t rtime) const
 {
 	int32_t off = 0;
 	if (tzdef && tz_to_offset(*tzdef, rop_util_rtime_to_unix(rtime), off))
@@ -2855,7 +2757,7 @@ clock::time_point EWSContext::sOccurrenceSeries::toUtc(uint32_t rtime) const
  * The offset is taken at the converted instant, so a series that
  * crosses a DST change keeps the wall clock time of each occurrence.
  */
-uint32_t EWSContext::sOccurrenceSeries::toLocal(uint64_t nttime) const
+uint32_t context::sOccurrenceSeries::toLocal(uint64_t nttime) const
 {
 	auto utc = rop_util_nttime_to_unix(nttime);
 	int32_t off = 0;
@@ -2872,7 +2774,7 @@ uint32_t EWSContext::sOccurrenceSeries::toLocal(uint64_t nttime) const
  * @param      start  PR_START_DATE (UTC)
  * @param      tzbin  PidLidAppointmentTimeZoneDefinitionRecur
  */
-void EWSContext::sOccurrenceSeries::parse(const BINARY *recur,
+void context::sOccurrenceSeries::parse(const BINARY *recur,
     const uint64_t *start, const BINARY *tzbin)
 {
 	/*
@@ -2901,8 +2803,8 @@ void EWSContext::sOccurrenceSeries::parse(const BINARY *recur,
 /**
  * @brief      Original and actual start/end of an occurrence (UTC)
  */
-EWSContext::sOccurrenceSeries::times
-EWSContext::sOccurrenceSeries::occurrenceTimes(uint32_t basedate) const
+context::sOccurrenceSeries::times
+context::sOccurrenceSeries::occurrenceTimes(uint32_t basedate) const
 {
 	times t;
 	t.orig_start = toUtc(basedate + startOff);
@@ -2924,7 +2826,7 @@ EWSContext::sOccurrenceSeries::occurrenceTimes(uint32_t basedate) const
  * @param      basedate  Basedate of the occurrence
  * @param      exrt      PidLidExceptionReplaceTime of the exception (UTC)
  */
-bool EWSContext::sOccurrenceSeries::replaces(uint32_t basedate,
+bool context::sOccurrenceSeries::replaces(uint32_t basedate,
     uint64_t exrt) const
 {
 	return replaces(basedate, toUtc(basedate + startOff), exrt);
@@ -2933,7 +2835,7 @@ bool EWSContext::sOccurrenceSeries::replaces(uint32_t basedate,
 /**
  * @param      orig  Original start of the occurrence (UTC)
  */
-bool EWSContext::sOccurrenceSeries::replaces(uint32_t basedate,
+bool context::sOccurrenceSeries::replaces(uint32_t basedate,
     clock::time_point orig, uint64_t exrt) const
 {
 	/* Compare days in the series zone, not in the server's */
@@ -2946,7 +2848,7 @@ bool EWSContext::sOccurrenceSeries::replaces(uint32_t basedate,
 /**
  * @brief      Current start and end of an occurrence (NT time)
  */
-std::pair<uint64_t, uint64_t> EWSContext::occurrenceTimes(const std::string &dir,
+std::pair<uint64_t, uint64_t> context::occurrenceTimes(const std::string &dir,
     uint64_t mid, uint32_t basedate) const
 {
 	auto t = loadSeriesTimes(dir, mid).occurrenceTimes(basedate);
@@ -2958,10 +2860,10 @@ std::pair<uint64_t, uint64_t> EWSContext::occurrenceTimes(const std::string &dir
  * @brief      Zones of an occurrence, those of its exception if it has any
  */
 std::pair<std::optional<TZDEF>, std::optional<TZDEF>>
-EWSContext::occurrenceZones(const std::string &dir, uint64_t fid, uint64_t mid,
+context::occurrenceZones(const std::string &dir, uint64_t fid, uint64_t mid,
     uint32_t basedate) const
 {
-	auto &exmdb = m_plugin.exmdb;
+	auto &exmdb = m_be.exmdb;
 	const PROPERTY_NAME pn[] = {
 		{MNID_ID, PSETID_Appointment, PidLidExceptionReplaceTime},
 		NtAppointmentTimeZoneDefinitionStartDisplay,
@@ -2974,15 +2876,15 @@ EWSContext::occurrenceZones(const std::string &dir, uint64_t fid, uint64_t mid,
 	const proptag_t etags[] = {PROP_TAG(PT_SYSTIME, ids[0]),
 		PROP_TAG(PT_BINARY, ids[1]), PROP_TAG(PT_BINARY, ids[2])};
 	auto series = loadSeriesTimes(dir, mid);
-	auto mInst = m_plugin.loadMessageInstance(dir, fid, mid);
+	auto mInst = m_be.loadMessageInstance(dir, fid, mid);
 	std::vector<uint32_t> nums;
-	if (!attachment_nums(m_plugin, dir, mInst->instanceId, nums))
+	if (!attachment_nums(m_be, dir, mInst->instanceId, nums))
 		return {};
 	for (auto num : nums) {
-		auto aInst = m_plugin.loadAttachmentInstance(dir, fid, mid, num);
-		std::shared_ptr<EWSPlugin::ExmdbInstance> eInst;
+		auto aInst = m_be.loadAttachmentInstance(dir, fid, mid, num);
+		std::shared_ptr<backend::ExmdbInstance> eInst;
 		try {
-			eInst = m_plugin.loadEmbeddedInstance(dir, aInst);
+			eInst = m_be.loadEmbeddedInstance(dir, aInst);
 		} catch (const DispatchError &) {
 			continue;
 		}
@@ -3004,8 +2906,8 @@ EWSContext::occurrenceZones(const std::string &dir, uint64_t fid, uint64_t mid,
  *
  * Enough for occurrence times, unlike loadOccurrenceSeries().
  */
-EWSContext::sOccurrenceSeries
-EWSContext::loadSeriesTimes(const std::string &dir, uint64_t mid) const
+context::sOccurrenceSeries
+context::loadSeriesTimes(const std::string &dir, uint64_t mid) const
 {
 	auto recur_tag = PROP_TAG(PT_BINARY, getNamedPropId(dir,
 	                 NtAppointmentRecur, true));
@@ -3033,15 +2935,15 @@ EWSContext::loadSeriesTimes(const std::string &dir, uint64_t mid) const
  * @param      mid    Message ID of the recurring master
  * @param      shape  Requested item shape
  */
-EWSContext::sOccurrenceSeries
-EWSContext::loadOccurrenceSeries(const std::string &dir, uint64_t fid,
+context::sOccurrenceSeries
+context::loadOccurrenceSeries(const std::string &dir, uint64_t fid,
     uint64_t mid, sShape &shape) const
 {
 	sOccurrenceSeries s;
 	s.fid = fid;
 	s.mid = mid;
 	shape.clean();
-	shape.x500Org = m_plugin.x500_org_name.c_str();
+	shape.x500Org = m_be.x500_org_name.c_str();
 	getNamedTags(dir, shape);
 	shape.properties(getItemProps(dir, mid, shape.proptags()));
 
@@ -3064,12 +2966,12 @@ EWSContext::loadOccurrenceSeries(const std::string &dir, uint64_t fid,
  * @param      s      Series
  * @param      shape  Requested item shape
  */
-void EWSContext::loadOccurrenceInstances(const std::string &dir,
+void context::loadOccurrenceInstances(const std::string &dir,
     sOccurrenceSeries &s, sShape &shape) const
 {
-	auto mInst = m_plugin.loadCurrentMessageInstance(dir, s.fid, s.mid);
+	auto mInst = m_be.loadCurrentMessageInstance(dir, s.fid, s.mid);
 	std::vector<uint32_t> nums;
-	if (!attachment_nums(m_plugin, dir, mInst->instanceId, nums))
+	if (!attachment_nums(m_be, dir, mInst->instanceId, nums))
 		throw DispatchError(E3210);
 
 	PROPNAME_ARRAY propnames;
@@ -3095,15 +2997,15 @@ void EWSContext::loadOccurrenceInstances(const std::string &dir,
 
 	const proptag_t ex_tags[] = {ex_replace_time_tag};
 	for (auto i : nums) {
-		auto aInst = m_plugin.loadAttachmentInstance(dir, s.fid, s.mid, i);
-		std::shared_ptr<EWSPlugin::ExmdbInstance> eInst;
+		auto aInst = m_be.loadAttachmentInstance(dir, s.fid, s.mid, i);
+		std::shared_ptr<backend::ExmdbInstance> eInst;
 		try {
-			eInst = m_plugin.loadEmbeddedInstance(dir, aInst);
+			eInst = m_be.loadEmbeddedInstance(dir, aInst);
 		} catch (const DispatchError &) {
 			continue; /* skip non-embedded attachments */
 		}
 		TPROPVAL_ARRAY props;
-		if (!m_plugin.exmdb.get_instance_properties(dir.c_str(), 0,
+		if (!m_be.exmdb.get_instance_properties(dir.c_str(), 0,
 		    eInst->instanceId, proptag_cspan{ex_tags}, &props))
 			throw DispatchError(E3211);
 		auto exstarttime = props.get<const uint64_t>(ex_replace_time_tag);
@@ -3125,7 +3027,7 @@ void EWSContext::loadOccurrenceInstances(const std::string &dir,
  *
  * @return     The occurrence, with its occurrence ItemId
  */
-sItem EWSContext::materializeOccurrence(const std::string &dir,
+sItem context::materializeOccurrence(const std::string &dir,
     sOccurrenceSeries &s, uint32_t basedate, sShape &shape) const
 {
 	/* Judge every occurrence by its series first */
@@ -3153,7 +3055,7 @@ sItem EWSContext::materializeOccurrence(const std::string &dir,
 	            });
 	if (slot != s.exceptions.end()) {
 		TPROPVAL_ARRAY props;
-		if (!m_plugin.exmdb.get_instance_properties(dir.c_str(), 0,
+		if (!m_be.exmdb.get_instance_properties(dir.c_str(), 0,
 		    slot->inst->instanceId, s.excTags, &props))
 			throw DispatchError(E3211);
 		sItem item = *s.base;
@@ -3201,7 +3103,8 @@ sItem EWSContext::materializeOccurrence(const std::string &dir,
  *
  * @return     The s item.
  */
-sItem EWSContext::loadOccurrence(const std::string& dir, uint64_t fid, uint64_t mid, uint32_t basedate, sShape& shape) const
+sItem context::loadOccurrence(const std::string &dir, uint64_t fid,
+    uint64_t mid, uint32_t basedate, sShape &shape) const
 {
 	auto s = loadOccurrenceSeries(dir, fid, mid, shape);
 	loadOccurrenceInstances(dir, s, shape);
@@ -3226,7 +3129,7 @@ sItem EWSContext::loadOccurrence(const std::string& dir, uint64_t fid, uint64_t 
  *
  * @return     Expanded occurrences, chronologically ordered
  */
-std::vector<sItem> EWSContext::expandOccurrences(const std::string &dir,
+std::vector<sItem> context::expandOccurrences(const std::string &dir,
     uint64_t fid, uint64_t mid, time_t start, time_t end, sShape &shape) const
 {
 	auto s = loadOccurrenceSeries(dir, fid, mid, shape);
@@ -3255,7 +3158,7 @@ std::vector<sItem> EWSContext::expandOccurrences(const std::string &dir,
  *
  * @return     Basedate in rtime format
  */
-uint32_t EWSContext::resolveOccurrenceIndex(const std::string &dir,
+uint32_t context::resolveOccurrenceIndex(const std::string &dir,
     uint64_t mid, uint32_t index) const try
 {
 	auto [recur_tag, apr] = loadRecurPat(dir, mid);
@@ -3274,7 +3177,7 @@ uint32_t EWSContext::resolveOccurrenceIndex(const std::string &dir,
  * @param      mid       Message ID of the recurring master
  * @param      basedate  Basedate from the occurrence id
  */
-void EWSContext::checkOccurrence(const std::string &dir, uint64_t mid,
+void context::checkOccurrence(const std::string &dir, uint64_t mid,
     uint32_t basedate) const
 {
 	if (isTrulyDeleted(loadRecurPat(dir, mid).second, basedate))
@@ -3289,7 +3192,7 @@ void EWSContext::checkOccurrence(const std::string &dir, uint64_t mid,
  *
  * @param      refId     Item ID of the meeting cancellation
  */
-void EWSContext::removeMeetingCancellation(const tItemId &refId) const
+void context::removeMeetingCancellation(const tItemId &refId) const
 {
 	assertIdType(refId.type, tItemId::ID_ITEM);
 	sMessageEntryId cancellationId(refId.Id.data(), refId.Id.size());
@@ -3299,7 +3202,7 @@ void EWSContext::removeMeetingCancellation(const tItemId &refId) const
 	const char *username = effectiveUser(cancellationFolder);
 
 	MESSAGE_CONTENT *cancellation = nullptr;
-	if (!m_plugin.exmdb.read_message(dir.c_str(), username, CP_ACP,
+	if (!m_be.exmdb.read_message(dir.c_str(), username, CP_ACP,
 	    cancellationId.messageId(), &cancellation) ||
 	    cancellation == nullptr)
 		throw EWSError::ItemNotFound(E3143);
@@ -3326,16 +3229,16 @@ void EWSContext::removeMeetingCancellation(const tItemId &refId) const
 		const RESTRICTION_PROPERTY rprop = {RELOP_EQ, cgoidTag, {cgoidTag, deconst(cgoid)}};
 		const RESTRICTION rst = {RES_PROPERTY, {deconst(&rprop)}};
 		uint32_t table_id = 0, row_count = 0;
-		if (!m_plugin.exmdb.load_content_table(dir.c_str(), CP_ACP,
+		if (!m_be.exmdb.load_content_table(dir.c_str(), CP_ACP,
 		    calFid, nullptr, TABLE_FLAG_NONOTIFICATIONS, &rst, nullptr,
 		    &table_id, &row_count))
 			throw EWSError::ItemNotFound(E3143);
 		auto cl_tbl = HX::make_scope_exit([&]() {
-			m_plugin.exmdb.unload_table(dir.c_str(), table_id);
+			m_be.exmdb.unload_table(dir.c_str(), table_id);
 		});
 		const proptag_t cols[] = {PidTagMid, goidTag, recurTag};
 		TARRAY_SET rows{};
-		if (row_count > 0 && !m_plugin.exmdb.query_table(dir.c_str(),
+		if (row_count > 0 && !m_be.exmdb.query_table(dir.c_str(),
 		    nullptr, CP_ACP, table_id, proptag_cspan{cols}, 0, row_count,
 		    &rows))
 			throw EWSError::ItemNotFound(E3143);
@@ -3359,25 +3262,25 @@ void EWSContext::removeMeetingCancellation(const tItemId &refId) const
 		auto bin = static_cast<const BINARY *>(eid.pvalue);
 		moveCopyItem(dir, sMessageEntryId(bin->pb, bin->cb),
 		             eid_t(1, PRIVATE_FID_DELETED_ITEMS), false);
-		m_plugin.unloadMessageInstance(dir, mid);
+		m_be.unloadMessageInstance(dir, mid);
 	}
 	if (occurrence != 0 && master != 0) {
 		deleteOccurrence(dir, calFid, master, occurrence);
-		m_plugin.unloadMessageInstance(dir, master);
+		m_be.unloadMessageInstance(dir, master);
 	}
 
 	sFolderSpec deletedItems =
 	    resolveFolder(tDistinguishedFolderId(Enum::deleteditems));
 	uint64_t newMid = 0;
-	if (!m_plugin.exmdb.allocate_message_id(dir.c_str(),
+	if (!m_be.exmdb.allocate_message_id(dir.c_str(),
 	    deletedItems.folderId, &newMid))
 		throw EWSError::MoveCopyFailed(E3425);
 	BOOL moved = false;
-	if (!m_plugin.exmdb.movecopy_message(dir.c_str(), CP_ACP,
+	if (!m_be.exmdb.movecopy_message(dir.c_str(), CP_ACP,
 	    cancellationId.messageId(), deletedItems.folderId, newMid, TRUE,
 	    &moved) || !moved)
 		throw EWSError::MoveCopyFailed(E3133);
-	m_plugin.unloadMessageInstance(dir, cancellationId.messageId());
+	m_be.unloadMessageInstance(dir, cancellationId.messageId());
 }
 
 /**
@@ -3391,7 +3294,7 @@ void EWSContext::removeMeetingCancellation(const tItemId &refId) const
  * @param      mid       Message ID of the recurring master
  * @param      basedate  Occurrence date in rtime format
  */
-void EWSContext::deleteOccurrence(const std::string &dir, uint64_t fid,
+void context::deleteOccurrence(const std::string &dir, uint64_t fid,
     uint64_t mid, uint32_t basedate) const
 {
 	auto [recur_tag, apr] = loadRecurPat(dir, mid);
@@ -3409,12 +3312,12 @@ void EWSContext::deleteOccurrence(const std::string &dir, uint64_t fid,
  *
  * Otherwise oxcical would still export the occurrence as an override.
  */
-void EWSContext::deleteExceptionAttachment(const std::string &dir,
+void context::deleteExceptionAttachment(const std::string &dir,
     uint64_t fid, uint64_t mid, uint32_t basedate) const
 {
-	auto &exmdb = m_plugin.exmdb;
-	m_plugin.unloadMessageInstance(dir, mid);
-	auto mInst = m_plugin.loadMessageInstance(dir, fid, mid);
+	auto &exmdb = m_be.exmdb;
+	m_be.unloadMessageInstance(dir, mid);
+	auto mInst = m_be.loadMessageInstance(dir, fid, mid);
 	uint16_t count = 0;
 	if (!exmdb.get_message_instance_attachments_num(dir.c_str(),
 	    mInst->instanceId, &count))
@@ -3423,10 +3326,10 @@ void EWSContext::deleteExceptionAttachment(const std::string &dir,
 		getNamedPropId(dir, NtExceptionReplaceTime, true))};
 	auto series = loadSeriesTimes(dir, mid);
 	for (uint16_t i = 0; i < count; ++i) {
-		auto aInst = m_plugin.loadAttachmentInstance(dir, fid, mid, i);
-		std::shared_ptr<EWSPlugin::ExmdbInstance> eInst;
+		auto aInst = m_be.loadAttachmentInstance(dir, fid, mid, i);
+		std::shared_ptr<backend::ExmdbInstance> eInst;
 		try {
-			eInst = m_plugin.loadEmbeddedInstance(dir, aInst);
+			eInst = m_be.loadEmbeddedInstance(dir, aInst);
 		} catch (const DispatchError &) {
 			continue; /* skip non-embedded attachments */
 		}
@@ -3444,7 +3347,7 @@ void EWSContext::deleteExceptionAttachment(const std::string &dir,
 		    err != ecSuccess)
 			throw EWSError::ItemSave(E3487);
 		/* The attachment numbers have a gap now */
-		m_plugin.unloadMessageInstance(dir, mid);
+		m_be.unloadMessageInstance(dir, mid);
 		return;
 	}
 }
@@ -3453,7 +3356,7 @@ void EWSContext::deleteExceptionAttachment(const std::string &dir,
  * Compute timezone offset (in rtime minutes) from the master appointment's
  * real UTC start vs the recurrence blob's local-as-UTC startdate.
  */
-int32_t EWSContext::recurTzOffset(const std::string &dir, uint64_t mid,
+int32_t context::recurTzOffset(const std::string &dir, uint64_t mid,
     const APPOINTMENT_RECUR_PAT &apr) const
 {
 	proptag_t tags[] = {PR_START_DATE};
@@ -3542,7 +3445,7 @@ static void moveModifiedDate(RECURRENCE_PATTERN &rp, uint32_t old_start,
  * Serialize an APPOINTMENT_RECUR_PAT and save it as a property.
  * Returns false on serialization failure.
  */
-bool EWSContext::saveRecurBlob(const std::string &dir, uint64_t mid,
+bool context::saveRecurBlob(const std::string &dir, uint64_t mid,
     proptag_t recur_tag, const APPOINTMENT_RECUR_PAT &apr) const
 {
 	EXT_PUSH ext_push;
@@ -3566,7 +3469,7 @@ bool EWSContext::saveRecurBlob(const std::string &dir, uint64_t mid,
 	updated(dir, sMessageEntryId(eid->pv, eid->cb), shape);
 	const TPROPVAL_ARRAY rpropvals = shape.write();
 	PROBLEM_ARRAY rproblems;
-	return m_plugin.exmdb.set_message_properties(dir.c_str(),
+	return m_be.exmdb.set_message_properties(dir.c_str(),
 	       nullptr, CP_ACP, mid, &rpropvals, &rproblems) &&
 	       rproblems.count == 0;
 }
@@ -3576,7 +3479,7 @@ bool EWSContext::saveRecurBlob(const std::string &dir, uint64_t mid,
  * Returns the resolved proptag and the parsed recurrence pattern.
  */
 std::pair<proptag_t, APPOINTMENT_RECUR_PAT>
-EWSContext::loadRecurPat(const std::string &dir, uint64_t mid) const
+context::loadRecurPat(const std::string &dir, uint64_t mid) const
 {
 	const PROPERTY_NAME pn[] = {{MNID_ID, PSETID_Appointment, PidLidAppointmentRecur}};
 	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
@@ -3594,11 +3497,11 @@ EWSContext::loadRecurPat(const std::string &dir, uint64_t mid) const
 	return {tag, std::move(apr)};
 }
 
-void EWSContext::updateOccurrence(const std::string &dir, uint64_t fid,
+void context::updateOccurrence(const std::string &dir, uint64_t fid,
     uint64_t mid, uint32_t basedate, const TPROPVAL_ARRAY &props,
     const proptag_cspan &rm_tags) const
 {
-	auto &exmdb = m_plugin.exmdb;
+	auto &exmdb = m_be.exmdb;
 
 	/* Resolve named property IDs */
 	const PROPERTY_NAME pn_buf[] = {
@@ -3631,8 +3534,8 @@ void EWSContext::updateOccurrence(const std::string &dir, uint64_t fid,
 	auto appt_end_tag     = PROP_TAG(PT_SYSTIME, namedids[11]);
 
 	/* A cached instance may predate saveRecurBlob; flushing it reverts it */
-	m_plugin.unloadMessageInstance(dir, mid);
-	auto mInst = m_plugin.loadMessageInstance(dir, fid, mid);
+	m_be.unloadMessageInstance(dir, mid);
+	auto mInst = m_be.loadMessageInstance(dir, fid, mid);
 	uint16_t att_count = 0;
 	if (!exmdb.get_message_instance_attachments_num(dir.c_str(),
 	    mInst->instanceId, &att_count))
@@ -3642,10 +3545,10 @@ void EWSContext::updateOccurrence(const std::string &dir, uint64_t fid,
 	auto series = loadSeriesTimes(dir, mid);
 
 	for (uint16_t i = 0; i < att_count; ++i) {
-		auto aInst = m_plugin.loadAttachmentInstance(dir, fid, mid, i);
-		std::shared_ptr<EWSPlugin::ExmdbInstance> eInst;
+		auto aInst = m_be.loadAttachmentInstance(dir, fid, mid, i);
+		std::shared_ptr<backend::ExmdbInstance> eInst;
 		try {
-			eInst = m_plugin.loadEmbeddedInstance(dir, aInst);
+			eInst = m_be.loadEmbeddedInstance(dir, aInst);
 		} catch (const DispatchError &) {
 			continue; /* skip non-embedded attachments */
 		}
@@ -4055,14 +3958,14 @@ void EWSContext::updateOccurrence(const std::string &dir, uint64_t fid,
  * @param      mid         Message ID
  * @param      instanceId  Instance of the message
  */
-void EWSContext::stampInstance(const std::string &dir, uint64_t mid,
+void context::stampInstance(const std::string &dir, uint64_t mid,
     uint32_t instanceId) const
 {
 	sShape stamp;
 	updated(dir, mid, stamp);
 	const auto props = stamp.write();
 	PROBLEM_ARRAY problems;
-	if (!m_plugin.exmdb.set_instance_properties(dir.c_str(),
+	if (!m_be.exmdb.set_instance_properties(dir.c_str(),
 	    instanceId, &props, &problems))
 		throw EWSError::ItemSave(E3584);
 }
@@ -4097,20 +4000,20 @@ static bool has_key(const std::vector<attendee_key> &v, const attendee_key &k)
  * @param      removed  Addresses and kinds removed from the series
  * @param      added    Recipient rows added to the series
  */
-void EWSContext::propagateAttendees(const std::string &dir, uint64_t fid,
+void context::propagateAttendees(const std::string &dir, uint64_t fid,
     uint64_t mid, const std::vector<attendee_key> &removed,
     const std::vector<const TPROPVAL_ARRAY *> &added) const
 {
-	auto &exmdb = m_plugin.exmdb;
-	auto inst = m_plugin.loadMessageInstance(dir, fid, mid);
+	auto &exmdb = m_be.exmdb;
+	auto inst = m_be.loadMessageInstance(dir, fid, mid);
 	std::vector<uint32_t> nums;
-	if (!attachment_nums(m_plugin, dir, inst->instanceId, nums))
+	if (!attachment_nums(m_be, dir, inst->instanceId, nums))
 		throw EWSError::ItemSave(E3616);
 	for (auto num : nums) {
-		auto aInst = m_plugin.loadAttachmentInstance(dir, fid, mid, num);
-		std::shared_ptr<EWSPlugin::ExmdbInstance> eInst;
+		auto aInst = m_be.loadAttachmentInstance(dir, fid, mid, num);
+		std::shared_ptr<backend::ExmdbInstance> eInst;
 		try {
-			eInst = m_plugin.loadEmbeddedInstance(dir, aInst);
+			eInst = m_be.loadEmbeddedInstance(dir, aInst);
 		} catch (const DispatchError &) {
 			continue;
 		}
@@ -4192,12 +4095,12 @@ void EWSContext::propagateAttendees(const std::string &dir, uint64_t fid,
  * @param      keepResponses  Whether attendees that stay keep their
  *                       response
  */
-void EWSContext::updateAttendees(const std::string &dir,
+void context::updateAttendees(const std::string &dir,
     const sFolderSpec &parent, uint64_t mid, const sShape &shape,
     const TARRAY_SET &oldRcpts, bool keepResponses) const
 {
-	auto &exmdb = plugin().exmdb;
-	auto inst = m_plugin.loadMessageInstance(dir, parent.folderId, mid);
+	auto &exmdb = be().exmdb;
+	auto inst = m_be.loadMessageInstance(dir, parent.folderId, mid);
 	if (!exmdb.empty_message_instance_rcpts(dir.c_str(), inst->instanceId))
 		throw EWSError::ItemSave(E3092);
 
@@ -4302,7 +4205,7 @@ void EWSContext::updateAttendees(const std::string &dir,
 		propagateAttendees(dir, parent.folderId, mid, removed, added);
 	} catch (...) {
 		/* Do not leave a half-updated instance for others to flush */
-		m_plugin.unloadMessageInstance(dir, mid);
+		m_be.unloadMessageInstance(dir, mid);
 		throw;
 	}
 
@@ -4367,11 +4270,11 @@ void EWSContext::updateAttendees(const std::string &dir,
  * @param      mid     Message ID of the mail item
  * @param      shape   Shape containing the recipient lists
  */
-void EWSContext::updateMessageRecipients(const std::string &dir,
+void context::updateMessageRecipients(const std::string &dir,
     const sFolderSpec &parent, uint64_t mid, const sShape &shape) const
 {
-	auto &exmdb = plugin().exmdb;
-	auto inst = m_plugin.loadMessageInstance(dir, parent.folderId, mid);
+	auto &exmdb = be().exmdb;
+	auto inst = m_be.loadMessageInstance(dir, parent.folderId, mid);
 	uint16_t old_count = 0;
 	if (!exmdb.get_message_instance_rcpts_num(dir.c_str(),
 	    inst->instanceId, &old_count))
@@ -4482,7 +4385,7 @@ static uint64_t clip_time(const std::optional<TZDEF> &tz, uint32_t rtime)
  * @param      rec   Recurrence pattern and range to set
  * @param      shape Shape to write properties to
  */
-void EWSContext::applyRecurrence(const std::string &dir, uint64_t mid,
+void context::applyRecurrence(const std::string &dir, uint64_t mid,
     const tRecurrenceType &rec, sShape &shape) const
 {
 	/* Shifted to the zone of the item below */
@@ -4832,7 +4735,7 @@ static bool move_pattern(RECURRENCE_PATTERN &rp, time_t date, int days)
  * @param      mid    Message ID of the series
  * @param      shape  Shape of the update
  */
-void EWSContext::moveRecurrence(const std::string &dir, uint64_t mid,
+void context::moveRecurrence(const std::string &dir, uint64_t mid,
     sShape &shape) const
 {
 	auto sp = shape.writes(NtCommonStart);
@@ -4949,7 +4852,7 @@ void EWSContext::moveRecurrence(const std::string &dir, uint64_t mid,
  *
  * @return     Serialized predecessor change list buffer
  */
-binary_ptr EWSContext::mkPCL(const XID& xid, PCL pcl) const
+binary_ptr context::mkPCL(const XID &xid, PCL pcl) const
 {
 	if (!pcl.append(xid))
 		throw DispatchError(E3121);
@@ -4970,12 +4873,13 @@ binary_ptr EWSContext::mkPCL(const XID& xid, PCL pcl) const
  *
  * @return     ID of the new folder if copied
  */
-uint64_t EWSContext::moveCopyFolder(const std::string& dir, const sFolderSpec& folder, uint64_t newParent, uint32_t accountId,
-                                    bool copy) const
+uint64_t context::moveCopyFolder(const std::string &dir,
+    const sFolderSpec &folder, uint64_t newParent, uint32_t accountId,
+    bool copy) const
 {
 	static constexpr proptag_t tagIds[] = {PidTagParentFolderId, PR_DISPLAY_NAME};
 	TPROPVAL_ARRAY props;
-	if (!m_plugin.exmdb.get_folder_properties(dir.c_str(), CP_ACP,
+	if (!m_be.exmdb.get_folder_properties(dir.c_str(), CP_ACP,
 	    folder.folderId, proptag_cspan{tagIds}, &props))
 		throw DispatchError(E3159);
 	uint64_t* parentFid = props.get<uint64_t>(PidTagParentFolderId);
@@ -4988,7 +4892,7 @@ uint64_t EWSContext::moveCopyFolder(const std::string& dir, const sFolderSpec& f
 	   !(permissions(dir, parentFolder.folderId) & frightsDeleteAny))
 			throw EWSError::AccessDenied(E3157);
 	ec_error_t errcode = ecSuccess;
-	if (!m_plugin.exmdb.movecopy_folder(dir.c_str(), CP_ACP, false,
+	if (!m_be.exmdb.movecopy_folder(dir.c_str(), CP_ACP, false,
 	    m_auth_info.username, *parentFid, folder.folderId, newParent,
 	    folderName, copy ? TRUE : false, &errcode))
 		throw EWSError::MoveCopyFailed(E3161);
@@ -5000,7 +4904,7 @@ uint64_t EWSContext::moveCopyFolder(const std::string& dir, const sFolderSpec& f
 		/* movecopy_folder bumps the moved folder's change number itself. */
 		return folder.folderId;
 	uint64_t newFolderId;
-	if (!m_plugin.exmdb.get_folder_by_name(dir.c_str(), newParent, folderName, &newFolderId))
+	if (!m_be.exmdb.get_folder_by_name(dir.c_str(), newParent, folderName, &newFolderId))
 		throw DispatchError(E3164);
 	return newFolderId;
 }
@@ -5016,14 +4920,15 @@ uint64_t EWSContext::moveCopyFolder(const std::string& dir, const sFolderSpec& f
  *
  * @return     New message ID
  */
-uint64_t EWSContext::moveCopyItem(const std::string& dir, const sMessageEntryId& meid, uint64_t newParent, bool copy) const
+uint64_t context::moveCopyItem(const std::string &dir,
+    const sMessageEntryId &meid, uint64_t newParent, bool copy) const
 {
-	auto& exmdb = m_plugin.exmdb;
+	auto &exmdb = m_be.exmdb;
 	uint64_t newId;
 	if (!exmdb.allocate_message_id(dir.c_str(), newParent, &newId))
 		throw DispatchError(E3182);
 	BOOL success;
-	if (!m_plugin.exmdb.movecopy_message(dir.c_str(), CP_ACP,
+	if (!m_be.exmdb.movecopy_message(dir.c_str(), CP_ACP,
 	    meid.messageId(), newParent, newId, copy ? false : TRUE,
 	    &success) || !success)
 		throw EWSError::MoveCopyFailed(E3183);
@@ -5042,7 +4947,7 @@ uint64_t EWSContext::moveCopyItem(const std::string& dir, const sMessageEntryId&
  *
  * @param Mailbox
  */
-void EWSContext::normalize(tEmailAddressType& Mailbox) const
+void context::normalize(tEmailAddressType &Mailbox) const
 {
 	if (!Mailbox.EmailAddress)
 		return;
@@ -5067,7 +4972,7 @@ void EWSContext::normalize(tEmailAddressType& Mailbox) const
  *
  * @param Mailbox
  */
-void EWSContext::normalize(tMailbox& Mailbox) const
+void context::normalize(tMailbox &Mailbox) const
 {
 	if (!Mailbox.RoutingType)
 		Mailbox.RoutingType = "smtp";
@@ -5090,16 +4995,16 @@ void EWSContext::normalize(tMailbox& Mailbox) const
  *
  * @return    Permission flags
  */
-uint32_t EWSContext::permissions(const std::string& maildir, uint64_t folderId) const
+uint32_t context::permissions(const std::string &maildir, uint64_t folderId) const
 {
 	if (maildir == m_auth_info.maildir)
 		return 0xFFFFFFFF;
 	uint32_t permissions = 0;
-	if (m_plugin.exmdb.get_mbox_perm(maildir.c_str(),
+	if (m_be.exmdb.get_mbox_perm(maildir.c_str(),
 	    m_auth_info.username, &permissions) &&
 	    (permissions & frightsGromoxStoreOwner))
 		return 0xFFFFFFFF;
-	if (!m_plugin.exmdb.get_folder_perm(maildir.c_str(), folderId,
+	if (!m_be.exmdb.get_folder_perm(maildir.c_str(), folderId,
 	    m_auth_info.username, &permissions))
 		return 0;
 	return permissions;
@@ -5116,7 +5021,7 @@ uint32_t EWSContext::permissions(const std::string& maildir, uint64_t folderId) 
  * @param      folder  Folder of the items
  * @param      rights  Rights of the user on the folder
  */
-bool EWSContext::seesPrivateItems(const std::string &dir,
+bool context::seesPrivateItems(const std::string &dir,
     const sFolderSpec &folder, uint32_t rights) const
 {
 	if (folder.location != sFolderSpec::PRIVATE ||
@@ -5125,7 +5030,7 @@ bool EWSContext::seesPrivateItems(const std::string &dir,
 	auto it = m_seesPrivateItems.find(dir);
 	if (it == m_seesPrivateItems.end())
 		it = m_seesPrivateItems.emplace(dir, sees_private_items(dir.c_str(),
-		     m_plugin.x500_org_name.c_str(), m_auth_info.username)).first;
+		     m_be.x500_org_name.c_str(), m_auth_info.username)).first;
 	return it->second;
 }
 
@@ -5137,7 +5042,7 @@ bool EWSContext::seesPrivateItems(const std::string &dir,
  * @param      rights  Rights of the user on the folder
  * @param      mid     Message ID of the item
  */
-void EWSContext::assertCanReadPrivate(const std::string &dir,
+void context::assertCanReadPrivate(const std::string &dir,
     const sFolderSpec &folder, uint32_t rights, uint64_t mid) const
 {
 	if (seesPrivateItems(dir, folder, rights))
@@ -5156,7 +5061,7 @@ void EWSContext::assertCanReadPrivate(const std::string &dir,
  * @param      rights  Rights of the reader on the folder
  * @param      shape   Shape to restrict
  */
-void EWSContext::restrictShape(const std::string &dir, const sFolderSpec &folder,
+void context::restrictShape(const std::string &dir, const sFolderSpec &folder,
     uint32_t rights, sShape &shape) const
 {
 	shape.restrict(rights, rights & frightsGromoxStoreOwner ? PROPID_ARRAY{} :
@@ -5172,7 +5077,7 @@ void EWSContext::restrictShape(const std::string &dir, const sFolderSpec &folder
  * @throw      EWSError::SendAsDenied   Caller lacks Send-As rights on
  *              the claimed identity
  */
-void EWSContext::validate_sendas_perms(const std::string &identity) const
+void context::validate_sendas_perms(const std::string &identity) const
 {
 	if (identity.empty() ||
 	    strcasecmp(identity.c_str(), m_auth_info.username) == 0)
@@ -5187,7 +5092,7 @@ void EWSContext::validate_sendas_perms(const std::string &identity) const
 	if (maildir == m_auth_info.maildir)
 		return; /* alias of the caller's own mailbox */
 	uint32_t permission = 0;
-	if (!m_plugin.exmdb.get_mbox_perm(maildir.c_str(),
+	if (!m_be.exmdb.get_mbox_perm(maildir.c_str(),
 	    m_auth_info.username, &permission))
 		throw EWSError::AccessDenied(E3474);
 	if (permission & (frightsGromoxSendAs | frightsGromoxStoreOwner))
@@ -5202,7 +5107,7 @@ void EWSContext::validate_sendas_perms(const std::string &identity) const
  *
  * @param      content   Message about to be submitted
  */
-void EWSContext::validate_sendas_perms(const MESSAGE_CONTENT &content) const
+void context::validate_sendas_perms(const MESSAGE_CONTENT &content) const
 {
 	auto &pl = content.proplist;
 	auto addr = pl.get<const char>(PR_SENT_REPRESENTING_SMTP_ADDRESS);
@@ -5214,7 +5119,7 @@ void EWSContext::validate_sendas_perms(const MESSAGE_CONTENT &content) const
 			std::string repr;
 			auto err = cvt_entryid_to_smtpaddr(
 			           pl.get<const BINARY>(PR_SENT_REPRESENTING_ENTRYID),
-			           m_plugin.x500_org_name.c_str(),
+			           m_be.x500_org_name.c_str(),
 			           mysql_adaptor_userid_to_name, repr);
 			if (err == ecNullObject)
 				return;
@@ -5245,7 +5150,7 @@ void EWSContext::validate_sendas_perms(const MESSAGE_CONTENT &content) const
  *
  * @return     Properties to set
  */
-std::vector<TAGGED_PROPVAL> EWSContext::submitIdentity(const std::string &dir,
+std::vector<TAGGED_PROPVAL> context::submitIdentity(const std::string &dir,
     const TPROPVAL_ARRAY &props, std::vector<proptag_t> &drop) const
 {
 	auto user = m_auth_info.username;
@@ -5278,11 +5183,11 @@ std::vector<TAGGED_PROPVAL> EWSContext::submitIdentity(const std::string &dir,
 		/* Store owners act as the mailbox only in its own store */
 		uint32_t perm = 0;
 		if (maildir == dir &&
-		    m_plugin.exmdb.get_mbox_perm(maildir.c_str(), user, &perm) &&
+		    m_be.exmdb.get_mbox_perm(maildir.c_str(), user, &perm) &&
 		    (perm & frightsGromoxStoreOwner))
 			return true;
 		std::vector<std::string> list;
-		if (!m_plugin.exmdb.read_delegates(maildir.c_str(), 1, &list))
+		if (!m_be.exmdb.read_delegates(maildir.c_str(), 1, &list))
 			return false;
 		for (const auto &d : list)
 			if (strcasecmp(d.c_str(), user) == 0 ||
@@ -5345,7 +5250,7 @@ std::vector<TAGGED_PROPVAL> EWSContext::submitIdentity(const std::string &dir,
  * @param      dir       Home directory of the store submitting the mail
  * @param      content   Message to submit
  */
-void EWSContext::stampSubmitIdentity(const std::string &dir,
+void context::stampSubmitIdentity(const std::string &dir,
     MESSAGE_CONTENT &content) const
 {
 	std::vector<proptag_t> drop;
@@ -5359,12 +5264,13 @@ void EWSContext::stampSubmitIdentity(const std::string &dir,
 /**
  * @brief      Read delegate permissions from folder ACLs
  */
-tDelegatePermissions EWSContext::readDelegatePermissions(const std::string &dir, const std::string &username) const
+tDelegatePermissions context::readDelegatePermissions(const std::string &dir,
+    const std::string &username) const
 {
 	tDelegatePermissions dp;
 	for (const auto &m : delegFolderMap) {
 		uint32_t rights = 0;
-		if (!m_plugin.exmdb.get_folder_perm(dir.c_str(),
+		if (!m_be.exmdb.get_folder_perm(dir.c_str(),
 		    eid_t(1, m.fid), username.c_str(), &rights))
 			continue; /* ignore error */
 		dp.*(m.field) = rights_to_deleg_level(rights);
@@ -5381,7 +5287,7 @@ tDelegatePermissions EWSContext::readDelegatePermissions(const std::string &dir,
  *
  * @return    Folder specification
  */
-sFolderSpec EWSContext::resolveFolder(const tDistinguishedFolderId& fId) const
+sFolderSpec context::resolveFolder(const tDistinguishedFolderId &fId) const
 {
 	sFolderSpec folder = sFolderSpec(fId);
 	if (!folder.target)
@@ -5396,7 +5302,7 @@ sFolderSpec EWSContext::resolveFolder(const tDistinguishedFolderId& fId) const
  *
  * @return     Folder specification
  */
-sFolderSpec EWSContext::resolveFolder(const tFolderId& fId) const
+sFolderSpec context::resolveFolder(const tFolderId &fId) const
 {
 	assertIdType(fId.type, tFolderId::ID_FOLDER);
 	sFolderEntryId eid(fId.Id.data(), fId.Id.size());
@@ -5424,7 +5330,7 @@ sFolderSpec EWSContext::resolveFolder(const tFolderId& fId) const
  *
  * @return     Folder specification
  */
-sFolderSpec EWSContext::resolveFolder(const sFolderId& fId) const
+sFolderSpec context::resolveFolder(const sFolderId &fId) const
 {
 	return std::visit([this](const auto &f) { return resolveFolder(f); }, fId);
 }
@@ -5436,7 +5342,7 @@ sFolderSpec EWSContext::resolveFolder(const sFolderId& fId) const
  *
  * @return     Folder specification
  */
-sFolderSpec EWSContext::resolveFolder(const sMessageEntryId& eid) const
+sFolderSpec context::resolveFolder(const sMessageEntryId &eid) const
 {
 	sFolderSpec folderSpec;
 	folderSpec.location = eid.isPrivate()? sFolderSpec::PRIVATE : sFolderSpec::PUBLIC;
@@ -5468,7 +5374,7 @@ sFolderSpec EWSContext::resolveFolder(const sMessageEntryId& eid) const
  * @note       Only searches the default Contacts folder, not any user-created
  *             subfolders under it.
  */
-const BINARY *EWSContext::findContactPhoto(const std::string &dir,
+const BINARY *context::findContactPhoto(const std::string &dir,
     const std::string &email) const
 {
 	std::array<PROPERTY_NAME, 3> names = {NtEmailAddress1, NtEmailAddress2, NtEmailAddress3};
@@ -5494,17 +5400,17 @@ const BINARY *EWSContext::findContactPhoto(const std::string &dir,
 
 	uint32_t tableId = 0, rowCount = 0;
 	eid_t contactsFid(1, PRIVATE_FID_CONTACTS);
-	if (!m_plugin.exmdb.load_content_table(dir.c_str(), CP_ACP, contactsFid,
+	if (!m_be.exmdb.load_content_table(dir.c_str(), CP_ACP, contactsFid,
 	    nullptr, TABLE_FLAG_NONOTIFICATIONS, &restriction, nullptr, &tableId, &rowCount) ||
 	    rowCount == 0)
 		return nullptr;
 	auto cl_tbl = HX::make_scope_exit([&]() {
-		m_plugin.exmdb.unload_table(dir.c_str(), tableId);
+		m_be.exmdb.unload_table(dir.c_str(), tableId);
 	});
 
 	static constexpr proptag_t midTag = PidTagMid;
 	TARRAY_SET rows{};
-	if (!m_plugin.exmdb.query_table(dir.c_str(), nullptr, CP_ACP, tableId,
+	if (!m_be.exmdb.query_table(dir.c_str(), nullptr, CP_ACP, tableId,
 	    {&midTag, 1}, 0, 1, &rows) || rows.count == 0 || rows.pparray[0] == nullptr)
 		return nullptr;
 	auto mid = rows.pparray[0]->get<const eid_t>(PidTagMid);
@@ -5520,10 +5426,10 @@ const BINARY *EWSContext::findContactPhoto(const std::string &dir,
  * No access check is made. Returns a pointer to the photo's binary data, or
  * nullptr if the contact cannot be read or has no photo.
  */
-const BINARY *EWSContext::contact_photo(const std::string &dir, eid_t mid) const
+const BINARY *context::contact_photo(const std::string &dir, eid_t mid) const
 {
 	MESSAGE_CONTENT *content = nullptr;
-	if (!m_plugin.exmdb.read_message(dir.c_str(), nullptr, CP_ACP, mid, &content) ||
+	if (!m_be.exmdb.read_message(dir.c_str(), nullptr, CP_ACP, mid, &content) ||
 	    content == nullptr || content->children.pattachments == nullptr)
 		return nullptr;
 	for (const auto &att : *content->children.pattachments) {
@@ -5543,7 +5449,7 @@ static bool is_organizer(const TPROPVAL_ARRAY &rcpt)
 /**
  * @brief      Check whether an attendee row has an address to send to
  */
-bool EWSContext::addressable(const TPROPVAL_ARRAY &rcpt) const
+bool context::addressable(const TPROPVAL_ARRAY &rcpt) const
 {
 	auto a = rcptAddress(rcpt);
 	return a.find_first_not_of(" \t") != a.npos;
@@ -5554,7 +5460,7 @@ bool EWSContext::addressable(const TPROPVAL_ARRAY &rcpt) const
  *
  * The organizer row of a meeting does not count.
  */
-bool EWSContext::has_rcpt_address(const MESSAGE_CONTENT &content) const
+bool context::has_rcpt_address(const MESSAGE_CONTENT &content) const
 {
 	if (content.children.prcpts == nullptr)
 		return false;
@@ -5573,7 +5479,7 @@ bool EWSContext::has_rcpt_address(const MESSAGE_CONTENT &content) const
  * @param     dir      Home directory the message is associtated with
  * @param     msg      Message content
  */
-void EWSContext::send(const std::string &dir, uint64_t log_msg_id,
+void context::send(const std::string &dir, uint64_t log_msg_id,
     const MESSAGE_CONTENT &msg) const
 {
 	if (msg.children.prcpts == nullptr ||
@@ -5657,7 +5563,7 @@ void EWSContext::send(const std::string &dir, uint64_t log_msg_id,
 		return;
 	if (rcpts.empty())
 		throw EWSError::MissingRecipients(E3115);
-	auto err = cu_send_vmail(std::move(mail), m_plugin.smtp_url.c_str(),
+	auto err = cu_send_vmail(std::move(mail), m_be.smtp_url.c_str(),
 	           m_auth_info.username, rcpts);
 	if (err != ecSuccess)
 		throw DispatchError(E3117(err));
@@ -5713,7 +5619,7 @@ void EWSContext::send(const std::string &dir, uint64_t log_msg_id,
  * @param      basedate  Basedate of the occurrence
  * @param      msg       Copy of the master, modified in place
  */
-void EWSContext::toInstance(const std::string &dir, uint32_t basedate,
+void context::toInstance(const std::string &dir, uint32_t basedate,
     MESSAGE_CONTENT &msg) const
 {
 	const PROPERTY_NAME names[] = {
@@ -5891,11 +5797,11 @@ static std::array<TAGGED_PROPVAL, 3> cancel_subject(const TPROPVAL_ARRAY &props,
  * @param      cls       Message class to send
  * @param      saveCopy  Whether to keep a copy in Sent Items
  */
-void EWSContext::sendInstance(const std::string &dir,
+void context::sendInstance(const std::string &dir,
     const sFolderSpec &parent, uint64_t mid, const MESSAGE_CONTENT &master,
     uint32_t basedate, const char *cls, bool saveCopy) const
 {
-	auto &exmdb = m_plugin.exmdb;
+	auto &exmdb = m_be.exmdb;
 	message_content_ptr inst(master.dup());
 	if (!inst)
 		throw EWSError::NotEnoughMemory(E3492);
@@ -5909,7 +5815,7 @@ void EWSContext::sendInstance(const std::string &dir,
 	auto now = rop_util_current_nttime();
 	/* MS-OXOCAL v22.1 §3.1.5.4: the Meeting object keeps the new number */
 	uint32_t newseq = nextSequence(dir, parent, mid, true, now);
-	m_plugin.unloadMessageInstance(dir, mid);
+	m_be.unloadMessageInstance(dir, mid);
 	auto &props = inst->proplist;
 	if (props.set(PR_MESSAGE_CLASS, cls) != ecSuccess ||
 	    props.set(PR_CLIENT_SUBMIT_TIME, &now) != ecSuccess ||
@@ -5997,11 +5903,12 @@ static bool stamp_exceptions(MESSAGE_CONTENT &msg,
  * Reads the calendar item, stamps it as a cancellation, and
  * either saves a copy in Sent Items or sends directly.
  */
-void EWSContext::sendMeetingCancellation(const std::string &dir, const sMessageEntryId &meid,
+void context::sendMeetingCancellation(const std::string &dir,
+    const sMessageEntryId &meid,
     const sFolderSpec &parent, bool saveCopy,
     std::optional<uint32_t> basedate) const
 {
-	auto &exmdb = m_plugin.exmdb;
+	auto &exmdb = m_be.exmdb;
 	const char *username = effectiveUser(parent);
 	MESSAGE_CONTENT *cancelcontent = nullptr;
 	if (!exmdb.read_message(dir.c_str(), username, CP_ACP, meid.messageId(),
@@ -6122,7 +6029,7 @@ static const char *resp_subject_prefix(const char *cls, const char *lang)
  *
  * @return     Address, or an empty string if it cannot be resolved
  */
-std::string EWSContext::rcptAddress(const TPROPVAL_ARRAY &row) const
+std::string context::rcptAddress(const TPROPVAL_ARRAY &row) const
 {
 	tEmailAddressType addr(row);
 	try {
@@ -6145,11 +6052,11 @@ std::string EWSContext::rcptAddress(const TPROPVAL_ARRAY &row) const
  * @param      oldRcpts  Recipients of the meeting before the update
  * @param      saveCopy  Whether to keep a copy in Sent Items
  */
-void EWSContext::cancelRemovedAttendees(const std::string &dir,
+void context::cancelRemovedAttendees(const std::string &dir,
     const sFolderSpec &parent, uint64_t mid, const TARRAY_SET &oldRcpts,
     bool saveCopy) const
 {
-	auto &exmdb = m_plugin.exmdb;
+	auto &exmdb = m_be.exmdb;
 	MESSAGE_CONTENT *cur = nullptr;
 	if (!exmdb.read_message(dir.c_str(), effectiveUser(parent), CP_ACP,
 	    mid, &cur) || cur == nullptr)
@@ -6277,7 +6184,7 @@ void EWSContext::cancelRemovedAttendees(const std::string &dir,
  *
  * @return     Sequence number for the outgoing message
  */
-uint32_t EWSContext::nextSequence(const std::string &dir,
+uint32_t context::nextSequence(const std::string &dir,
     const sFolderSpec &parent, uint64_t mid, bool toAll,
     uint64_t critical) const
 {
@@ -6326,7 +6233,7 @@ uint32_t EWSContext::nextSequence(const std::string &dir,
  * @param      tag    Tag of PidLidAppointmentUnsendableRecipients
  * @param      rows   Recipient rows of the unsendable attendees
  */
-void EWSContext::setUnsendable(TPROPVAL_ARRAY &props, proptag_t tag,
+void context::setUnsendable(TPROPVAL_ARRAY &props, proptag_t tag,
     const std::vector<TPROPVAL_ARRAY *> &rows)
 {
 	props.erase(tag);
@@ -6374,7 +6281,7 @@ void EWSContext::setUnsendable(TPROPVAL_ARRAY &props, proptag_t tag,
  * @param      parent  Parent folder of the meeting
  * @param      mid     Message ID of the meeting
  */
-void EWSContext::markInvited(const std::string &dir,
+void context::markInvited(const std::string &dir,
     const sFolderSpec &parent, uint64_t mid) const try
 {
 	auto propid = getNamedPropId(dir, NtFInvited, true);
@@ -6404,11 +6311,11 @@ void EWSContext::markInvited(const std::string &dir,
  * @param      highlight PidLidChangeHighlight of the update
  * @param      full      Whether it is a full update
  */
-void EWSContext::sendMeetingUpdate(const std::string &dir,
+void context::sendMeetingUpdate(const std::string &dir,
     const sFolderSpec &parent, uint64_t mid, const TARRAY_SET *oldRcpts,
     bool saveCopy, uint32_t highlight, bool full) const
 {
-	auto &exmdb = m_plugin.exmdb;
+	auto &exmdb = m_be.exmdb;
 	MESSAGE_CONTENT *cur = nullptr;
 	if (!exmdb.read_message(dir.c_str(), effectiveUser(parent), CP_ACP,
 	    mid, &cur) || cur == nullptr)
@@ -6528,12 +6435,12 @@ void EWSContext::sendMeetingUpdate(const std::string &dir,
  * MS-OXOCAL v22.1 §3.1.4.7.3: the update is a meeting request for
  * the instance, which oxcical exports with RECURRENCE-ID.
  */
-void EWSContext::sendOccurrenceUpdate(const std::string &dir,
+void context::sendOccurrenceUpdate(const std::string &dir,
     const sMessageEntryId &meid, const sFolderSpec &parent, bool saveCopy,
     uint32_t basedate) const
 {
 	MESSAGE_CONTENT *content = nullptr;
-	if (!m_plugin.exmdb.read_message(dir.c_str(), effectiveUser(parent),
+	if (!m_be.exmdb.read_message(dir.c_str(), effectiveUser(parent),
 	    CP_ACP, meid.messageId(), &content) || content == nullptr)
 		throw EWSError::ItemNotFound(E3537);
 	auto cls = content->proplist.get<const char>(PR_MESSAGE_CLASS);
@@ -6559,7 +6466,7 @@ void EWSContext::sendOccurrenceUpdate(const std::string &dir,
  *
  * @return     false if no response was sent
  */
-bool EWSContext::sendMeetingResponse(const tItemId &responseRef,
+bool context::sendMeetingResponse(const tItemId &responseRef,
     MESSAGE_CONTENT &respItem, bool doSend) const
 {
 	std::optional<uint32_t> basedate;
@@ -6573,7 +6480,7 @@ bool EWSContext::sendMeetingResponse(const tItemId &responseRef,
 	std::string refDir = getDir(refFolder);
 	const char *refUser = effectiveUser(refFolder);
 	MESSAGE_CONTENT *reqContent = nullptr;
-	if (!plugin().exmdb.read_message(refDir.c_str(), refUser, CP_ACP,
+	if (!be().exmdb.read_message(refDir.c_str(), refUser, CP_ACP,
 	    refMid.messageId(), &reqContent) || reqContent == nullptr)
 		throw EWSError::ItemNotFound(E3143);
 	auto wantResp = reqContent->proplist.get<const uint8_t>(PR_RESPONSE_REQUESTED);
@@ -6630,7 +6537,7 @@ bool EWSContext::sendMeetingResponse(const tItemId &responseRef,
 		else if (content->proplist.set(tag, str) != ecSuccess)
 			throw EWSError::NotEnoughMemory(E3288);
 	}
-	auto now = EWSContext::construct<uint64_t>(rop_util_current_nttime());
+	auto now = context::construct<uint64_t>(rop_util_current_nttime());
 	content->proplist.set(PR_CLIENT_SUBMIT_TIME, now);
 	content->proplist.set(PR_MESSAGE_DELIVERY_TIME, now);
 	/*
@@ -6715,17 +6622,17 @@ static propid_t acceptlang_propid(const backend &plugin, const std::string &dir)
  * @param      dir     Store directory
  * @param      mid     Message ID
  */
-void EWSContext::notifyReadReceipt(const std::string &dir,
+void context::notifyReadReceipt(const std::string &dir,
     uint64_t mid) const try
 {
 	void *pval = nullptr;
-	if (!m_plugin.exmdb.get_message_property(dir.c_str(), nullptr,
+	if (!m_be.exmdb.get_message_property(dir.c_str(), nullptr,
 	    CP_ACP, mid, PR_READ_RECEIPT_REQUESTED, &pval))
 		return;
 	if (!pvb_enabled(pval))
 		return;
 	MESSAGE_CONTENT *pbrief = nullptr;
-	if (!m_plugin.exmdb.get_message_brief(dir.c_str(), CP_ACP,
+	if (!m_be.exmdb.get_message_brief(dir.c_str(), CP_ACP,
 	    mid, &pbrief) || pbrief == nullptr)
 		return;
 	auto str = pbrief->proplist.get<const char>(
@@ -6736,10 +6643,10 @@ void EWSContext::notifyReadReceipt(const std::string &dir,
 	vmime::shared_ptr<vmime::message> imail;
 	if (!exch_bouncer_make(mysql_adaptor_get_user_displayname,
 	    m_auth_info.username, *pbrief,
-	    PROP_TAG(PT_UNICODE, acceptlang_propid(m_plugin, dir)),
+	    PROP_TAG(PT_UNICODE, acceptlang_propid(m_be, dir)),
 	    "notify_read", imail))
 		return;
-	auto ret = cu_send_vmail(std::move(imail), m_plugin.smtp_url.c_str(),
+	auto ret = cu_send_vmail(std::move(imail), m_be.smtp_url.c_str(),
 	           m_auth_info.username, rcpt_list);
 	if (ret != ecSuccess)
 		mlog(LV_ERR, "[ews] read receipt send: %s", mapi_strerror(ret));
@@ -6749,7 +6656,7 @@ void EWSContext::notifyReadReceipt(const std::string &dir,
 	};
 	const TPROPVAL_ARRAY propvals = {std::size(propval_buff), deconst(propval_buff)};
 	PROBLEM_ARRAY problems;
-	if (!m_plugin.exmdb.set_message_properties(dir.c_str(), nullptr,
+	if (!m_be.exmdb.set_message_properties(dir.c_str(), nullptr,
 	    CP_ACP, mid, &propvals, &problems))
 		throw EWSError::ItemSave(E3592);
 } catch (const std::exception &e) {
@@ -6763,7 +6670,7 @@ void EWSContext::notifyReadReceipt(const std::string &dir,
  *
  * @param      refId   Item to suppress the read receipt for
  */
-void EWSContext::suppressReadReceipt(const tItemId &refId) const
+void context::suppressReadReceipt(const tItemId &refId) const
 {
 	assertIdType(refId.type, tItemId::ID_ITEM);
 	sMessageEntryId mid(refId.Id.data(), refId.Id.size());
@@ -6780,21 +6687,21 @@ void EWSContext::suppressReadReceipt(const tItemId &refId) const
 	};
 	const TPROPVAL_ARRAY propvals = {std::size(propval_buff), deconst(propval_buff)};
 	PROBLEM_ARRAY problems;
-	if (!m_plugin.exmdb.set_message_properties(dir.c_str(),
+	if (!m_be.exmdb.set_message_properties(dir.c_str(),
 	    effectiveUser(parent), CP_ACP, mid.messageId(), &propvals, &problems))
 		throw EWSError::ItemSave(E3409);
 	/* No new change number, so a cached instance cannot tell */
-	m_plugin.unloadMessageInstance(dir, mid.messageId());
+	m_be.unloadMessageInstance(dir, mid.messageId());
 }
 
 /**
  * @brief      Whether the item is the organizer's copy of the meeting
  */
-bool EWSContext::isOrganizer(const std::string &dir, uint64_t mid) const
+bool context::isOrganizer(const std::string &dir, uint64_t mid) const
 {
 	void *state = nullptr;
 	auto tag = PROP_TAG(PT_LONG, getNamedPropId(dir, NtAppointmentStateFlags, true));
-	if (!m_plugin.exmdb.get_message_property(dir.c_str(), nullptr, CP_ACP,
+	if (!m_be.exmdb.get_message_property(dir.c_str(), nullptr, CP_ACP,
 	    mid, tag, &state))
 		throw EWSError::ItemNotFound(E3389);
 	return state == nullptr ||
@@ -6807,7 +6714,7 @@ bool EWSContext::isOrganizer(const std::string &dir, uint64_t mid) const
  * @param      refId     Calendar item or occurrence to cancel
  * @param      saveCopy  Whether to keep a copy in Sent Items
  */
-void EWSContext::cancelCalendarItem(const tItemId &refId, bool saveCopy) const
+void context::cancelCalendarItem(const tItemId &refId, bool saveCopy) const
 {
 	if (refId.type != tItemId::ID_OCCURRENCE)
 		assertIdType(refId.type, tItemId::ID_ITEM);
@@ -6835,10 +6742,10 @@ void EWSContext::cancelCalendarItem(const tItemId &refId, bool saveCopy) const
 
 	sFolderSpec deleted = resolveFolder(tDistinguishedFolderId(Enum::deleteditems));
 	uint64_t new_mid = 0;
-	if (!m_plugin.exmdb.allocate_message_id(dir.c_str(), deleted.folderId, &new_mid))
+	if (!m_be.exmdb.allocate_message_id(dir.c_str(), deleted.folderId, &new_mid))
 		throw EWSError::MoveCopyFailed(E3425);
 	BOOL result = false;
-	if (!m_plugin.exmdb.movecopy_message(dir.c_str(), CP_ACP, meid.messageId(),
+	if (!m_be.exmdb.movecopy_message(dir.c_str(), CP_ACP, meid.messageId(),
 	    deleted.folderId, new_mid, TRUE, &result) || !result)
 		throw EWSError::CannotDeleteObject(E3471);
 }
@@ -6853,7 +6760,7 @@ void EWSContext::cancelCalendarItem(const tItemId &refId, bool saveCopy) const
  *
  * @return     BINARY objet containing serialize data
  */
-BINARY EWSContext::serialize(const XID& xid) const
+BINARY context::serialize(const XID &xid) const
 {
 	auto buff = alloc<char>(xid.size);
 	EXT_PUSH ext_push;
@@ -6864,21 +6771,6 @@ BINARY EWSContext::serialize(const XID& xid) const
 }
 
 /**
- * @brief      Add subscription to notification context
- *
- * @param      subscriptionId  Subscription to add
- *
- * @return     true if subscription was added, false on error (not found or no access)
- */
-bool EWSContext::streamEvents(const tSubscriptionId& subscriptionId) const
-{
-	if (!m_notify)
-		return false;
-	m_notify->nct_subs.emplace_back(subscriptionId);
-	return m_plugin.linkSubscription(subscriptionId, m_auth_info.username, m_ctx_id);
-}
-
-/**
  * @brief      Create MESSAGE_CONTENT from string
  *
  * @param     dir          Home directory of the associated store
@@ -6886,14 +6778,14 @@ bool EWSContext::streamEvents(const tSubscriptionId& subscriptionId) const
  *
  * @return    Pointer to new MESSAGE_CONTENT structure
  */
-message_content_ptr EWSContext::toContent(const std::string &dir,
+message_content_ptr context::toContent(const std::string &dir,
     std::string &mimeContent) const
 {
 	MAIL mail;
 	if (!mail.refonly_parse(mimeContent.data(), mimeContent.size()))
 		throw EWSError::ItemCorrupt(E3123);
 	oxcmail_converter cvt;
-	cvt.alloc = EWSContext::alloc;
+	cvt.alloc = context::alloc;
 	cvt.get_propids = [&](const PROPNAME_ARRAY *names, PROPID_ARRAY *ids) {
 	                  	*ids = getNamedPropIds(dir, *names, true);
 	                  	return TRUE;
@@ -6917,7 +6809,7 @@ message_content_ptr EWSContext::toContent(const std::string &dir,
  * @param      unsent      Whether the item is still unsent
  * @param      hasRequest  Whether the item has a flag request text
  */
-void EWSContext::writeFlag(const tFlagType &flag, sShape &shape,
+void context::writeFlag(const tFlagType &flag, sShape &shape,
     const char *subject, bool unsent, bool hasRequest)
 {
 	auto rm = [&](const PROPERTY_NAME &name) {
@@ -6997,7 +6889,7 @@ void EWSContext::writeFlag(const tFlagType &flag, sShape &shape,
  * @param      content  Message to add to
  * @param      file     Attachment to add
  */
-void EWSContext::addAttachment(MESSAGE_CONTENT &content,
+void context::addAttachment(MESSAGE_CONTENT &content,
     const tFileAttachment &file)
 {
 	if (content.children.pattachments == nullptr) {
@@ -7034,10 +6926,10 @@ void EWSContext::addAttachment(MESSAGE_CONTENT &content,
  *
  * @return Pointer to MESSAGE_CONTENT structure
  */
-message_content_ptr EWSContext::toContent(const std::string &dir,
+message_content_ptr context::toContent(const std::string &dir,
     const sFolderSpec &parent, sCreateItem &item, bool persist) const
 {
-	const auto& exmdb = m_plugin.exmdb;
+	const auto &exmdb = m_be.exmdb;
 	uint64_t messageId, changeNumber;
 	BINARY *ckey = nullptr, *pclbin = nullptr;
 
@@ -7085,7 +6977,7 @@ message_content_ptr EWSContext::toContent(const std::string &dir,
 	}
 
 	if (!shape.writes(PR_LAST_MODIFICATION_TIME))
-		shape.write(TAGGED_PROPVAL{PR_LAST_MODIFICATION_TIME, EWSContext::construct<uint64_t>(rop_util_current_nttime())});
+		shape.write(TAGGED_PROPVAL{PR_LAST_MODIFICATION_TIME, context::construct<uint64_t>(rop_util_current_nttime())});
 	if (persist) {
 		if (!shape.writes(PR_READ))
 			/* Unless specified otherwise, newly created items should be marked as read */
@@ -7119,7 +7011,7 @@ message_content_ptr EWSContext::toContent(const std::string &dir,
  *
  * @todo Map remaining fields
  */
-void EWSContext::toContent(const std::string &dir, tCalendarItem &item,
+void context::toContent(const std::string &dir, tCalendarItem &item,
     sShape &shape, message_content_ptr &content) const
 {
 	toContent(dir, static_cast<tItem&>(item), shape, content);
@@ -7398,9 +7290,9 @@ void EWSContext::toContent(const std::string &dir, tCalendarItem &item,
 		shape.write(NtRecurrenceType, TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(rectype)});
 		shape.write(NtAppointmentRecur, TAGGED_PROPVAL{PT_BINARY, construct<BINARY>(BINARY{tmp_bin.cb, {recurdata}})});
 		auto item_tz = lookup_tz_get_tzdef(item.timezoneId().c_str());
-		auto clipstart = EWSContext::construct<uint64_t>(clip_time(item_tz, apr.recur_pat.startdate));
+		auto clipstart = context::construct<uint64_t>(clip_time(item_tz, apr.recur_pat.startdate));
 		shape.write(NtClipStart, TAGGED_PROPVAL{PT_SYSTIME, clipstart});
-		auto clipend = EWSContext::construct<uint64_t>(clip_time(item_tz, apr.recur_pat.enddate));
+		auto clipend = context::construct<uint64_t>(clip_time(item_tz, apr.recur_pat.enddate));
 		shape.write(NtClipEnd, TAGGED_PROPVAL{PT_SYSTIME, clipend});
 	}
 	shape.write(NtRecurring, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint32_t>(isrecurring)});
@@ -7486,12 +7378,12 @@ void EWSContext::toContent(const std::string &dir, tCalendarItem &item,
 	}
 	// The named prop tags are not available in the shape at this point, so set
 	// values of them at the end.
-	auto start = EWSContext::construct<uint64_t>(rop_util_unix_to_nttime(startTime + startOffset * 60));
+	auto start = context::construct<uint64_t>(rop_util_unix_to_nttime(startTime + startOffset * 60));
 	shape.write(NtCommonStart, TAGGED_PROPVAL{PT_SYSTIME, start});
 	shape.write(NtAppointmentStartWhole, TAGGED_PROPVAL{PT_SYSTIME, start});
 	shape.write(TAGGED_PROPVAL{PR_START_DATE, start});
 	shape.write(NtReminderTime, TAGGED_PROPVAL{PT_SYSTIME, start});
-	auto end = EWSContext::construct<uint64_t>(rop_util_unix_to_nttime(endTime + endOffset * 60));
+	auto end = context::construct<uint64_t>(rop_util_unix_to_nttime(endTime + endOffset * 60));
 	shape.write(NtCommonEnd, TAGGED_PROPVAL{PT_SYSTIME, end});
 	shape.write(NtAppointmentEndWhole, TAGGED_PROPVAL{PT_SYSTIME, end});
 	shape.write(TAGGED_PROPVAL{PR_END_DATE, end});
@@ -7596,7 +7488,7 @@ void EWSContext::toContent(const std::string &dir, tCalendarItem &item,
  * @param      shape     Shape to store properties in
  * @param      content   Message content
  */
-void EWSContext::toContent(const std::string &dir, tContact &item,
+void context::toContent(const std::string &dir, tContact &item,
     sShape &shape, message_content_ptr &content) const
 {
 	toContent(dir, static_cast<tItem&>(item), shape, content);
@@ -7751,7 +7643,7 @@ void EWSContext::toContent(const std::string &dir, tContact &item,
  * @param      shape     Shape to store properties in
  * @param      content   Message content
  */
-void EWSContext::toContent(const std::string &dir, tTask &item, sShape &shape,
+void context::toContent(const std::string &dir, tTask &item, sShape &shape,
     message_content_ptr &content) const
 {
 	toContent(dir, static_cast<tItem &>(item), shape, content);
@@ -7810,7 +7702,7 @@ void EWSContext::toContent(const std::string &dir, tTask &item, sShape &shape,
  * @param      shape     Shape to store properties in
  * @param      content   Message content
  */
-void EWSContext::toContent(const std::string &dir, tItem &item, sShape &shape,
+void context::toContent(const std::string &dir, tItem &item, sShape &shape,
     message_content_ptr &content) const
 {
 	if (item.MimeContent)
@@ -7885,7 +7777,7 @@ void EWSContext::toContent(const std::string &dir, tItem &item, sShape &shape,
 	if (item.ReminderMinutesBeforeStart)
 		shape.write(NtReminderDelta, TAGGED_PROPVAL{PT_LONG, construct<int32_t>(*item.ReminderMinutesBeforeStart)});
 
-	auto now = EWSContext::construct<mapitime_t>(rop_util_current_nttime());
+	auto now = context::construct<mapitime_t>(rop_util_current_nttime());
 	shape.write(TAGGED_PROPVAL{PR_CREATION_TIME, now});
 	shape.write(TAGGED_PROPVAL{PR_LOCAL_COMMIT_TIME, now});
 
@@ -7896,7 +7788,8 @@ void EWSContext::toContent(const std::string &dir, tItem &item, sShape &shape,
 			shape.write(prop.ExtendedFieldURI.name(), prop.propval);
 }
 
-void EWSContext::rcpt_add_unique(TARRAY_SET *rcpts, tEmailAddressType rcpt, uint32_t type) const
+void context::rcpt_add_unique(TARRAY_SET *rcpts, tEmailAddressType rcpt,
+    uint32_t type) const
 {
 	/* Exchange drops a recipient without name and address */
 	if (rcpt.empty())
@@ -7942,7 +7835,7 @@ void EWSContext::rcpt_add_unique(TARRAY_SET *rcpts, tEmailAddressType rcpt, uint
  * @param      shape     Shape to store properties in
  * @param      content   Message content
  */
-void EWSContext::toContent(const std::string &dir, tMessage &item,
+void context::toContent(const std::string &dir, tMessage &item,
     sShape &shape, message_content_ptr &content) const
 {
 	auto &to = item.ToRecipients, &cc = item.CcRecipients, &bcc = item.BccRecipients;
@@ -8027,7 +7920,7 @@ void EWSContext::toContent(const std::string &dir, tMessage &item,
 	}
 }
 
-void EWSContext::toContent(const std::string &dir, tAcceptItem &item,
+void context::toContent(const std::string &dir, tAcceptItem &item,
     sShape &shape, message_content_ptr &content) const
 {
 	if (!item.ItemClass)
@@ -8035,7 +7928,7 @@ void EWSContext::toContent(const std::string &dir, tAcceptItem &item,
 	toContent(dir, static_cast<tMessage &>(item), shape, content);
 }
 
-void EWSContext::toContent(const std::string &dir, tTentativelyAcceptItem &item,
+void context::toContent(const std::string &dir, tTentativelyAcceptItem &item,
     sShape &shape, message_content_ptr &content) const
 {
 	if (!item.ItemClass)
@@ -8043,7 +7936,7 @@ void EWSContext::toContent(const std::string &dir, tTentativelyAcceptItem &item,
 	toContent(dir, static_cast<tMessage &>(item), shape, content);
 }
 
-void EWSContext::toContent(const std::string &dir, tDeclineItem &item,
+void context::toContent(const std::string &dir, tDeclineItem &item,
     sShape &shape, message_content_ptr &content) const
 {
 	if (!item.ItemClass)
@@ -8056,7 +7949,7 @@ void EWSContext::toContent(const std::string &dir, tDeclineItem &item,
  * the comment on tReplyToItem explains. Whatever the message leaves out is
  * taken from the item referred to.
  */
-void EWSContext::toContent(const std::string &dir, tReplyToItem &item,
+void context::toContent(const std::string &dir, tReplyToItem &item,
     sShape &shape, message_content_ptr &content) const
 {
 	toContent(dir, item.Message, shape, content);
@@ -8064,7 +7957,7 @@ void EWSContext::toContent(const std::string &dir, tReplyToItem &item,
 		item.NewBodyContent, !item.Nested, shape, content);
 }
 
-void EWSContext::toContent(const std::string &dir, tReplyAllToItem &item,
+void context::toContent(const std::string &dir, tReplyAllToItem &item,
     sShape &shape, message_content_ptr &content) const
 {
 	toContent(dir, item.Message, shape, content);
@@ -8072,7 +7965,7 @@ void EWSContext::toContent(const std::string &dir, tReplyAllToItem &item,
 		item.NewBodyContent, !item.Nested, shape, content);
 }
 
-void EWSContext::toContent(const std::string &dir, tForwardItem &item,
+void context::toContent(const std::string &dir, tForwardItem &item,
     sShape &shape, message_content_ptr &content) const
 {
 	toContent(dir, item.Message, shape, content);
@@ -8164,7 +8057,7 @@ static std::string smart_body(const tBody &nb, const MESSAGE_CONTENT &ref,
  * @param      shape    Shape of the response
  * @param      content  Content of the response
  */
-void EWSContext::smartResponse(const tItemId &refId, smart_type type,
+void context::smartResponse(const tItemId &refId, smart_type type,
     const std::optional<tBody> &newBody, bool merge, sShape &shape,
     message_content_ptr &content) const
 {
@@ -8177,7 +8070,7 @@ void EWSContext::smartResponse(const tItemId &refId, smart_type type,
 		throw EWSError::AccessDenied(E3515);
 	auto owner = effectiveUser(folder);
 	MESSAGE_CONTENT *ref = nullptr;
-	if (!m_plugin.exmdb.read_message(dir.c_str(), owner, CP_ACP,
+	if (!m_be.exmdb.read_message(dir.c_str(), owner, CP_ACP,
 	    mid.messageId(), &ref) || ref == nullptr)
 		throw EWSError::ItemNotFound(E3516);
 	const auto &props = ref->proplist;
@@ -8278,7 +8171,7 @@ void EWSContext::smartResponse(const tItemId &refId, smart_type type,
  * @param      dir       Home directory of user or domain
  * @param      folder    Folder to update
  */
-void EWSContext::updated(const std::string& dir, const sFolderSpec& folder) const
+void context::updated(const std::string &dir, const sFolderSpec &folder) const
 {
 	if (!folder.target)
 		throw DispatchError(E3172);
@@ -8287,7 +8180,7 @@ void EWSContext::updated(const std::string& dir, const sFolderSpec& folder) cons
 	if (pclData && !pclOld.deserialize(pclData))
 		throw DispatchError(E3170);
 	uint64_t changeNum;
-	if (!m_plugin.exmdb.allocate_cn(dir.c_str(), &changeNum))
+	if (!m_be.exmdb.allocate_cn(dir.c_str(), &changeNum))
 		throw DispatchError(E3171);
 	bool isPublic = folder.location == folder.PUBLIC;
 	uint32_t accountId = getAccountId(*folder.target, isPublic);
@@ -8303,7 +8196,7 @@ void EWSContext::updated(const std::string& dir, const sFolderSpec& folder) cons
 		                      {PR_LAST_MODIFICATION_TIME, &now}};
 	TPROPVAL_ARRAY proplist{std::size(props), props};
 	PROBLEM_ARRAY problems;
-	if (!m_plugin.exmdb.set_folder_properties(dir.c_str(), CP_ACP,
+	if (!m_be.exmdb.set_folder_properties(dir.c_str(), CP_ACP,
 	    folder.folderId, &proplist, &problems) || problems.count)
 		throw EWSError::FolderSave(E3173);
 }
@@ -8318,14 +8211,14 @@ void EWSContext::updated(const std::string& dir, const sFolderSpec& folder) cons
  *
  * @return     Subscription ID
  */
-tSubscriptionId EWSContext::subscribe(const std::vector<sFolderId> &folderIds,
+tSubscriptionId context::subscribe(const std::vector<sFolderId> &folderIds,
     uint16_t eventMask, bool all, time_duration timeout) const
 {
 	tSubscriptionId subscriptionId(timeout);
-	auto mgr = m_plugin.make_submgr(subscriptionId, m_auth_info.username);
+	auto mgr = m_be.make_submgr(subscriptionId, m_auth_info.username);
 	if (folderIds.empty()) {
 		mgr->mailboxInfo = getMailboxInfo(m_auth_info.maildir, false);
-		mgr->inner_subs.emplace_back(m_plugin.subscribe(m_auth_info.maildir,
+		mgr->inner_subs.emplace_back(m_be.subscribe(m_auth_info.maildir,
 			eventMask, true, eid_t(1, PRIVATE_FID_IPMSUBTREE),
 			subscriptionId.tsub_rawkey));
 		return subscriptionId;
@@ -8347,9 +8240,9 @@ tSubscriptionId EWSContext::subscribe(const std::vector<sFolderId> &folderIds,
 			continue; // TODO: proper error handling
 		mgr->folders.emplace(eid_t(folderspec.folderId).gcv());
 	}
-	/* Filtered in EWSPlugin::event */
+	/* Filtered in backend::event */
 	if (!mgr->folders.empty())
-		mgr->inner_subs.emplace_back(m_plugin.subscribe(maildir,
+		mgr->inner_subs.emplace_back(m_be.subscribe(maildir,
 			eventMask, true, 0, subscriptionId.tsub_rawkey));
 	return subscriptionId;
 }
@@ -8361,7 +8254,7 @@ tSubscriptionId EWSContext::subscribe(const std::vector<sFolderId> &folderIds,
  *
  * @return     Subscription ID
  */
-tSubscriptionId EWSContext::subscribe(const tPullSubscriptionRequest &req) const
+tSubscriptionId context::subscribe(const tPullSubscriptionRequest &req) const
 {
 	bool all = req.SubscribeToAllFolders && *req.SubscribeToAllFolders;
 	if (all && req.FolderIds)
@@ -8377,7 +8270,7 @@ tSubscriptionId EWSContext::subscribe(const tPullSubscriptionRequest &req) const
  *
  * @return     Subscription ID
  */
-tSubscriptionId EWSContext::subscribe(const tPushSubscriptionRequest& req) const
+tSubscriptionId context::subscribe(const tPushSubscriptionRequest& req) const
 {
 	bool all = req.SubscribeToAllFolders && *req.SubscribeToAllFolders;
 	if (all && req.FolderIds)
@@ -8393,13 +8286,13 @@ tSubscriptionId EWSContext::subscribe(const tPushSubscriptionRequest& req) const
  *
  * @return     Subscription ID
  */
-tSubscriptionId EWSContext::subscribe(const tStreamingSubscriptionRequest& req) const
+tSubscriptionId context::subscribe(const tStreamingSubscriptionRequest &req) const
 {
 	bool all = req.SubscribeToAllFolders && *req.SubscribeToAllFolders;
 	if (all && req.FolderIds)
 		throw EWSError::InvalidSubscriptionRequest(E3383);
 	return subscribe(req.FolderIds ? *req.FolderIds : std::vector<sFolderId>(),
-	       req.eventMask(), all, m_plugin.streaming_subscription_timeout);
+	       req.eventMask(), all, m_be.streaming_subscription_timeout);
 }
 
 /**
@@ -8407,9 +8300,9 @@ tSubscriptionId EWSContext::subscribe(const tStreamingSubscriptionRequest& req) 
  *
  * @param subscriptionId   Subscription to remove
  */
-bool EWSContext::unsubscribe(const Structures::tSubscriptionId& subscriptionId) const
+bool context::unsubscribe(const Structures::tSubscriptionId &subscriptionId) const
 {
-	return m_plugin.unsubscribe(subscriptionId.tsub_rawkey, m_auth_info.username);
+	return m_be.unsubscribe(subscriptionId.tsub_rawkey, m_auth_info.username);
 }
 
 /**
@@ -8439,7 +8332,7 @@ template<typename T> static const T *currentValue(const sShape &shape,
  * @param      mid    Message ID
  * @param      shape  Shape with the pending writes
  */
-void EWSContext::updateReminder(const std::string &dir, uint64_t mid, sShape &shape) const
+void context::updateReminder(const std::string &dir, uint64_t mid, sShape &shape) const
 {
 	auto tagSet = shape.tag(NtReminderSet), tagDelta = shape.tag(NtReminderDelta);
 	auto tagTime = shape.tag(NtReminderTime), tagStart = shape.tag(NtCommonStart);
@@ -8507,10 +8400,11 @@ void EWSContext::updateReminder(const std::string &dir, uint64_t mid, sShape &sh
  * @param      username  Account name of the user updating the message
  * @param      mid       Message ID
  */
-void EWSContext::updated(const std::string& dir, const sMessageEntryId& mid, sShape& shape) const
+void context::updated(const std::string &dir, const sMessageEntryId &mid,
+    sShape &shape) const
 {
 	uint64_t changeNum;
-	if (!m_plugin.exmdb.allocate_cn(dir.c_str(), &changeNum))
+	if (!m_be.exmdb.allocate_cn(dir.c_str(), &changeNum))
 		throw DispatchError(E3084);
 	uint64_t localCommitTime = rop_util_current_nttime();
 	shape.write(TAGGED_PROPVAL{PR_LOCAL_COMMIT_TIME, construct<mapitime_t>(localCommitTime)});
@@ -8528,7 +8422,7 @@ void EWSContext::updated(const std::string& dir, const sMessageEntryId& mid, sSh
 	EXT_PUSH wAbEid;
 	std::string essdn;
 	auto err = cvt_username_to_essdn(m_auth_info.username,
-	           m_plugin.x500_org_name.c_str(), mysql_adaptor_get_user_ids,
+	           m_be.x500_org_name.c_str(), mysql_adaptor_get_user_ids,
 	           mysql_adaptor_get_domain_ids, essdn);
 	if (err != ecSuccess)
 		throw DispatchError(E3384);
@@ -8566,7 +8460,7 @@ void EWSContext::updated(const std::string& dir, const sMessageEntryId& mid, sSh
  * @param      mid       Message ID
  * @param      shape     Shape to add the tags to
  */
-void EWSContext::updated(const std::string &dir, uint64_t mid, sShape &shape) const
+void context::updated(const std::string &dir, uint64_t mid, sShape &shape) const
 {
 	updated(dir, sMessageEntryId(getItemEntryId(dir, mid)), shape);
 }
@@ -8581,7 +8475,7 @@ void EWSContext::updated(const std::string &dir, uint64_t mid, sShape &shape) co
  *
  * @return     false if exmdb could not write the properties
  */
-bool EWSContext::setItemProps(const std::string &dir, const char *username,
+bool context::setItemProps(const std::string &dir, const char *username,
     uint64_t mid, const TPROPVAL_ARRAY &props) const
 {
 	sShape shape;
@@ -8590,7 +8484,7 @@ bool EWSContext::setItemProps(const std::string &dir, const char *username,
 	updated(dir, mid, shape);
 	const auto all = shape.write();
 	PROBLEM_ARRAY problems;
-	return m_plugin.exmdb.set_message_properties(dir.c_str(), username,
+	return m_be.exmdb.set_message_properties(dir.c_str(), username,
 	       CP_ACP, mid, &all, &problems);
 }
 
@@ -8598,7 +8492,8 @@ bool EWSContext::setItemProps(const std::string &dir, const char *username,
 /**
  * @brief      Write delegate permissions to folder ACLs
  */
-bool EWSContext::writeDelegatePermissions(const std::string &dir, const std::string &username,
+bool context::writeDelegatePermissions(const std::string &dir,
+    const std::string &username,
     const tDelegatePermissions &dp) const
 {
 	std::string dispname;
@@ -8610,14 +8505,14 @@ bool EWSContext::writeDelegatePermissions(const std::string &dir, const std::str
 		if (!level)
 			continue;
 		uint32_t rights = deleg_level_to_rights(*level);
-		PERMISSION_DATA perm = {ROW_ADD, TPROPVAL_ARRAY{0, EWSContext::alloc<TAGGED_PROPVAL>(4)}};
+		PERMISSION_DATA perm = {ROW_ADD, TPROPVAL_ARRAY{0, context::alloc<TAGGED_PROPVAL>(4)}};
 		uint16_t &count = perm.propvals.count;
-		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_RIGHTS, EWSContext::construct<uint32_t>(rights)};
-		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_SMTP_ADDRESS, EWSContext::cpystr(username)};
+		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_RIGHTS, context::construct<uint32_t>(rights)};
+		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_SMTP_ADDRESS, context::cpystr(username)};
 		if (!dispname.empty())
-			perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_NAME, EWSContext::cpystr(dispname)};
+			perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_NAME, context::cpystr(dispname)};
 		uint64_t fid = eid_t(1, m.fid);
-		if (m_plugin.exmdb.update_folder_permission(dir.c_str(),
+		if (m_be.exmdb.update_folder_permission(dir.c_str(),
 		    fid, 0, 1, &perm))
 			changed = true;
 	}
@@ -8696,10 +8591,10 @@ bool editDelegateList(DelegateList &list, const std::string &username,
 	if (!mysql_adaptor_get_user_displayname(username.c_str(), dispname) ||
 	    dispname.empty())
 		dispname = username;
-	auto buf = EWSContext::alloc<char>(eid.size());
+	auto buf = context::alloc<char>(eid.size());
 	memcpy(buf, eid.data(), eid.size());
 	list.eids.emplace_back(BINARY{static_cast<uint32_t>(eid.size()), {buf}});
-	list.names.emplace_back(EWSContext::cpystr(dispname));
+	list.names.emplace_back(context::cpystr(dispname));
 	list.flags.emplace_back(viewPrivate.value_or(false));
 	return true;
 }
@@ -8714,10 +8609,10 @@ bool editDelegateList(DelegateList &list, const std::string &username,
  *
  * @return     Returns @refMid if it exists, else the first one found
  */
-std::optional<uint64_t> EWSContext::findDelegateMessage(const std::string &dir,
+std::optional<uint64_t> context::findDelegateMessage(const std::string &dir,
     std::optional<uint64_t> refMid) const
 {
-	const auto &exmdb = m_plugin.exmdb;
+	const auto &exmdb = m_be.exmdb;
 	uint32_t tableId = 0, rowCount = 0;
 	if (!exmdb.load_content_table(dir.c_str(), CP_ACP,
 	    eid_t(1, PRIVATE_FID_LOCAL_FREEBUSY), nullptr,
@@ -8754,7 +8649,7 @@ std::optional<uint64_t> EWSContext::findDelegateMessage(const std::string &dir,
  * @param      fbEids  Current PidTagFreeBusyEntryIds of the inbox
  * @param      mid     LocalFreebusy message
  */
-void EWSContext::stampDelegateMessage(const std::string &dir,
+void context::stampDelegateMessage(const std::string &dir,
     const BINARY_ARRAY *fbEids, uint64_t mid) const
 {
 	std::vector<BINARY> fb;
@@ -8772,7 +8667,7 @@ void EWSContext::stampDelegateMessage(const std::string &dir,
 	for (eid_t f : {eid_t(1, PRIVATE_FID_ROOT), eid_t(1, PRIVATE_FID_INBOX)}) {
 		PROBLEM_ARRAY problems;
 		updated(dir, sFolderSpec(m_auth_info.username, f));
-		if (!m_plugin.exmdb.set_folder_properties(dir.c_str(), CP_ACP, f,
+		if (!m_be.exmdb.set_folder_properties(dir.c_str(), CP_ACP, f,
 		    &fbProps, &problems) || problems.count > 0)
 			throw EWSError::InternalServerError(E3524);
 	}
@@ -8789,11 +8684,11 @@ void EWSContext::stampDelegateMessage(const std::string &dir,
  * @param      viewPrivate  New ShowPrivate flag, none keeps the current one
  * @param      remove       Remove the delegate instead
  */
-void EWSContext::writeDelegateFlags(const std::string &dir,
+void context::writeDelegateFlags(const std::string &dir,
     const std::string &username, std::optional<bool> viewPrivate,
     bool remove) const
 {
-	const auto &exmdb = m_plugin.exmdb;
+	const auto &exmdb = m_be.exmdb;
 	/* Clients open the message named in PidTagFreeBusyEntryIds[1] */
 	static constexpr proptag_t fbTag[] = {PR_FREEBUSY_ENTRYIDS};
 	auto inboxProps = getFolderProps(dir, eid_t(1, PRIVATE_FID_INBOX), fbTag);
@@ -8811,7 +8706,7 @@ void EWSContext::writeDelegateFlags(const std::string &dir,
 	DelegateList list;
 	if (mid)
 		list = readDelegateList(getItemProps(dir, *mid, tags));
-	if (!editDelegateList(list, username, m_plugin.x500_org_name.c_str(),
+	if (!editDelegateList(list, username, m_be.x500_org_name.c_str(),
 	    viewPrivate, remove))
 		return;
 
@@ -8867,12 +8762,13 @@ void EWSContext::writeDelegateFlags(const std::string &dir,
  * @param      fid     Folder Id to set permissions on
  * @param      perms   Permission data to write
  */
-void EWSContext::writePermissions(const std::string& dir, uint64_t fid, const std::vector<PERMISSION_DATA>& perms) const
+void context::writePermissions(const std::string &dir, uint64_t fid,
+    const std::vector<PERMISSION_DATA> &perms) const
 {
 		size_t memberCount = perms.size();
 		if (memberCount > UINT16_MAX)
 			throw InputError(E3285);
-		const auto& exmdb = m_plugin.exmdb;
+		const auto &exmdb = m_be.exmdb;
 		if (!exmdb.empty_folder_permission(dir.c_str(), fid))
 			throw EWSError::FolderSave(E3286);
 		if (!exmdb.update_folder_permission(dir.c_str(), fid, false,
@@ -8888,7 +8784,7 @@ void EWSContext::writePermissions(const std::string& dir, uint64_t fid, const st
  *
  * @return     true if entry id is consistent, false otherwise (and throwOnError is false)
  */
-void EWSContext::validate(const std::string& dir, const sMessageEntryId& meid) const
+void context::validate(const std::string &dir, const sMessageEntryId &meid) const
 {
 	const uint64_t* parentFid = nullptr;
 	try {
@@ -8909,7 +8805,7 @@ void EWSContext::validate(const std::string& dir, const sMessageEntryId& meid) c
  *
  * @throw     EWSError   Exception with details
  */
-void EWSContext::assertIdType(tBaseItemId::IdType have, tBaseItemId::IdType wanted)
+void context::assertIdType(tBaseItemId::IdType have, tBaseItemId::IdType wanted)
 {
 	using IdType = tBaseItemId::IdType;
 	if (have == wanted)
@@ -8932,7 +8828,8 @@ void EWSContext::assertIdType(tBaseItemId::IdType have, tBaseItemId::IdType want
  *
  * @todo      Add more exceptions for better differentiation
  */
-void EWSContext::ext_error(pack_result code, const char* msg, const char* responseCode)
+void context::ext_error(pack_result code, const char *msg,
+    const char *responseCode)
 {
 	switch (code) {
 	case pack_result::ok: return;
