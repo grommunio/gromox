@@ -28,6 +28,7 @@
 #include "exceptions.hpp"
 #include "hash.hpp"
 #include "requests.hpp"
+#include "soaperror.hpp"
 #include "soaputil.hpp"
 
 DECLARE_HPM_API(gromox::EWS, );

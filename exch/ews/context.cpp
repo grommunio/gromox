@@ -31,7 +31,6 @@
 #include <gromox/usercvt.hpp>
 #include <gromox/textmaps.hpp>
 #include <gromox/util.hpp>
-#include "exceptions.hpp"
 #include "ews.hpp"
 #include "exceptions.hpp"
 #include "requests.hpp"

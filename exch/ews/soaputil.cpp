@@ -5,8 +5,7 @@
 #include <stdexcept>
 #include <string>
 #include <gromox/defs.h>
-
-#include "exceptions.hpp"
+#include "soaperror.hpp"
 #include "soaputil.hpp"
 
 using std::string;
