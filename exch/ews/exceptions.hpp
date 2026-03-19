@@ -11,21 +11,21 @@ namespace gromox::EWS::Exceptions {
 /**
  * @brief      Base class for EWS request errors
  */
-class InputError : public std::runtime_error {
+class GX_EXPORT InputError : public std::runtime_error {
 	using std::runtime_error::runtime_error;
 };
 
 /**
  * @brief      Deserialization of request data failed
  */
-class DeserializationError : public InputError {
+class GX_EXPORT DeserializationError : public InputError {
 	using InputError::InputError;
 };
 
 /**
  * @brief      Generic error during request processing
  */
-class DispatchError : public std::runtime_error {
+class GX_EXPORT DispatchError : public std::runtime_error {
 	using std::runtime_error::runtime_error;
 };
 
@@ -38,7 +38,7 @@ class DispatchError : public std::runtime_error {
  * EWSErrors should be converted into error response messages instead of a
  * SOAP client or server error.
  */
-class EWSError : public DispatchError {
+class GX_EXPORT EWSError : public DispatchError {
 	public:
 	EWSError(const char*, const std::string&);
 
@@ -119,14 +119,14 @@ class EWSError : public DispatchError {
  *
  * Provides an easily searchable marker.
  */
-class NotImplementedError : public std::runtime_error {
+class GX_EXPORT NotImplementedError : public std::runtime_error {
 	using std::runtime_error::runtime_error;
 };
 
 /**
  * @brief      An invalid value was assigned to an StrEnum
  */
-class EnumError : public std::runtime_error {
+class GX_EXPORT EnumError : public std::runtime_error {
 	using std::runtime_error::runtime_error;
 };
 

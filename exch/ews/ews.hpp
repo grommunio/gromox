@@ -28,7 +28,7 @@ struct DB_NOTIFY;
 
 namespace gromox::EWS::detail {
 
-struct AttachmentInstanceKey {
+struct GX_EXPORT AttachmentInstanceKey {
 	std::string dir;
 	uint64_t mid;
 	uint32_t aid;
@@ -37,7 +37,7 @@ struct AttachmentInstanceKey {
 	{return mid == o.mid && aid == o.aid && dir == o.dir;}
 };
 
-struct MessageInstanceKey {
+struct GX_EXPORT MessageInstanceKey {
 	std::string dir;
 	uint64_t mid;
 
@@ -48,7 +48,7 @@ struct MessageInstanceKey {
 using ExmdbSubscriptionKey = std::pair<std::string, uint32_t>;
 using ContextKey = int;
 
-struct EmbeddedInstanceKey {
+struct GX_EXPORT EmbeddedInstanceKey {
 	std::string dir;
 	uint32_t aid;
 
@@ -56,29 +56,29 @@ struct EmbeddedInstanceKey {
 	{ return aid == o.aid && dir == o.dir; }
 };
 
-extern void *stack_alloc(size_t);
+extern GX_EXPORT void *stack_alloc(size_t);
 
 } // namespace gromox::EWS::detail
 
-template<> struct std::hash<gromox::EWS::detail::AttachmentInstanceKey> {
+template<> struct GX_EXPORT std::hash<gromox::EWS::detail::AttachmentInstanceKey> {
 	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::AttachmentInstanceKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
-template<> struct std::hash<gromox::EWS::detail::ExmdbSubscriptionKey> {
+template<> struct GX_EXPORT std::hash<gromox::EWS::detail::ExmdbSubscriptionKey> {
 	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::ExmdbSubscriptionKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
-template<> struct std::hash<gromox::EWS::detail::MessageInstanceKey> {
+template<> struct GX_EXPORT std::hash<gromox::EWS::detail::MessageInstanceKey> {
 	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::MessageInstanceKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
-template<> struct std::hash<gromox::EWS::detail::EmbeddedInstanceKey> {
+template<> struct GX_EXPORT std::hash<gromox::EWS::detail::EmbeddedInstanceKey> {
 	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::EmbeddedInstanceKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
 namespace gromox::EWS {
 
-extern void link_api(const dlfuncs &);
+extern GX_EXPORT void link_api(const dlfuncs &);
 
 /**
  * Mailbox backend of one front end
@@ -105,16 +105,16 @@ extern void link_api(const dlfuncs &);
  * Holds the exmdb function table, the instance cache, the subscription
  * bookkeeping and the tunables.
  */
-class backend {
+class GX_EXPORT backend {
 	public:
-	struct no_services_t {};
+	struct GX_EXPORT no_services_t {};
 
 	explicit backend(const char *tag);
 	backend(const char *tag, no_services_t);
 	virtual ~backend();
 	NOMOVE(backend);
 
-	struct _exmdb {
+	struct GX_EXPORT _exmdb {
 		explicit _exmdb(const char *tag);
 		explicit _exmdb(no_services_t) {}
 
@@ -129,7 +129,7 @@ class backend {
 		void (*register_proc)(void *) = nullptr;
 	} exmdb;
 
-	struct ExmdbInstance {
+	struct GX_EXPORT ExmdbInstance {
 		const backend &plugin; ///< Backend used to release the instance
 		std::string dir; ///< Home directory of domain or user
 		uint32_t instanceId; ///< Instance ID
@@ -146,7 +146,7 @@ class backend {
 	/**
 	 * @brief      Subscription management struct
 	 */
-	struct SubManager {
+	struct GX_EXPORT SubManager {
 		SubManager(const char *, const backend &);
 		~SubManager();
 		NOMOVE(SubManager);
@@ -204,7 +204,7 @@ class backend {
 	private:
 	template<typename T> using sptr = std::shared_ptr<T>;
 
-	struct WakeupNotify {
+	struct GX_EXPORT WakeupNotify {
 		inline WakeupNotify(const backend &b, detail::ContextKey id) : be(b), ctx_id(id) {}
 		const backend &be;
 		detail::ContextKey ctx_id;
@@ -226,7 +226,7 @@ class backend {
 	 * Once stored, only copies of the stored elements can be retrieved to avoid
 	 * asynchronous destruction during access (use std::shared_ptr).
 	 */
-	class ObjectCache {
+	class GX_EXPORT ObjectCache {
 		private:
 		mutable std::mutex objectLock; ///< Mutex to protect object map
 		using Container = std::pair<gromox::time_point, CacheObj>;

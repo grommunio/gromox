@@ -23,14 +23,14 @@ namespace gromox::EWS {
 /**
  * @brief      User a context works for
  */
-struct identity {
+struct GX_EXPORT identity {
 	const char *username = nullptr, *maildir = nullptr, *lang = nullptr;
 };
 
 /**
  * @brief      Request settings of a context
  */
-struct context_opts {
+struct GX_EXPORT context_opts {
 	std::string culture; ///< Language for server text, empty for the language of the user
 	std::optional<Structures::sRecurrenceFrame> recurrence_frame; ///< Time zone of recurrences the caller passes
 	std::optional<Structures::tSerializableTimeZone> tz_context; ///< Time zone the caller asks for
@@ -43,7 +43,7 @@ struct context_opts {
  * @m_act_user:    Buffer to hold the username set by act_as
  * @m_act_maildir: Buffer to hold the maildir set by act_as
  */
-class context {
+class GX_EXPORT context {
 	public:
 	context(detail::ContextKey, const identity &, const backend &, context_opts = {});
 	NOMOVE(context);
@@ -201,7 +201,7 @@ class context {
 	void sendInstance(const std::string &, const Structures::sFolderSpec &, uint64_t, const MESSAGE_CONTENT &, uint32_t, const char *, bool) const;
 
 	/* State shared by the occurrences of one recurring series */
-	struct sOccurrenceSeries {
+	struct GX_EXPORT sOccurrenceSeries {
 		struct exc_slot {
 			uint64_t replace_time; /* PidLidExceptionReplaceTime */
 			std::shared_ptr<backend::ExmdbInstance> inst;
@@ -336,7 +336,8 @@ inline T *context::construct(Args &&...args)
 	return new(alloc<T>()) T(std::forward<Args>(args)...);
 }
 
-extern bool isTrulyDeleted(const APPOINTMENT_RECUR_PAT &, uint32_t);
-extern uint32_t nthOccurrenceDate(const APPOINTMENT_RECUR_PAT &, uint32_t, bool = false);
-extern uint32_t lastOccurrenceDate(const APPOINTMENT_RECUR_PAT &);
+extern GX_EXPORT bool isTrulyDeleted(const APPOINTMENT_RECUR_PAT &, uint32_t);
+extern GX_EXPORT uint32_t nthOccurrenceDate(const APPOINTMENT_RECUR_PAT &, uint32_t, bool = false);
+extern GX_EXPORT uint32_t lastOccurrenceDate(const APPOINTMENT_RECUR_PAT &);
+
 }

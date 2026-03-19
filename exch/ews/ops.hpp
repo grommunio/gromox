@@ -22,7 +22,7 @@ using sMoveCopyItemResponse = std::variant<Structures::mCopyItemResponse, Struct
 using res_builder  = RESTRICTION *(*)(void *arg, const Structures::sGetNameId &, const Structures::sGetEssdn &);
 using sort_builder = SORTORDER_SET *(*)(void *arg, const Structures::sGetNameId &);
 
-struct find_query {
+struct GX_EXPORT find_query {
 	Structures::sFolderSpec folder;
 	/* 0, TABLE_FLAG_ASSOCIATED or TABLE_FLAG_CONVERSATIONMEMBERS */
 	uint8_t table_flags = 0;
@@ -38,13 +38,13 @@ struct find_query {
 	uint32_t offset = 0, limit = 0;
 };
 
-struct find_result {
+struct GX_EXPORT find_result {
 	std::vector<Structures::sItem> items;
 	uint32_t total = 0;
 	bool last = true;
 };
 
-struct folder_query {
+struct GX_EXPORT folder_query {
 	Structures::sFolderSpec parent;
 	bool deep = false;
 	res_builder restriction = nullptr;
@@ -56,19 +56,19 @@ struct folder_query {
  * @declare: Add the tags the patch writes, before named ids are resolved
  * @apply:   Fill writes, removes and upd().permissionSet
  */
-struct folder_patch {
+struct GX_EXPORT folder_patch {
 	void (*declare)(void *arg, Structures::sShape &) = nullptr;
 	void (*apply)(void *arg, Structures::sShape &) = nullptr;
 	void *arg = nullptr;
 };
 
-struct folder_result {
+struct GX_EXPORT folder_result {
 	std::vector<Structures::sFolder> folders;
 	uint32_t total = 0;
 	bool last = true;
 };
 
-struct sync_page {
+struct GX_EXPORT sync_page {
 	std::vector<Structures::sItem> changed;
 	std::vector<Structures::sMessageEntryId> deleted;
 	std::vector<std::pair<Structures::sMessageEntryId, bool>> read;
@@ -82,7 +82,7 @@ struct sync_page {
  * @reported: A thrown EWSError belongs into the response message
  * @updated:  Per changed item: the client knew an older version
  */
-struct sync_extra {
+struct GX_EXPORT sync_extra {
 	bool fai = false, reported = false;
 	std::vector<bool> updated;
 };
@@ -91,7 +91,7 @@ struct sync_extra {
  * Request core functions. Failures before the per-item loop are thrown as
  * EWSError, later ones are reported in the response messages.
  */
-#define E(name) extern Structures::m ## name ## Response execute(Structures::m ## name ## Request &&, const context &)
+#define E(name) extern GX_EXPORT Structures::m ## name ## Response execute(Structures::m ## name ## Request &&, const context &)
 E(CreateAttachment);
 E(CreateFolder);
 E(CreateItem);
@@ -111,29 +111,29 @@ E(SendItem);
 E(SetUserOofSettings);
 E(UpdateInboxRules);
 #undef E
-extern sMoveCopyFolderResponse execute(const Structures::mBaseMoveCopyFolder &, const context &);
-extern sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, const context &);
-extern Structures::sFolder update_folder(const context &, const Structures::sFolderSpec &, const folder_patch &);
-extern std::optional<std::string> load_user_photo(const context &, const std::string &dir);
-extern find_result find_items(const context &, const find_query &, Structures::sShape &);
-extern find_result find_items(const context &, const find_query &, Structures::sShape &, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);
-extern folder_result find_folders(const context &, const folder_query &, Structures::sShape &);
-extern folder_result find_folders(const context &, const folder_query &, Structures::sShape &, uint8_t table_flags, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);
-extern sync_page sync_items(const context &, const Structures::sFolderSpec &, Structures::sSyncState &, res_builder filter, void *arg, uint32_t max, Structures::sShape &, sync_extra * = nullptr);
-extern void widen_addr(RESTRICTION &, const char *field_uri, const Structures::sGetEssdn &);
+extern GX_EXPORT sMoveCopyFolderResponse execute(const Structures::mBaseMoveCopyFolder &, const context &);
+extern GX_EXPORT sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, const context &);
+extern GX_EXPORT Structures::sFolder update_folder(const context &, const Structures::sFolderSpec &, const folder_patch &);
+extern GX_EXPORT std::optional<std::string> load_user_photo(const context &, const std::string &dir);
+extern GX_EXPORT find_result find_items(const context &, const find_query &, Structures::sShape &);
+extern GX_EXPORT find_result find_items(const context &, const find_query &, Structures::sShape &, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);
+extern GX_EXPORT folder_result find_folders(const context &, const folder_query &, Structures::sShape &);
+extern GX_EXPORT folder_result find_folders(const context &, const folder_query &, Structures::sShape &, uint8_t table_flags, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);
+extern GX_EXPORT sync_page sync_items(const context &, const Structures::sFolderSpec &, Structures::sSyncState &, res_builder filter, void *arg, uint32_t max, Structures::sShape &, sync_extra * = nullptr);
+extern GX_EXPORT void widen_addr(RESTRICTION &, const char *field_uri, const Structures::sGetEssdn &);
 
 static constexpr uint32_t fbRights = frightsFreeBusySimple | frightsFreeBusyDetailed;
 /* Rights that let a reader read some properties of the items in a folder */
 static constexpr uint32_t itemReadRights = frightsReadAny | fbRights;
 
-extern bool isCalendar(const context &, const std::string &dir, uint64_t fid);
-extern uint32_t itemRights(const context &, const std::string &dir, uint64_t fid);
-extern RESTRICTION *matchPrivate(bool priv);
-extern void limitRestriction(const Structures::sShape &, RESTRICTION &);
-extern bool limitQuery(const Structures::sShape &, RESTRICTION *&res, SORTORDER_SET *&sort, SORTORDER_SET *&priv_sort);
+extern GX_EXPORT bool isCalendar(const context &, const std::string &dir, uint64_t fid);
+extern GX_EXPORT uint32_t itemRights(const context &, const std::string &dir, uint64_t fid);
+extern GX_EXPORT RESTRICTION *matchPrivate(bool priv);
+extern GX_EXPORT void limitRestriction(const Structures::sShape &, RESTRICTION &);
+extern GX_EXPORT bool limitQuery(const Structures::sShape &, RESTRICTION *&res, SORTORDER_SET *&sort, SORTORDER_SET *&priv_sort);
 
-extern void findpeople_search_recipient_history(const context &, const std::string &query, std::vector<Structures::tPersona> &out);
-extern void findpeople_search_contacts(const context &, const std::string &query, std::vector<Structures::tPersona> &out);
+extern GX_EXPORT void findpeople_search_recipient_history(const context &, const std::string &query, std::vector<Structures::tPersona> &out);
+extern GX_EXPORT void findpeople_search_contacts(const context &, const std::string &query, std::vector<Structures::tPersona> &out);
 
 /**
  * Rows of the Inbox rules table that EWS manages
@@ -141,7 +141,7 @@ extern void findpeople_search_contacts(const context &, const std::string &query
  * Same selection as grommunio-web: PR_RULE_PROVIDER starting with
  * "RuleOrganizer". Delegate, out-of-office and import rules are left out.
  */
-struct rule_row {
+struct GX_EXPORT rule_row {
 	uint64_t id = 0;
 	uint32_t seq = 0, state = 0;
 	TPROPVAL_ARRAY *props = nullptr;
@@ -150,7 +150,7 @@ struct rule_row {
 /**
  * Mailbox services for the rule mapper
  */
-class RulesEnv final : public Rules::Env {
+class GX_EXPORT RulesEnv final : public Rules::Env {
 	public:
 	RulesEnv(const context &c, const std::string &d, const std::string &u) :
 		ctx(c), exmdb(c.be().exmdb), dir(d), user(u)
@@ -187,8 +187,8 @@ class RulesEnv final : public Rules::Env {
 	std::string dir, user;
 };
 
-extern std::pair<std::string, std::string> rules_mailbox(const context &, const std::optional<std::string> &smtp);
-extern std::vector<eid_t> find_rule_blobs(const context &, const std::string &dir);
-extern std::vector<rule_row> load_rules(const context &, const std::string &dir, bool all = false);
+extern GX_EXPORT std::pair<std::string, std::string> rules_mailbox(const context &, const std::optional<std::string> &smtp);
+extern GX_EXPORT std::vector<eid_t> find_rule_blobs(const context &, const std::string &dir);
+extern GX_EXPORT std::vector<rule_row> load_rules(const context &, const std::string &dir, bool all = false);
 
 }

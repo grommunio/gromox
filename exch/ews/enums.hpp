@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2022-2024 grommunio GmbH
+// SPDX-FileCopyrightText: 2022–2026 grommunio GmbH
 // This file is part of Gromox.
-
 #pragma once
-
 #include <array>
-
 #include "exceptions.hpp"
 
 namespace gromox::EWS::Structures {
@@ -16,7 +13,7 @@ namespace gromox::EWS::Structures {
  * Throws when a non-template value or invalid index is assigned or used for
  * construction.
  */
-template<const char *...Cs> class StrEnum {
+template<const char *...Cs> class GX_EXPORT StrEnum {
 	public:
 	using index_t = uint8_t; ///< Index type. Might be expanded if necessary, for now 255 values should be sufficient.
 
@@ -82,7 +79,7 @@ template<const char *...Cs> class StrEnum {
 /**
  * @brief     Collection of XML enum types
  */
-struct Enum {
+struct GX_EXPORT Enum {
 	//String constants used in enums
 #define STR(NAME) static constexpr char NAME[] = #NAME
 	STR(Accept);

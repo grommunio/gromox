@@ -49,14 +49,14 @@ enum class vtype : uint8_t {
 	date_range, size_range, folder, item,
 };
 
-struct Address {
+struct GX_EXPORT Address {
 	std::string name, email, routing;
 
 	bool operator==(const Address &) const = default;
 };
 
 /* t:TargetFolderIdType */
-struct FolderRef {
+struct GX_EXPORT FolderRef {
 	bool distinguished = false;
 	std::string id, change_key, mailbox;
 
@@ -64,13 +64,13 @@ struct FolderRef {
 };
 
 /* t:ItemIdType */
-struct ItemRef {
+struct GX_EXPORT ItemRef {
 	std::string id, change_key;
 
 	bool operator==(const ItemRef &) const = default;
 };
 
-struct Value {
+struct GX_EXPORT Value {
 	std::vector<std::string> strings;
 	std::vector<Address> addrs;
 	bool flag = false;
@@ -83,21 +83,21 @@ struct Value {
 	bool operator==(const Value &) const = default;
 };
 
-struct Predicates {
+struct GX_EXPORT Predicates {
 	std::array<std::optional<Value>, P_COUNT> v;
 
 	bool empty() const;
 	bool operator==(const Predicates &) const = default;
 };
 
-struct Actions {
+struct GX_EXPORT Actions {
 	std::array<std::optional<Value>, A_COUNT> v;
 
 	bool operator==(const Actions &) const = default;
 };
 
 /* t:RuleType */
-struct Rule {
+struct GX_EXPORT Rule {
 	std::optional<std::string> id;
 	std::string name;
 	int32_t priority = 0;
@@ -107,24 +107,24 @@ struct Rule {
 	Actions actions;
 };
 
-struct Operation {
+struct GX_EXPORT Operation {
 	enum kind_t : uint8_t { CREATE, SET, DELETE } kind = CREATE;
 	Rule rule;
 	std::string rule_id; /* DeleteRuleOperation */
 };
 
 /* t:RuleValidationErrorType */
-struct ValidationError {
+struct GX_EXPORT ValidationError {
 	std::string field, code, message, value;
 };
 
 /* t:RuleOperationErrorType */
-struct OperationError {
+struct GX_EXPORT OperationError {
 	int32_t index = 0;
 	std::vector<ValidationError> errors;
 };
 
-class ParseError : public std::runtime_error {
+class GX_EXPORT ParseError : public std::runtime_error {
 	using std::runtime_error::runtime_error;
 };
 
@@ -133,7 +133,7 @@ class ParseError : public std::runtime_error {
  * Write-side resolvers return nullptr on success or a
  * t:RuleValidationErrorCodeType value.
  */
-class Env {
+class GX_EXPORT Env {
 	public:
 	virtual ~Env() = default;
 	virtual void *alloc(size_t) = 0;
@@ -170,19 +170,19 @@ static constexpr const char *importance_names[] =
 static constexpr const char *sensitivity_names[] =
 	{"Normal", "Personal", "Private", "Confidential"};
 
-extern const char *pred_name(unsigned int);
-extern const char *act_name(unsigned int);
-extern vtype pred_type(unsigned int);
-extern vtype act_type(unsigned int);
+extern GX_EXPORT const char *pred_name(unsigned int);
+extern GX_EXPORT const char *act_name(unsigned int);
+extern GX_EXPORT vtype pred_type(unsigned int);
+extern GX_EXPORT vtype act_type(unsigned int);
 
-extern std::string encode_rule_id(uint64_t);
-extern std::optional<uint64_t> decode_rule_id(const std::string &);
+extern GX_EXPORT std::string encode_rule_id(uint64_t);
+extern GX_EXPORT std::optional<uint64_t> decode_rule_id(const std::string &);
 
-extern void strip_wildcards(Rule &);
-extern std::vector<ValidationError> validate(const Rule &, Operation::kind_t);
-extern bool to_mapi(const Rule &, Env &, RESTRICTION *&, RULE_ACTIONS *&, std::vector<ValidationError> &);
-extern Rule from_mapi(const TPROPVAL_ARRAY &, Env &);
-extern bool is_visible(const TPROPVAL_ARRAY &);
-extern std::vector<uint32_t> assign_sequences(std::vector<uint32_t> old, size_t count);
+extern GX_EXPORT void strip_wildcards(Rule &);
+extern GX_EXPORT std::vector<ValidationError> validate(const Rule &, Operation::kind_t);
+extern GX_EXPORT bool to_mapi(const Rule &, Env &, RESTRICTION *&, RULE_ACTIONS *&, std::vector<ValidationError> &);
+extern GX_EXPORT Rule from_mapi(const TPROPVAL_ARRAY &, Env &);
+extern GX_EXPORT bool is_visible(const TPROPVAL_ARRAY &);
+extern GX_EXPORT std::vector<uint32_t> assign_sequences(std::vector<uint32_t> old, size_t count);
 
 }
