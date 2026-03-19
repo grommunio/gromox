@@ -19,9 +19,10 @@
 #include <gromox/namedtags.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
-#include "plugin.hpp"
+#include "../wsbase/exceptions.hpp"
 #include "../wsbase/structures.hpp"
 #include "requests.hpp"
+#include "soaperror.hpp"
 
 using namespace gromox;
 using namespace gromox::EWS;

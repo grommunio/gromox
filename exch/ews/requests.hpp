@@ -12,6 +12,8 @@ class XMLElement;
 
 namespace gromox::EWS::Requests {
 
+using namespace wsbase::Requests;
+
 #define EWSFUNC(in) void process(gromox::EWS::Structures::in &&, tinyxml2::XMLElement *, const gromox::EWS::EWSContext &)
 #define EWSFUNC_NC(in) void process(gromox::EWS::Structures::in &&, tinyxml2::XMLElement *, gromox::EWS::EWSContext &)
 

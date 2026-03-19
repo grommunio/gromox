@@ -35,9 +35,9 @@
 #include "structures.hpp"
 #include "ops.hpp"
 
-using namespace gromox::EWS;
-using namespace gromox::EWS::Exceptions;
-using namespace gromox::EWS::Structures;
+using namespace gromox::wsbase;
+using namespace gromox::wsbase::Exceptions;
+using namespace gromox::wsbase::Structures;
 using namespace std::string_literals;
 
 #define EXT_TRY(expr) context::ext_error(expr)
@@ -419,7 +419,7 @@ tRecurrenceRange get_recurrence_range(const RECURRENCE_PATTERN& recur_pat)
 	}
 }
 
-static inline EWS::time_point
+static inline wsbase::time_point
 rtime_to_tp(const TZDEF *tz, std::chrono::seconds tz_offset, uint32_t rtime)
 {
 	int32_t off = 0;
@@ -600,7 +600,7 @@ tItemId sBaseItemId::itemId() const
 		const auto& ocid = std::get<tOccurrenceItemId>(base);
 		tItemId itemId(ocid.RecurringMasterId, tItemId::ID_GUESS);
 		if (itemId.type != tItemId::ID_ITEM)
-			throw EWSError::CalendarCannotUseIdForRecurringMasterId(E3478);
+			throw mb_error::CalendarCannotUseIdForRecurringMasterId(E3478);
 		itemId.ChangeKey = ocid.ChangeKey;
 		return itemId;
 	}
@@ -608,7 +608,7 @@ tItemId sBaseItemId::itemId() const
 	const auto& rmid = std::get<tRecurringMasterItemId>(base);
 	tItemId itemId(rmid.OccurrenceId, tItemId::ID_GUESS);
 	if (itemId.type != tItemId::ID_OCCURRENCE)
-		throw EWSError::CalendarCannotUseIdForOccurrenceId(E3479);
+		throw mb_error::CalendarCannotUseIdForOccurrenceId(E3479);
 	itemId.Id.resize(itemId.Id.size() - sizeof(uint32_t));
 	itemId.type = tItemId::ID_ITEM;
 	itemId.ChangeKey = rmid.ChangeKey;
@@ -649,7 +649,7 @@ sAttachmentId::sAttachmentId(const void* data, uint64_t size)
 {
 	EXT_PULL ext_pull;
 	if (size > UINT32_MAX)
-		throw EWSError::InvalidAttachmentId(E3081);
+		throw mb_error::InvalidAttachmentId(E3081);
 	ext_pull.init(data, size, context::alloc, 0);
 	TRY(ext_pull.g_msg_eid(this), E3146, "ErrorInvalidAttachmentId");
 	TRY(ext_pull.g_uint32(&attachment_num), E3147,"ErrorInvalidAttachmentId");
@@ -1167,7 +1167,7 @@ sOccurrenceId::sOccurrenceId(const void* data, uint64_t size)
 {
 	EXT_PULL ext_pull;
 	if (size > UINT32_MAX)
-		throw EWSError::InvalidOccurrenceId(E3205);
+		throw mb_error::InvalidOccurrenceId(E3205);
 	ext_pull.init(data, size, context::alloc, 0);
 	TRY(ext_pull.g_msg_eid(this), E3206, "ErrorInvalidOccurrenceId");
 	TRY(ext_pull.g_uint32(&basedate), E3207, "ErrorInvalidOccurrenceId");
@@ -1210,7 +1210,7 @@ void sFolderEntryId::init(const void* data, uint64_t size)
 {
 	EXT_PULL ext_pull;
 	if (size > UINT32_MAX || (data == nullptr && size > 0))
-		throw EWSError::InvalidFolderId(E3050);
+		throw mb_error::InvalidFolderId(E3050);
 	if (data == nullptr)
 		return;
 	ext_pull.init(data, size, context::alloc, 0);
@@ -1294,7 +1294,7 @@ void sMessageEntryId::init(const void* data, uint64_t size)
 {
 	EXT_PULL ext_pull;
 	if (size > UINT32_MAX || (data == nullptr && size > 0))
-		throw EWSError::InvalidId(E3050);
+		throw mb_error::InvalidId(E3050);
 	if (data == nullptr)
 		return;
 	ext_pull.init(data, size, context::alloc, 0);
@@ -1414,7 +1414,7 @@ sFolderSpec::sFolderSpec(const tDistinguishedFolderId& folder)
 	auto it = std::find_if(distNameInfo.begin(), distNameInfo.end(),
 	          [&](const DistNameInfo &elem) { return folder.Id == elem.name; });
 	if (it == distNameInfo.end())
-		throw EWSError::FolderNotFound(E3051(folder.Id));
+		throw mb_error::FolderNotFound(E3051(folder.Id));
 	folderId = eid_t(1, it->id);
 	location = it->isPrivate ? PRIVATE : PUBLIC;
 	if (folder.Mailbox)
@@ -1513,7 +1513,7 @@ void sShape::add(const tFolderChange &changes)
 		else if (std::holds_alternative<tDeleteFolderField>(change))
 			std::get<tDeleteFolderField>(change).fieldURI.tags(*this, false);
 		else
-			mlog(LV_WARN, "[ews] AppendToFolderField not implemented - ignoring");
+			mlog(LV_WARN, "wsbase: AppendToFolderField not implemented - ignoring");
 	}
 }
 
@@ -1530,7 +1530,7 @@ sShape::sShape(const tItemChange& changes)
 		else if (std::holds_alternative<tDeleteItemField>(change))
 			std::get<tDeleteItemField>(change).fieldURI.tags(*this, false);
 		else
-			mlog(LV_WARN, "[ews] AppendToItemField not implemented - ignoring");
+			mlog(LV_WARN, "wsbase: AppendToItemField not implemented - ignoring");
 	}
 }
 
@@ -2199,7 +2199,7 @@ void sSyncState::init(const std::string& data64)
 	if (data.size() <= 16)
 		return;
 	if (data.size() > UINT32_MAX)
-		throw EWSError::InvalidSyncStateData(E3052);
+		throw mb_error::InvalidSyncStateData(E3052);
 	ext_pull.init(data.data(), data.size(), context::alloc, EXT_FLAG_WCOUNT);
 	if (ext_pull.g_tpropval_a(&propvals) != pack_result::ok)
 		return;
@@ -2207,19 +2207,19 @@ void sSyncState::init(const std::string& data64)
 		switch (pv.proptag) {
 		case MetaTagIdsetGiven1:
 			if (!given.deserialize(*static_cast<const BINARY *>(pv.pvalue)))
-				throw EWSError::InvalidSyncStateData(E3053);
+				throw mb_error::InvalidSyncStateData(E3053);
 			break;
 		case MetaTagCnsetSeen:
 			if (!seen.deserialize(*static_cast<const BINARY *>(pv.pvalue)))
-				throw EWSError::InvalidSyncStateData(E3054);
+				throw mb_error::InvalidSyncStateData(E3054);
 			break;
 		case MetaTagCnsetRead:
 			if (!read.deserialize(*static_cast<const BINARY *>(pv.pvalue)))
-				throw EWSError::InvalidSyncStateData(E3055);
+				throw mb_error::InvalidSyncStateData(E3055);
 			break;
 		case MetaTagCnsetSeenFAI:
 			if (!seen_fai.deserialize(*static_cast<const BINARY *>(pv.pvalue)))
-				throw EWSError::InvalidSyncStateData(E3056);
+				throw mb_error::InvalidSyncStateData(E3056);
 			break;
 		case MetaTagReadOffset:
 			/* PR_READ, but with long type -> number of read states already delivered */
@@ -2245,32 +2245,32 @@ std::string sSyncState::serialize()
 {
 	tpropval_array_ptr pproplist(tpropval_array_init());
 	if (!pproplist)
-		throw EWSError::NotEnoughMemory(E3035);
+		throw mb_error::NotEnoughMemory(E3035);
 	binary_ptr ser(given.serialize());
 	if (!ser || pproplist->set(MetaTagIdsetGiven1, ser.get()) == ecServerOOM)
-		throw EWSError::NotEnoughMemory(E3036);
+		throw mb_error::NotEnoughMemory(E3036);
 	ser.reset(seen.serialize());
 	if (!ser || pproplist->set(MetaTagCnsetSeen, ser.get()) == ecServerOOM)
-		throw EWSError::NotEnoughMemory(E3037);
+		throw mb_error::NotEnoughMemory(E3037);
 	ser.reset();
 	if (!seen_fai.empty()) {
 		ser.reset(seen_fai.serialize());
 		if (!ser || pproplist->set(MetaTagCnsetSeenFAI, ser.get()) == ecServerOOM)
-			throw EWSError::NotEnoughMemory(E3038);
+			throw mb_error::NotEnoughMemory(E3038);
 	}
 	if (!read.empty()) {
 		ser.reset(read.serialize());
 		if (!ser || pproplist->set(MetaTagCnsetRead, ser.get()) == ecServerOOM)
-			throw EWSError::NotEnoughMemory(E3039);
+			throw mb_error::NotEnoughMemory(E3039);
 	}
 	ser.reset();
 	if (readOffset != 0 && pproplist->set(MetaTagReadOffset, &readOffset) == ecServerOOM)
-		throw EWSError::NotEnoughMemory(E3039);
+		throw mb_error::NotEnoughMemory(E3039);
 
 	EXT_PUSH stateBuffer;
 	if (!stateBuffer.init(nullptr, 0, EXT_FLAG_WCOUNT) ||
 	    stateBuffer.p_tpropval_a(*pproplist) != pack_result::ok)
-		throw EWSError::NotEnoughMemory(E3040);
+		throw mb_error::NotEnoughMemory(E3040);
 
 	return base64_encode({stateBuffer.m_cdata, stateBuffer.m_offset});
 }
@@ -2331,7 +2331,7 @@ sTimePoint::sTimePoint(time_point tp, const tSerializableTimeZone& tz) :
 sTimePoint::sTimePoint(const char* dtstr)
 {
 	if (!dtstr)
-		throw EWSError::SchemaValidation(E3150);
+		throw mb_error::SchemaValidation(E3150);
 	tm t{};
 	double seconds = 0;
 	int tz_hour = 0, tz_min = 0;
@@ -2339,12 +2339,12 @@ sTimePoint::sTimePoint(const char* dtstr)
 	if (sscanf(dtstr, "%4d-%02d-%02dT%02d:%02d:%lf%03d:%02d", &t.tm_year,
 	    &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min, &seconds, &tz_hour,
 	    &tz_min) < 6)
-		throw EWSError::SchemaValidation(E3151);
+		throw mb_error::SchemaValidation(E3151);
 	t.tm_year -= 1900;
 	t.tm_mon -= 1;
 	auto timestamp = timegm(&t);
 	if (timestamp == static_cast<time_t>(-1))
-		throw EWSError::ValueOutOfRange(E3152);
+		throw mb_error::ValueOutOfRange(E3152);
 	time = clock::from_time_t(timestamp);
 	time += std::chrono::duration_cast<time_point::duration>(std::chrono::duration<double>(seconds)); /* LIBCXX-GRANULARITY */
 	offset = std::chrono::minutes(60 * (-tz_hour) + (tz_hour > 0 ? -tz_min : tz_min));
@@ -2724,7 +2724,7 @@ void tCalendarItem::setDatetimeFields(sShape& shape)
 				TAGGED_PROPVAL{PT_BINARY, tmp_bin});
 		auto tzdef = EXT_PULL::bin_to_tzdef(*buf);
 		if (!tzdef)
-			throw EWSError::InternalServerError(E3294);
+			throw mb_error::InternalServerError(E3294);
 		/*
 		 * Write PidLidTimeZoneStruct for freebusy and
 		 * recurrence expansion code.
@@ -3066,9 +3066,9 @@ tFreeBusyView::tFreeBusyView(const char *username, const char *dir,
 	std::vector<freebusy_event> fb_data;
 	auto err = get_freebusy(username, dir, org, start_time, end_time, fb_data);
 	if (err == ecAccessDenied)
-		throw EWSError::NoFreeBusyAccess(E3627);
+		throw mb_error::NoFreeBusyAccess(E3627);
 	if (err != ecSuccess)
-		throw EWSError::FreeBusyGenerationFailed(E3144);
+		throw mb_error::FreeBusyGenerationFailed(E3144);
 
 	bool detailed = std::all_of(fb_data.cbegin(), fb_data.cend(),
 		[](const freebusy_event &fb_event) STATIC_IN_CXX23 {
@@ -3559,16 +3559,16 @@ void tEmailAddressType::unresolved()
 void tEmailAddressType::mkRecipient(TPROPVAL_ARRAY* rcpt, uint32_t type) const
 {
 	if (rcpt == nullptr)
-		throw EWSError::NotEnoughMemory(E3289);
+		throw mb_error::NotEnoughMemory(E3289);
 	if (!addressable()) {
 		/* An unresolved recipient keeps only its name */
 		if (empty())
-			throw EWSError::InvalidRecipients(E3290);
+			throw mb_error::InvalidRecipients(E3290);
 		auto name = Name->c_str();
 		if (rcpt->set(PR_DISPLAY_NAME, name) == ecServerOOM ||
 		    rcpt->set(PR_TRANSMITABLE_DISPLAY_NAME, name) == ecServerOOM ||
 		    rcpt->set(PR_RECIPIENT_TYPE, &type) == ecServerOOM)
-			throw EWSError::NotEnoughMemory(E3291);
+			throw mb_error::NotEnoughMemory(E3291);
 		return;
 	}
 	auto displayname = Name ? Name->c_str() : EmailAddress->c_str();
@@ -3577,7 +3577,7 @@ void tEmailAddressType::mkRecipient(TPROPVAL_ARRAY* rcpt, uint32_t type) const
 	    rcpt->set(PR_ADDRTYPE, RoutingType ? RoutingType->c_str() : "SMTP") == ecServerOOM ||
 	    rcpt->set(PR_EMAIL_ADDRESS, EmailAddress->c_str()) == ecServerOOM ||
 	    rcpt->set(PR_RECIPIENT_TYPE, &type) == ecServerOOM)
-		throw EWSError::NotEnoughMemory(E3291);
+		throw mb_error::NotEnoughMemory(E3291);
 }
 
 tAttendee::tAttendee(const TPROPVAL_ARRAY& tps)
@@ -3690,7 +3690,7 @@ RESTRICTION* tRestriction::any(RESTRICTION* r1, RESTRICTION* r2)
  * @param      name      Field URI the restriction was built for
  * @param      getEssdn  Function to resolve SMTP addresses to ESSDNs
  */
-void gromox::EWS::Requests::widen_addr(RESTRICTION &dst, const char *name,
+void gromox::wsbase::Requests::widen_addr(RESTRICTION &dst, const char *name,
     const sGetEssdn &getEssdn)
 {
 	static constexpr struct {
@@ -4225,9 +4225,9 @@ void tFieldURI::tags(sShape& shape, bool add) const
 		return;
 	if (FieldURI == "item:WebClientReadFormQueryString" ||
 	    FieldURI == "item:WebClientEditFormQueryString")
-		mlog(LV_DEBUG, "ews: unsupported field URI '%s' (ignored)", FieldURI.c_str());
+		mlog(LV_DEBUG, "wsbase: unsupported field URI '%s' (ignored)", FieldURI.c_str());
 	else
-		mlog(LV_NOTICE, "ews: unknown field URI '%s' (ignored)", FieldURI.c_str());
+		mlog(LV_NOTICE, "wsbase: unknown field URI '%s' (ignored)", FieldURI.c_str());
 }
 
 /**
@@ -5385,7 +5385,7 @@ std::chrono::minutes tSerializableTimeZone::offset(time_point tp) const
  *
  * @return     Adjusted time point
  */
-EWS::time_point tSerializableTimeZone::apply(EWS::time_point tp) const
+wsbase::time_point tSerializableTimeZone::apply(wsbase::time_point tp) const
 {
 	return tp + offset(tp);
 }
@@ -5397,7 +5397,7 @@ EWS::time_point tSerializableTimeZone::apply(EWS::time_point tp) const
  *
  * @return     Adjusted time point
  */
-EWS::time_point tSerializableTimeZone::remove(EWS::time_point tp) const
+wsbase::time_point tSerializableTimeZone::remove(wsbase::time_point tp) const
 {
 	return tp - offset(tp);
 }
@@ -5599,11 +5599,11 @@ mResponseMessageType::mResponseMessageType(const std::string& rclass,
 {}
 
 /**
- * @brief      Convert EWSError to response message
+ * @brief      Convert mb_error to response message
  *
  * @param      err   Original EWS error
  */
-mResponseMessageType::mResponseMessageType(const EWSError& err) :
+mResponseMessageType::mResponseMessageType(const mb_error &err) :
 	ResponseClass("Error"),
 	MessageText(err.what()),
 	ResponseCode(err.type),

@@ -18,7 +18,7 @@
 #include "exceptions.hpp"
 #include "structures.hpp"
 
-namespace gromox::EWS {
+namespace gromox::wsbase {
 
 /**
  * @brief      User a context works for
@@ -148,7 +148,7 @@ class GX_EXPORT context {
 	bool sendMeetingResponse(const Structures::tItemId&, MESSAGE_CONTENT&, bool) const;
 	BINARY serialize(const XID&) const;
 	const char *culture() const;
-	void rcpt_add_unique(TARRAY_SET *, gromox::EWS::Structures::tEmailAddressType, uint32_t) const;
+	void rcpt_add_unique(TARRAY_SET *, gromox::wsbase::Structures::tEmailAddressType, uint32_t) const;
 	message_content_ptr toContent(const std::string &, std::string &) const;
 	message_content_ptr toContent(const std::string &, const Structures::sFolderSpec &, Structures::sCreateItem &, bool) const;
 	Structures::tSubscriptionId subscribe(const Structures::tPullSubscriptionRequest&) const;
@@ -316,7 +316,7 @@ inline T *context::alloc(size_t count)
 {
 	T* res = static_cast<T*>(alloc(sizeof(T)*count));
 	if (!res)
-		throw Exceptions::EWSError::NotEnoughMemory(Exceptions::E3129);
+		throw Exceptions::mb_error::NotEnoughMemory(Exceptions::E3129);
 	return res;
 }
 

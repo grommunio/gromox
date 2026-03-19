@@ -19,7 +19,7 @@
 
 using namespace std::string_literals;
 
-namespace gromox::EWS::Rules {
+namespace gromox::wsbase::Rules {
 
 namespace {
 

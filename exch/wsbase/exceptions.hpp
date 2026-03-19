@@ -6,10 +6,10 @@
 #include <fmt/format.h>
 #include <gromox/mapidefs.h>
 
-namespace gromox::EWS::Exceptions {
+namespace gromox::wsbase::Exceptions {
 
 /**
- * @brief      Base class for EWS request errors
+ * @brief      Base class for request errors
  */
 class GX_EXPORT InputError : public std::runtime_error {
 	using std::runtime_error::runtime_error;
@@ -30,21 +30,21 @@ class GX_EXPORT DispatchError : public std::runtime_error {
 };
 
 /**
- * @brief      Specific EWS error class
+ * @brief      Error with a response code
  *
  * Provides a mechanism to signal specific error codes, as defined in the EWS
  * specification (Messages.xsd:11).
  *
- * EWSErrors should be converted into error response messages instead of a
- * SOAP client or server error.
+ * A front end converts it into an error response message, not into a
+ * protocol level client or server error.
  */
-class GX_EXPORT EWSError : public DispatchError {
+class GX_EXPORT mb_error : public DispatchError {
 	public:
-	EWSError(const char*, const std::string&);
+	mb_error(const char *, const std::string &);
 
 	std::string type;
 
-#define ERR(name) static inline EWSError name(const std::string& m) {return EWSError("Error" #name, m);}
+#define ERR(name) static inline mb_error name(const std::string &m) { return mb_error("Error" #name, m); }
 	ERR(AccessDenied) ///< Calling account does not have necessary rights
 	ERR(CalendarCannotMoveOrCopyOccurrence) ///< Move/Copy of a single occurrence
 	ERR(CalendarCannotUseIdForOccurrenceId) ///< Id does not refer to an occurrence

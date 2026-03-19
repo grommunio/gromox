@@ -21,6 +21,17 @@
 
 namespace gromox::EWS {
 
+/* The names of the mailbox core, as the SOAP code spells them */
+namespace Structures = wsbase::Structures;
+namespace detail { using namespace wsbase::detail; }
+namespace Rules { using namespace wsbase::Rules; }
+using wsbase::backend;
+using wsbase::clock;
+using wsbase::context;
+using wsbase::context_opts;
+using wsbase::identity;
+using wsbase::time_point;
+
 class EWSContext;
 
 /**

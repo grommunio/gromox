@@ -5,7 +5,7 @@
 #include <array>
 #include "exceptions.hpp"
 
-namespace gromox::EWS::Structures {
+namespace gromox::wsbase::Structures {
 
 /**
  * @brief     String enum
@@ -47,7 +47,7 @@ template<const char *...Cs> class GX_EXPORT StrEnum {
 				return i;
 		std::string msg = fmt::format("\"{}\" is not one of ", v);
 		printChoices(msg);
-		throw gromox::EWS::Exceptions::EnumError(msg);
+		throw gromox::wsbase::Exceptions::EnumError(msg);
 	}
 
 	static index_t check(index_t value)
@@ -56,7 +56,7 @@ template<const char *...Cs> class GX_EXPORT StrEnum {
 			return value;
 		std::string msg = fmt::format("Invalid index {} for enum ", value);
 		printChoices(msg);
-		throw gromox::EWS::Exceptions::EnumError(msg);
+		throw gromox::wsbase::Exceptions::EnumError(msg);
 	}
 
 	private:

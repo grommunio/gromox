@@ -26,7 +26,7 @@
 
 struct DB_NOTIFY;
 
-namespace gromox::EWS::detail {
+namespace gromox::wsbase::detail {
 
 struct GX_EXPORT AttachmentInstanceKey {
 	std::string dir;
@@ -58,25 +58,25 @@ struct GX_EXPORT EmbeddedInstanceKey {
 
 extern GX_EXPORT void *stack_alloc(size_t);
 
-} // namespace gromox::EWS::detail
+} // namespace gromox::wsbase::detail
 
-template<> struct GX_EXPORT std::hash<gromox::EWS::detail::AttachmentInstanceKey> {
-	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::AttachmentInstanceKey &) CONST_BEFORE_CXX23 noexcept;
+template<> struct GX_EXPORT std::hash<gromox::wsbase::detail::AttachmentInstanceKey> {
+	STATIC_IN_CXX23 size_t operator()(const gromox::wsbase::detail::AttachmentInstanceKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
-template<> struct GX_EXPORT std::hash<gromox::EWS::detail::ExmdbSubscriptionKey> {
-	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::ExmdbSubscriptionKey &) CONST_BEFORE_CXX23 noexcept;
+template<> struct GX_EXPORT std::hash<gromox::wsbase::detail::ExmdbSubscriptionKey> {
+	STATIC_IN_CXX23 size_t operator()(const gromox::wsbase::detail::ExmdbSubscriptionKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
-template<> struct GX_EXPORT std::hash<gromox::EWS::detail::MessageInstanceKey> {
-	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::MessageInstanceKey &) CONST_BEFORE_CXX23 noexcept;
+template<> struct GX_EXPORT std::hash<gromox::wsbase::detail::MessageInstanceKey> {
+	STATIC_IN_CXX23 size_t operator()(const gromox::wsbase::detail::MessageInstanceKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
-template<> struct GX_EXPORT std::hash<gromox::EWS::detail::EmbeddedInstanceKey> {
-	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::EmbeddedInstanceKey &) CONST_BEFORE_CXX23 noexcept;
+template<> struct GX_EXPORT std::hash<gromox::wsbase::detail::EmbeddedInstanceKey> {
+	STATIC_IN_CXX23 size_t operator()(const gromox::wsbase::detail::EmbeddedInstanceKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
-namespace gromox::EWS {
+namespace gromox::wsbase {
 
 extern GX_EXPORT void link_api(const dlfuncs &);
 
@@ -159,7 +159,7 @@ class GX_EXPORT backend {
 		std::unordered_set<uint64_t> folders; ///< Subscribed folder GC values, empty for all
 		std::list<Structures::sNotificationEvent> events; ///< Events that occurred since last check
 		detail::ContextKey waitingContext = -1; ///< ID of context waiting for events
-		bool overflow = false; ///< Backlog hit ews_max_pending_events; faulted out so the client re-subscribes and resyncs
+		bool overflow = false; ///< Backlog hit max_pending_events; faulted out so the client re-subscribes and resyncs
 	};
 
 	void start(void (*)(const char *, BOOL, uint32_t, const DB_NOTIFY *));

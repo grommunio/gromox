@@ -12,6 +12,8 @@ class XMLElement;
 /* XML I/O of the inbox rules, MS-OXWSRULES v9.0 */
 namespace gromox::EWS::Rules {
 
+using namespace wsbase::Rules;
+
 extern Rule parse_rule(const tinyxml2::XMLElement *);
 extern std::vector<Operation> parse_operations(const tinyxml2::XMLElement *);
 extern void write_rule(tinyxml2::XMLElement *parent, const Rule &);

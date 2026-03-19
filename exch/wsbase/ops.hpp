@@ -10,7 +10,7 @@
 #include "context.hpp"
 #include "structures.hpp"
 
-namespace gromox::EWS::Requests {
+namespace gromox::wsbase::Requests {
 
 using sMoveCopyFolderResponse = std::variant<Structures::mCopyFolderResponse, Structures::mMoveFolderResponse>;
 using sMoveCopyItemResponse = std::variant<Structures::mCopyItemResponse, Structures::mMoveItemResponse>;
@@ -89,7 +89,7 @@ struct GX_EXPORT sync_extra {
 
 /*
  * Request core functions. Failures before the per-item loop are thrown as
- * EWSError, later ones are reported in the response messages.
+ * mb_error, later ones are reported in the response messages.
  */
 #define E(name) extern GX_EXPORT Structures::m ## name ## Response execute(Structures::m ## name ## Request &&, const context &)
 E(CreateAttachment);

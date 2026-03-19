@@ -20,7 +20,9 @@
 #include <gromox/clock.hpp>
 #include <gromox/util.hpp>
 #include "../wsbase/exceptions.hpp"
+#include "plugin.hpp"
 #include "../wsbase/structures.hpp"
+#include "soaperror.hpp"
 
 namespace gromox::EWS::Serialization {
 

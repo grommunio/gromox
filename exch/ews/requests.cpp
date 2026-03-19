@@ -32,6 +32,7 @@
 #include "../wsbase/exceptions.hpp"
 #include "../wsbase/ops.hpp"
 #include "requests.hpp"
+#include "soaperror.hpp"
 
 DECLARE_HPM_API(gromox::EWS, extern);
 

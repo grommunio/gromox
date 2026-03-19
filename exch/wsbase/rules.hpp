@@ -18,7 +18,7 @@
  * server-side rules table, MS-OXORULE v23.0. Nothing in here talks to exmdb,
  * everything mailbox-specific goes through Rules::Env.
  */
-namespace gromox::EWS::Rules {
+namespace gromox::wsbase::Rules {
 
 /* t:RulePredicatesType children, in schema order */
 enum pred_kind : uint8_t {

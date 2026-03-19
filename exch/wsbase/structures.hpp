@@ -27,7 +27,7 @@ namespace tinyxml2 {
 	class XMLAttribute;
 }
 
-namespace gromox::EWS {
+namespace gromox::wsbase {
 
 namespace detail {
 
@@ -67,12 +67,12 @@ using time_point = clock::time_point;
 
 }
 
-namespace gromox::EWS::Exceptions
+namespace gromox::wsbase::Exceptions
 {
-class EWSError;
+class mb_error;
 }
 
-namespace gromox::EWS::Structures {
+namespace gromox::wsbase::Structures {
 /// Struct alias shortcut
 #define ALIAS(Base, Name) struct a##Name : public Base {static constexpr char NAME[] = #Name; using Base::Base;}
 
@@ -153,12 +153,12 @@ struct GX_EXPORT NSInfo {
 	static constexpr char NS_URL[] = "";
 };
 
-struct GX_EXPORT NS_EWS_Messages : public NSInfo {
+struct GX_EXPORT NS_Messages : public NSInfo {
 	static constexpr char NS_ABBREV[] = "m:";
 	static constexpr char NS_URL[] = "http://schemas.microsoft.com/exchange/services/2006/messages";
 };
 
-struct GX_EXPORT NS_EWS_Types : public NSInfo {
+struct GX_EXPORT NS_Types : public NSInfo {
 	static constexpr char NS_ABBREV[] = "t:";
 	static constexpr char NS_URL[] = "http://schemas.microsoft.com/exchange/services/2006/types";
 };
@@ -510,7 +510,7 @@ class GX_EXPORT sShape {
 /**
  * String class to be used in arrays (i.e. Types.xsd:3852)
  */
-struct GX_EXPORT sString : public std::string, public NS_EWS_Types {
+struct GX_EXPORT sString : public std::string, public NS_Types {
 	static constexpr char NAME[] = "String";
 	using std::string::string;
 };
@@ -633,7 +633,7 @@ using sAlternateId = std::variant<tAlternateId, tAlternatePublicFolderId, tAlter
 /**
  * Types.xsd:1611
  */
-struct GX_EXPORT tAttachment : public NS_EWS_Types {
+struct GX_EXPORT tAttachment : public NS_Types {
 	tAttachment() = default;
 	explicit tAttachment(const sAttachmentId&, const sShape&);
 
@@ -655,7 +655,7 @@ struct GX_EXPORT tAttachment : public NS_EWS_Types {
 /**
  * Types.xsd:2117
  */
-struct GX_EXPORT tBaseItemId : public NS_EWS_Types {
+struct GX_EXPORT tBaseItemId : public NS_Types {
 	enum IdType : uint8_t {
 		ID_UNKNOWN, ///< Unspecified
 		ID_GENERIC, ///< Non-entry id, but uses the same tag layout
@@ -681,7 +681,7 @@ struct GX_EXPORT tBaseItemId : public NS_EWS_Types {
 /**
  * Types.xsd:6022
  */
-struct GX_EXPORT tBaseNotificationEvent : public NS_EWS_Types {
+struct GX_EXPORT tBaseNotificationEvent : public NS_Types {
 	//<xs:element name="Watermark" type="t:WatermarkType" minOccurs="0" />
 
 	inline void serialize(tinyxml2::XMLElement *) const {}
@@ -765,7 +765,7 @@ struct GX_EXPORT tCalendarEventDetails {
 /**
  * Types.xsd:6301
  */
-struct GX_EXPORT tCalendarEvent : public NS_EWS_Types {
+struct GX_EXPORT tCalendarEvent : public NS_Types {
 	static constexpr char NAME[] = "CalendarEvent";
 
 	tCalendarEvent(const freebusy_event&, bool include_details = true);
@@ -810,7 +810,7 @@ struct GX_EXPORT tDuration {
  *
  * Types.xsd:273
  */
-struct GX_EXPORT tEmailAddressType : public NS_EWS_Types {
+struct GX_EXPORT tEmailAddressType : public NS_Types {
 	static constexpr char NAME[] = "Mailbox";
 
 	tEmailAddressType() = default;
@@ -840,7 +840,7 @@ struct GX_EXPORT tEmailAddressType : public NS_EWS_Types {
 /**
  * Types.xsd:5359
  */
-struct GX_EXPORT tEmailAddressDictionaryEntry : public NS_EWS_Types {
+struct GX_EXPORT tEmailAddressDictionaryEntry : public NS_Types {
 	static constexpr char NAME[] = "Entry";
 
 	void serialize(tinyxml2::XMLElement *) const;
@@ -867,7 +867,7 @@ struct GX_EXPORT tRoomListEntry : public tEmailAddressType {
 /**
  * Types.xsd:320
  */
-struct GX_EXPORT tRoomType : public NS_EWS_Types {
+struct GX_EXPORT tRoomType : public NS_Types {
 	static constexpr char NAME[] = "Room";
 
 	tRoomType() = default;
@@ -896,7 +896,7 @@ struct GX_EXPORT tRootItemId {
 /**
  * Types.xsd
  */
-struct GX_EXPORT tPhoneNumberDictionaryEntry : public NS_EWS_Types {
+struct GX_EXPORT tPhoneNumberDictionaryEntry : public NS_Types {
 	static constexpr char NAME[] = "Entry";
 
 	void serialize(tinyxml2::XMLElement *) const;
@@ -911,7 +911,7 @@ struct GX_EXPORT tPhoneNumberDictionaryEntry : public NS_EWS_Types {
 /**
  * Types.xsd:5222
  */
-struct GX_EXPORT tImAddressDictionaryEntry : public NS_EWS_Types {
+struct GX_EXPORT tImAddressDictionaryEntry : public NS_Types {
 	static constexpr char NAME[] = "Entry";
 
 	void serialize(tinyxml2::XMLElement *) const;
@@ -928,7 +928,7 @@ struct GX_EXPORT tImAddressDictionaryEntry : public NS_EWS_Types {
  * hand back an opaque, stable identifier; not a real MAPI EntryID like
  * tBaseItemId)
  */
-struct GX_EXPORT tPersonaId : public NS_EWS_Types {
+struct GX_EXPORT tPersonaId : public NS_Types {
 	static constexpr char NAME[] = "PersonaId";
 
 	void serialize(tinyxml2::XMLElement *) const;
@@ -939,7 +939,7 @@ struct GX_EXPORT tPersonaId : public NS_EWS_Types {
 /**
  * Types.xsd:8508 (simplified)
  */
-struct GX_EXPORT tPersona : public NS_EWS_Types {
+struct GX_EXPORT tPersona : public NS_Types {
 	static constexpr char NAME[] = "Persona";
 
 	void serialize(tinyxml2::XMLElement *) const;
@@ -1105,7 +1105,7 @@ struct GX_EXPORT tExtendedProperty {
 /**
  * Types.xsd:1981
  */
-struct GX_EXPORT tBaseFolderType : public NS_EWS_Types {
+struct GX_EXPORT tBaseFolderType : public NS_Types {
 	explicit tBaseFolderType(const sShape&);
 	explicit tBaseFolderType(const tinyxml2::XMLElement *);
 
@@ -1197,7 +1197,7 @@ struct GX_EXPORT tFindFolderParent : public tFindResponsePagingAttributes {
 /**
  * Types.xsd:5777
  */
-struct GX_EXPORT tGroupedItems : public NS_EWS_Types {
+struct GX_EXPORT tGroupedItems : public NS_Types {
 	std::string GroupIndex;
 	std::vector<sItem> Items;
 	// <xs:element name="GroupSummary" type="t:GroupSummaryType" minOccurs="0" />
@@ -1218,7 +1218,7 @@ struct GX_EXPORT tFindItemParent : public tFindResponsePagingAttributes {
 /**
  * Types.xsd:2436
  */
-struct GX_EXPORT tFlagType : public NS_EWS_Types {
+struct GX_EXPORT tFlagType : public NS_Types {
 	static constexpr char NAME[] = "Flag";
 
 	tFlagType(const tinyxml2::XMLElement *);
@@ -1282,7 +1282,7 @@ struct GX_EXPORT tIndexedPageView final : public tBasePagingType {
 /**
  * Types.xsd:1538
  */
-struct GX_EXPORT tInternetMessageHeader : public NS_EWS_Types {
+struct GX_EXPORT tInternetMessageHeader : public NS_Types {
 	static constexpr char NAME[] = "InternetMessageHeader";
 
 	tInternetMessageHeader(const std::string_view&, const std::string_view&);
@@ -1360,7 +1360,7 @@ struct GX_EXPORT tDelegateUser {
 /**
  * Types.xsd:6773
  */
-struct GX_EXPORT tBasePermission : public NS_EWS_Types {
+struct GX_EXPORT tBasePermission : public NS_Types {
 	tBasePermission() = default;
 	explicit tBasePermission(const TPROPVAL_ARRAY&);
 	explicit tBasePermission(const tinyxml2::XMLElement *);
@@ -1419,7 +1419,7 @@ struct GX_EXPORT tPermission: public tBasePermission {
 /**
  * Types.xsd:6864
  */
-struct GX_EXPORT tCalendarPermissionSet : public NS_EWS_Types {
+struct GX_EXPORT tCalendarPermissionSet : public NS_Types {
 	tCalendarPermissionSet() = default;
 	explicit tCalendarPermissionSet(const tinyxml2::XMLElement *);
 	explicit tCalendarPermissionSet(const TARRAY_SET&);
@@ -1434,7 +1434,7 @@ struct GX_EXPORT tCalendarPermissionSet : public NS_EWS_Types {
 /**
  * Types.xsd:6854
  */
-struct GX_EXPORT tPermissionSet : public NS_EWS_Types {
+struct GX_EXPORT tPermissionSet : public NS_Types {
 	tPermissionSet() = default;
 	explicit tPermissionSet(const tinyxml2::XMLElement *);
 	explicit tPermissionSet(const TARRAY_SET&);
@@ -1627,7 +1627,7 @@ ALIAS(tItemId, OldItemId);
 /**
  * Types.xsd:6028
  */
-struct GX_EXPORT tBaseObjectChangedEvent : public NS_EWS_Types {
+struct GX_EXPORT tBaseObjectChangedEvent : public NS_Types {
 	tBaseObjectChangedEvent(const sTimePoint&, std::variant<tFolderId, tItemId>&&, tFolderId&&);
 
 	sTimePoint TimeStamp;
@@ -1685,7 +1685,7 @@ struct GX_EXPORT tSingleRecipient {
 /**
  * Types.xsd:4419
  */
-struct GX_EXPORT tAttendee : public NS_EWS_Types {
+struct GX_EXPORT tAttendee : public NS_Types {
 	static constexpr char NAME[] = "Attendee";
 
 	tEmailAddressType Mailbox;
@@ -1703,7 +1703,7 @@ struct GX_EXPORT tAttendee : public NS_EWS_Types {
 /**
  * Types.xsd:4529
  */
-struct GX_EXPORT tRecurrencePatternBase  : public NS_EWS_Types {
+struct GX_EXPORT tRecurrencePatternBase  : public NS_Types {
 // <xs:complexType name="RecurrencePatternBaseType" abstract="true" />
 };
 
@@ -1897,7 +1897,7 @@ using tRecurrencePattern = std::variant<
 /**
  * Types.xsd:4814
  */
-struct GX_EXPORT tRecurrenceRangeBase : public NS_EWS_Types {
+struct GX_EXPORT tRecurrenceRangeBase : public NS_Types {
 	time_point StartDate{};
 	std::optional<int32_t> StartDateZone; ///< zone offset of StartDate (minutes east of UTC)
 
@@ -2032,7 +2032,7 @@ struct GX_EXPORT sRecurrenceFrame {
 /**
  * Types.xsd:4904
  */
-struct GX_EXPORT tOccurrenceInfoType : public NS_EWS_Types {
+struct GX_EXPORT tOccurrenceInfoType : public NS_Types {
 	static constexpr char NAME[] = "Occurrence";
 
 	sOccurrenceId ItemId;
@@ -2047,7 +2047,7 @@ struct GX_EXPORT tOccurrenceInfoType : public NS_EWS_Types {
 /**
  * Abbreviated calendar item for ConflictingMeetings/AdjacentMeetings
  */
-struct GX_EXPORT tConflictingMeeting : public NS_EWS_Types {
+struct GX_EXPORT tConflictingMeeting : public NS_Types {
 	static constexpr char NAME[] = "CalendarItem";
 
 	explicit tConflictingMeeting(const freebusy_event &);
@@ -2110,7 +2110,7 @@ struct GX_EXPORT sBaseItemId :
 /**
  * Types.xsd:4919
  */
-struct GX_EXPORT tDeletedOccurrenceInfoType : public NS_EWS_Types {
+struct GX_EXPORT tDeletedOccurrenceInfoType : public NS_Types {
 	static constexpr char NAME[] = "DeletedOccurrence";
 
 	time_point Start{};
@@ -2134,7 +2134,7 @@ struct GX_EXPORT tTaskRecurrence {
 /**
  * Types.xsd:2353
  */
-struct GX_EXPORT tItem : public NS_EWS_Types {
+struct GX_EXPORT tItem : public NS_Types {
 	static constexpr char NAME[] = "Item";
 
 	tItem() = default;
@@ -2296,7 +2296,7 @@ struct GX_EXPORT tTimeZoneDefinition {
  *
  * Types.xsd:6444
  */
-struct GX_EXPORT tServerTimeZone : public NS_EWS_Types {
+struct GX_EXPORT tServerTimeZone : public NS_Types {
 	static constexpr char NAME[] = "TimeZoneDefinition";
 
 	tServerTimeZone(TZDEF &&, bool);
@@ -2442,7 +2442,7 @@ struct GX_EXPORT tCalendarView final : public tBasePagingType {
 /**
  * Types.xsd:5317
  */
-struct GX_EXPORT tCompleteName : public NS_EWS_Types {
+struct GX_EXPORT tCompleteName : public NS_Types {
 	static constexpr char NAME[] = "CompleteName";
 
 	void serialize(tinyxml2::XMLElement *) const;
@@ -2465,7 +2465,7 @@ struct GX_EXPORT tCompleteName : public NS_EWS_Types {
 /**
  * Types.xsd:5379
  */
-struct GX_EXPORT tPhysicalAddressDictionaryEntry : public NS_EWS_Types {
+struct GX_EXPORT tPhysicalAddressDictionaryEntry : public NS_Types {
 	static constexpr char NAME[] = "Entry";
 
 	void serialize(tinyxml2::XMLElement *) const;
@@ -2743,7 +2743,7 @@ using tSyncFolderHierarchyChange = std::variant<tSyncFolderHierarchyCreate, tSyn
  *
  * Types.xsd:6223
  */
-struct GX_EXPORT tSyncFolderHierarchyCU : public NS_EWS_Types {
+struct GX_EXPORT tSyncFolderHierarchyCU : public NS_Types {
 	tSyncFolderHierarchyCU(sFolder &&o) noexcept(noexcept(sFolder(std::move(o))));
 
 	sFolder folder;
@@ -2772,7 +2772,7 @@ struct GX_EXPORT tSyncFolderHierarchyUpdate : public tSyncFolderHierarchyCU {
 /**
  * Types.xsd:6233
  */
-struct GX_EXPORT tSyncFolderHierarchyDelete : public NS_EWS_Types {
+struct GX_EXPORT tSyncFolderHierarchyDelete : public NS_Types {
 	static constexpr char NAME[] = "Delete";
 
 	tSyncFolderHierarchyDelete(const sBase64Binary&);
@@ -2857,7 +2857,7 @@ struct GX_EXPORT tMeetingMessage : public tMessage {
 /**
  * Types.xsd:5053
  */
-struct GX_EXPORT tChangeHighlights : public NS_EWS_Types {
+struct GX_EXPORT tChangeHighlights : public NS_Types {
 	static constexpr char NAME[] = "ChangeHighlights";
 
 	tChangeHighlights() = default;
@@ -3020,7 +3020,7 @@ struct GX_EXPORT tRemoveItem : public tMessage {
  * <t:Message> element alongside <t:ReferenceItemId>. Both are read into
  * Message.
  */
-struct GX_EXPORT tReplyToItem : public NS_EWS_Types {
+struct GX_EXPORT tReplyToItem : public NS_Types {
 	static constexpr char NAME[] = "ReplyToItem";
 
 	tReplyToItem() = default;
@@ -3033,7 +3033,7 @@ struct GX_EXPORT tReplyToItem : public NS_EWS_Types {
 	bool Nested = false;
 };
 
-struct GX_EXPORT tReplyAllToItem : public NS_EWS_Types {
+struct GX_EXPORT tReplyAllToItem : public NS_Types {
 	static constexpr char NAME[] = "ReplyAllToItem";
 
 	tReplyAllToItem() = default;
@@ -3047,7 +3047,7 @@ struct GX_EXPORT tReplyAllToItem : public NS_EWS_Types {
 	bool Nested = false;
 };
 
-struct GX_EXPORT tForwardItem : public NS_EWS_Types {
+struct GX_EXPORT tForwardItem : public NS_Types {
 	static constexpr char NAME[] = "ForwardItem";
 
 	tForwardItem() = default;
@@ -3100,7 +3100,7 @@ using tSyncFolderItemsChange = std::variant<tSyncFolderItemsCreate, tSyncFolderI
  *
  * Types.xsd:1634
  */
-struct GX_EXPORT tSyncFolderItemsCU : public NS_EWS_Types {
+struct GX_EXPORT tSyncFolderItemsCU : public NS_Types {
 	void serialize(tinyxml2::XMLElement *) const;
 
 	sItem item;
@@ -3117,7 +3117,7 @@ struct GX_EXPORT tSyncFolderItemsUpdate : public tSyncFolderItemsCU {
 /**
  * Types.xsd:6198
  */
-struct GX_EXPORT tSyncFolderItemsDelete : public NS_EWS_Types {
+struct GX_EXPORT tSyncFolderItemsDelete : public NS_Types {
 	static constexpr char NAME[] = "Delete";
 
 	tSyncFolderItemsDelete(const sBase64Binary&);
@@ -3130,7 +3130,7 @@ struct GX_EXPORT tSyncFolderItemsDelete : public NS_EWS_Types {
 /**
  * Types.xsd:6204
  */
-struct GX_EXPORT tSyncFolderItemsReadFlag : public NS_EWS_Types {
+struct GX_EXPORT tSyncFolderItemsReadFlag : public NS_Types {
 	static constexpr char NAME[] = "ReadFlagChange";
 
 	tItemId ItemId;
@@ -3166,7 +3166,7 @@ struct GX_EXPORT tFolderResponseShape {
 /**
  * Types.xsd:6400
  */
-struct tFreeBusyViewOptions;
+struct GX_EXPORT tFreeBusyViewOptions;
 
 struct GX_EXPORT tFreeBusyView {
 	tFreeBusyView() = default;
@@ -3215,7 +3215,7 @@ struct GX_EXPORT tMailbox {
 /**
  * Types.xsd:1847
  */
-struct GX_EXPORT tDistinguishedFolderId : public NS_EWS_Types {
+struct GX_EXPORT tDistinguishedFolderId : public NS_Types {
 	static constexpr char NAME[] = "DistinguishedFolderId";
 
 	explicit tDistinguishedFolderId(const std::string_view&);
@@ -3360,7 +3360,7 @@ struct GX_EXPORT tSubscriptionId {
 /**
  * Types.xsd:6067
  */
-struct GX_EXPORT tNotification : public NS_EWS_Messages {
+struct GX_EXPORT tNotification : public NS_Messages {
 	static constexpr char NAME[] = "Notification";
 
 	tSubscriptionId SubscriptionId;
@@ -3488,11 +3488,11 @@ class GX_EXPORT tRestriction {
  *
  * Messages.xsd:550
  */
-struct GX_EXPORT mResponseMessageType : public NS_EWS_Messages {
+struct GX_EXPORT mResponseMessageType : public NS_Messages {
 	mResponseMessageType() = default;
 	explicit mResponseMessageType(const std::string&, const std::optional<std::string>& = std::nullopt,
 	                              const std::optional<std::string>& = std::nullopt);
-	explicit mResponseMessageType(const Exceptions::EWSError&);
+	explicit mResponseMessageType(const Exceptions::mb_error&);
 
 	std::string ResponseClass;
 	std::optional<std::string> MessageText;
@@ -4110,7 +4110,7 @@ struct GX_EXPORT mGetRoomsResponse : public mResponseMessageType {
  * Messages.xsd:1929
  */
 struct GX_EXPORT mGetServerTimeZonesRequest {
-	struct GX_EXPORT Id : public std::string, public NS_EWS_Types {
+	struct GX_EXPORT Id : public std::string, public NS_Types {
 		static constexpr char NAME[] = "Id";
 		using std::string::string;
 	};
@@ -4231,7 +4231,7 @@ struct GX_EXPORT mGetUserAvailabilityRequest {
 /**
  * Messages.xsd:2182
  */
-struct GX_EXPORT mFreeBusyResponse : public NS_EWS_Messages {
+struct GX_EXPORT mFreeBusyResponse : public NS_Messages {
 	static constexpr char NAME[] = "FreeBusyResponse";
 
 	mFreeBusyResponse() = default;
