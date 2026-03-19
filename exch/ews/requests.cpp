@@ -29,8 +29,8 @@
 #include <gromox/rop_util.hpp>
 #include <gromox/usercvt.hpp>
 #include <gromox/util.hpp>
-#include "exceptions.hpp"
-#include "ops.hpp"
+#include "../wsbase/exceptions.hpp"
+#include "../wsbase/ops.hpp"
 #include "requests.hpp"
 
 DECLARE_HPM_API(gromox::EWS, extern);

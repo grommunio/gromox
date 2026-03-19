@@ -32,10 +32,9 @@
 #include <gromox/usercvt.hpp>
 #include <gromox/textmaps.hpp>
 #include <gromox/util.hpp>
+#include "backend.hpp"
 #include "context.hpp"
-#include "ews.hpp"
 #include "exceptions.hpp"
-#include "plugin.hpp"
 #include "structures.hpp"
 #include "../bounce_exch.cpp"
 

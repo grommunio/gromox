@@ -1,6 +1,6 @@
 #pragma once
 #include <stdexcept>
-#include "exceptions.hpp"
+#include "../wsbase/exceptions.hpp"
 
 namespace gromox::EWS::Exceptions {
 

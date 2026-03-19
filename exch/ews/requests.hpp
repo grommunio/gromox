@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2022-2024 grommunio GmbH
 // This file is part of Gromox.
 #pragma once
-#include "ops.hpp"
+#include "../wsbase/ops.hpp"
+#include "../wsbase/structures.hpp"
 #include "plugin.hpp"
-#include "structures.hpp"
 
 namespace tinyxml2 {
 class XMLElement;

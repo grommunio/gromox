@@ -30,8 +30,8 @@
 #include <gromox/util.hpp>
 #include <gromox/textmaps.hpp>
 #include <gromox/usercvt.hpp>
+#include "backend.hpp"
 #include "context.hpp"
-#include "plugin.hpp"
 #include "structures.hpp"
 #include "ops.hpp"
 

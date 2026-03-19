@@ -22,7 +22,7 @@
 #include <gromox/propval.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/svc_loader.hpp>
-#include "hash.hpp"
+#include "../wsbase/hash.hpp"
 #include "requests.hpp"
 #include "soaperror.hpp"
 #include "soaputil.hpp"

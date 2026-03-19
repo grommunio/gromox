@@ -13,11 +13,11 @@
 #include <gromox/http.hpp>
 #include <gromox/mapi_types.hpp>
 #include <include/gromox/pcl.hpp>
-#include "context.hpp"
-#include "ews.hpp"
-#include "exceptions.hpp"
+#include "../wsbase/backend.hpp"
+#include "../wsbase/context.hpp"
+#include "../wsbase/exceptions.hpp"
 #include "soaputil.hpp"
-#include "structures.hpp"
+#include "../wsbase/structures.hpp"
 
 namespace gromox::EWS {
 

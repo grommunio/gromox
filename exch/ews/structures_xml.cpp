@@ -20,7 +20,7 @@
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
 #include "plugin.hpp"
-#include "structures.hpp"
+#include "../wsbase/structures.hpp"
 #include "requests.hpp"
 
 using namespace gromox;

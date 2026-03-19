@@ -10,11 +10,11 @@
 #include <gromox/ext_buffer.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
-#include "exceptions.hpp"
+#include "../wsbase/exceptions.hpp"
 #include "plugin.hpp"
 #include "rules_xml.hpp"
 #include "serialization.hpp"
-#include "structures.hpp"
+#include "../wsbase/structures.hpp"
 
 using namespace gromox::EWS;
 using namespace gromox::EWS::Exceptions;

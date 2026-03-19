@@ -3,7 +3,7 @@
 // This file is part of Gromox.
 #pragma once
 #include <vector>
-#include "rules.hpp"
+#include "../wsbase/rules.hpp"
 
 namespace tinyxml2 {
 class XMLElement;
