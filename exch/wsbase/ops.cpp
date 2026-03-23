@@ -137,7 +137,7 @@ static RESTRICTION copyLeaf(const RESTRICTION &r)
  * Private items have PR_SENSITIVITY set to SENSITIVITY_PRIVATE, public
  * items are all others.
  */
-RESTRICTION *matchPrivate(bool priv)
+static RESTRICTION *matchPrivate(bool priv)
 {
 	auto eq = context::construct<RESTRICTION_PROPERTY>();
 	eq->relop = priv ? relop::eq : relop::ne;
@@ -162,9 +162,9 @@ RESTRICTION *matchPrivate(bool priv)
  *   node0 that property has ID 0.
  * - A node that tests no single property is replaced by RES_EXIST on
  *   property ID 0, which matches no item, unless the reader may read
- *   every property of every item. EWS builds no such nodes.
+ *   every property of every item. tRestriction builds no such nodes.
  */
-void limitRestriction(const sShape &shape, RESTRICTION &r)
+static void limitRestriction(const sShape &shape, RESTRICTION &r)
 {
 	switch (r.rt) {
 	case mapi_rtype::r_and:
@@ -229,7 +229,7 @@ void limitRestriction(const sShape &shape, RESTRICTION &r)
  *
  * @return     Whether private items need a table of their own
  */
-bool limitQuery(const sShape &shape, RESTRICTION *&res,
+static bool limitQuery(const sShape &shape, RESTRICTION *&res,
     SORTORDER_SET *&sort, SORTORDER_SET *&privSort)
 {
 	privSort = nullptr;
@@ -347,7 +347,7 @@ void findpeople_search_recipient_history(const context &ctx,
  * substring, using the same restriction as g-web's own ResolveNamesModule::
  * searchContactsFolders()/getAmbigiousContactRestriction().
  */
-void findpeople_search_contacts(const context &ctx,
+static void findpeople_search_contacts(const context &ctx,
     const std::string &query, std::vector<tPersona> &out) try
 {
 	if (query.empty())
@@ -1872,6 +1872,58 @@ constexpr eid_t rules_inbox(1, PRIVATE_FID_INBOX);
 const PROPERTY_NAME NtFlagRequest = {MNID_ID, PSETID_Common, PidLidFlagRequest};
 const PROPERTY_NAME NtRuleTemplate = {MNID_STRING, PSETID_Gromox, 0, deconst("ews_rule_template")};
 
+/**
+ * Rows of the Inbox rules table that the rule operations manage
+ *
+ * Same selection as grommunio-web: PR_RULE_PROVIDER starting with
+ * "RuleOrganizer". Delegate, out-of-office and import rules are left out.
+ */
+struct rule_row {
+	uint64_t id = 0;
+	uint32_t seq = 0, state = 0;
+	TPROPVAL_ARRAY *props = nullptr;
+};
+
+/**
+ * Mailbox services for the rule mapper
+ */
+class RulesEnv final : public Rules::Env {
+	public:
+	RulesEnv(const context &c, const std::string &d, const std::string &u) :
+		ctx(c), exmdb(c.be().exmdb), dir(d), user(u)
+	{}
+
+	void *alloc(size_t z) override { return context::alloc(z); }
+
+	uint16_t keywords_propid(bool create) override;
+	uint16_t flagrequest_propid(bool create) override;
+
+	const char *resolve_folder(const Rules::FolderRef &, MOVECOPY_ACTION &) override;
+	const char *deleted_items(MOVECOPY_ACTION &) override;
+	const char *resolve_template(const Rules::ItemRef &, REPLY_ACTION &) override;
+	const char *resolve_address(Rules::Address &) override;
+	bool folder_ref(const MOVECOPY_ACTION &, Rules::FolderRef &, bool &) override;
+	bool template_ref(const REPLY_ACTION &, Rules::ItemRef &) override;
+	bool essdn_to_smtp(const char *, std::string &) override;
+	void rollback();
+
+	std::vector<eid_t> created_templates;
+
+	private:
+	uint16_t named(const PROPERTY_NAME &name, bool create)
+	{
+		try {
+			return ctx.getNamedPropId(dir, name, create);
+		} catch (const std::exception &) {
+			return 0;
+		}
+	}
+
+	const context &ctx;
+	const backend::_exmdb &exmdb;
+	std::string dir, user;
+};
+
 }
 
 uint16_t RulesEnv::keywords_propid(bool create)
@@ -2100,7 +2152,7 @@ bool RulesEnv::essdn_to_smtp(const char *essdn, std::string &smtp) try
  *
  * @return     Home directory and user name
  */
-std::pair<std::string, std::string>
+static std::pair<std::string, std::string>
 rules_mailbox(const context &ctx, const std::optional<std::string> &smtp)
 {
 	std::string user = smtp && !smtp->empty() ? *smtp : ctx.auth_info().username;
@@ -2115,7 +2167,7 @@ rules_mailbox(const context &ctx, const std::optional<std::string> &smtp)
 /**
  * @brief      Message ids of the Outlook rule blob FAIs in the Inbox
  */
-std::vector<eid_t> find_rule_blobs(const context &ctx, const std::string &dir)
+static std::vector<eid_t> find_rule_blobs(const context &ctx, const std::string &dir)
 {
 	auto &exmdb = ctx.be().exmdb;
 	static constexpr RESTRICTION_EXIST rst_a = {PR_MESSAGE_CLASS};
@@ -2144,7 +2196,8 @@ std::vector<eid_t> find_rule_blobs(const context &ctx, const std::string &dir)
 /**
  * @brief      Load the visible rules of the Inbox, in execution order
  */
-std::vector<rule_row> load_rules(const context &ctx, const std::string &dir, bool all)
+static std::vector<rule_row> load_rules(const context &ctx,
+    const std::string &dir, bool all = false)
 {
 	auto &exmdb = ctx.be().exmdb;
 	uint32_t table_id = 0, count = 0;
@@ -2179,7 +2232,8 @@ std::vector<rule_row> load_rules(const context &ctx, const std::string &dir, boo
  * @brief      Process GetInboxRulesRequest
  *
  * Returns the Inbox rules managed through the rules organizer, in execution
- * order. Rules that EWS cannot express come back with IsNotSupported.
+ * order. Rules that the model cannot express come back with
+ * IsNotSupported.
  *
  * @param      request   Request data
  * @param      ctx       Request context
@@ -2238,7 +2292,7 @@ BINARY *provider_data()
 }
 
 /**
- * @brief      Delete reply templates that EWS made and no rule uses anymore
+ * @brief      Delete reply templates of managed rules that no rule uses anymore
  */
 void purge_templates(const context &ctx, const std::string &dir)
 {
@@ -2494,7 +2548,7 @@ mGetServerTimeZonesResponse execute(mGetServerTimeZonesRequest &&request, const 
  *
  * Resolves the request timezone and returns free/busy data for the selected
  * mailboxes. Any per-mailbox failures are reported through the response
- * messages instead of aborting the whole SOAP request.
+ * messages instead of aborting the whole request.
  *
  * @param      request   Request data
  * @param      ctx       Request context
@@ -2586,7 +2640,7 @@ mGetUserAvailabilityResponse execute(mGetUserAvailabilityRequest &&request, cons
  * Provides the functionality of GetUserOofSettingsRequest
  *
  * @todo       Check if error handling can be improved
- *             (using the response message instead of SOAP faults)
+ *             (using the response message instead of exceptions)
  *
  * @param      request   Request data
  * @param      ctx       Request context
@@ -2788,7 +2842,7 @@ sMoveCopyItemResponse execute(const mBaseMoveCopyItem &request, const context &c
  * Provides functionality of SetUserOofSettingsRequest
  *
  * @todo       Check if error handling can be improved
- *             (using the response message instead of SOAP faults)
+ *             (using the response message instead of exceptions)
  *
  * @param      request   Request data
  * @param      ctx       Request context
@@ -2835,7 +2889,7 @@ mSetUserOofSettingsResponse execute(mSetUserOofSettingsRequest &&request, const 
 	pvs.emplace_back(PR_EC_EXTERNAL_REPLY, deconst(ext_msg.c_str()));
 	/*
 	 * Exchange has no OOF reply subject, its replies are titled
-	 * "Automatic reply: <subject>". Drop one a non-EWS client stored.
+	 * "Automatic reply: <subject>". Drop one another client stored.
 	 */
 	pvs.emplace_back(PR_EC_OUTOFOFFICE_SUBJECT, deconst(""));
 	pvs.emplace_back(PR_EC_EXTERNAL_SUBJECT, deconst(""));

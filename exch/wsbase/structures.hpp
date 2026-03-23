@@ -188,7 +188,7 @@ struct GX_EXPORT sBase64Binary : public std::string {
 /**
  * @brief     Folder entry ID extension
  *
- * Provides EWS conversions and access utilities.
+ * Provides conversions and access utilities.
  */
 struct GX_EXPORT sFolderEntryId : public FOLDER_ENTRYID {
 	sFolderEntryId() = default;
@@ -215,7 +215,7 @@ using sGetEssdn = std::function<std::string (const char *)>;
 /**
  * @brief     Message entry ID extension
  *
- * Provides EWS conversions and access utilities.
+ * Provides conversions and access utilities.
  */
 struct GX_EXPORT sMessageEntryId : public MESSAGE_ENTRYID {
 	sMessageEntryId() = default;

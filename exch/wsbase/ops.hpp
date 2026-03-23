@@ -128,67 +128,6 @@ static constexpr uint32_t itemReadRights = frightsReadAny | fbRights;
 
 extern GX_EXPORT bool isCalendar(const context &, const std::string &dir, uint64_t fid);
 extern GX_EXPORT uint32_t itemRights(const context &, const std::string &dir, uint64_t fid);
-extern GX_EXPORT RESTRICTION *matchPrivate(bool priv);
-extern GX_EXPORT void limitRestriction(const Structures::sShape &, RESTRICTION &);
-extern GX_EXPORT bool limitQuery(const Structures::sShape &, RESTRICTION *&res, SORTORDER_SET *&sort, SORTORDER_SET *&priv_sort);
-
 extern GX_EXPORT void findpeople_search_recipient_history(const context &, const std::string &query, std::vector<Structures::tPersona> &out);
-extern GX_EXPORT void findpeople_search_contacts(const context &, const std::string &query, std::vector<Structures::tPersona> &out);
-
-/**
- * Rows of the Inbox rules table that EWS manages
- *
- * Same selection as grommunio-web: PR_RULE_PROVIDER starting with
- * "RuleOrganizer". Delegate, out-of-office and import rules are left out.
- */
-struct GX_EXPORT rule_row {
-	uint64_t id = 0;
-	uint32_t seq = 0, state = 0;
-	TPROPVAL_ARRAY *props = nullptr;
-};
-
-/**
- * Mailbox services for the rule mapper
- */
-class GX_EXPORT RulesEnv final : public Rules::Env {
-	public:
-	RulesEnv(const context &c, const std::string &d, const std::string &u) :
-		ctx(c), exmdb(c.be().exmdb), dir(d), user(u)
-	{}
-
-	void *alloc(size_t z) override { return context::alloc(z); }
-
-	uint16_t keywords_propid(bool create) override;
-	uint16_t flagrequest_propid(bool create) override;
-
-	const char *resolve_folder(const Rules::FolderRef &, MOVECOPY_ACTION &) override;
-	const char *deleted_items(MOVECOPY_ACTION &) override;
-	const char *resolve_template(const Rules::ItemRef &, REPLY_ACTION &) override;
-	const char *resolve_address(Rules::Address &) override;
-	bool folder_ref(const MOVECOPY_ACTION &, Rules::FolderRef &, bool &) override;
-	bool template_ref(const REPLY_ACTION &, Rules::ItemRef &) override;
-	bool essdn_to_smtp(const char *, std::string &) override;
-	void rollback();
-
-	std::vector<eid_t> created_templates;
-
-	private:
-	uint16_t named(const PROPERTY_NAME &name, bool create)
-	{
-		try {
-			return ctx.getNamedPropId(dir, name, create);
-		} catch (const std::exception &) {
-			return 0;
-		}
-	}
-
-	const context &ctx;
-	const backend::_exmdb &exmdb;
-	std::string dir, user;
-};
-
-extern GX_EXPORT std::pair<std::string, std::string> rules_mailbox(const context &, const std::optional<std::string> &smtp);
-extern GX_EXPORT std::vector<eid_t> find_rule_blobs(const context &, const std::string &dir);
-extern GX_EXPORT std::vector<rule_row> load_rules(const context &, const std::string &dir, bool all = false);
 
 }

@@ -32,8 +32,8 @@ class GX_EXPORT DispatchError : public std::runtime_error {
 /**
  * @brief      Error with a response code
  *
- * Provides a mechanism to signal specific error codes, as defined in the EWS
- * specification (Messages.xsd:11).
+ * Provides a mechanism to signal specific error codes. The names are the
+ * response codes of Exchange, which every front end can map.
  *
  * A front end converts it into an error response message, not into a
  * protocol level client or server error.

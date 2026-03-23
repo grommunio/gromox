@@ -88,11 +88,10 @@ extern GX_EXPORT void link_api(const dlfuncs &);
  * @timestampFormat:     Format specification for log timestamps or empty to
  *                       disable timestamps
  * @lenient_change_keys: Accept UpdateItem without the current change key
- * @max_sync_changes:    SyncFolderItems items per page. Clamps client
- *                       MaxChangesReturned, 0=unlimited. Matches EXC's
- *                       512 limit.
- * @max_get_items:       Optional GetItem batch cap, 0=unlimited (EXC does not
- *                       cap this. On overflow, yields ErrorServerBusy).
+ * @max_sync_changes:    Changes per page of a folder synchronization. Clamps
+ *                       what the client asks for, 0=unlimited. EXC has 512.
+ * @max_get_items:       Optional cap on the items of one get_items call.
+ *                       0=unlimited. On overflow, yields ErrorServerBusy.
  * @max_pending_events:  Per-subscription undelivered streaming-event cap,
  *                       0=unlimited. Backlog past this faults the subscription
  *                       out so the client re-subscribes and resyncs, instead

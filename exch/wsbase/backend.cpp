@@ -31,7 +31,7 @@ namespace gromox::wsbase::Exceptions {
 /**
  * @brief      Initialize mb_error
  *
- * @param t    EWS ResponseCode
+ * @param t    Response code
  * @param m    Error message
  */
 mb_error::mb_error(const char* t, const std::string& m) : DispatchError(m), type(t)

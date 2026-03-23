@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2022–2026 grommunio GmbH
 // This file is part of Gromox.
 /**
- * @brief      Implementation of EWS structure methods
+ * @brief      Implementation of the mailbox structure methods
  *
- * This file only contains data type logic, the implementation
- * of (de-)serialization functions was moved to serialization.cpp.
+ * This file only contains data type logic. The front ends hold the
+ * (de-)serialization functions.
  */
 #include <algorithm>
 #include <climits>
@@ -5588,7 +5588,7 @@ mFreeBusyResponse::mFreeBusyResponse(tFreeBusyView &&fbv)
  * @brief      Initialize response message
  *
  * @param      rclass  Response class, either "Success", "Error" or "Warning"
- * @param      rcode   EWS Error code
+ * @param      rcode   Error code
  * @param      mt      Error message text
  */
 mResponseMessageType::mResponseMessageType(const std::string& rclass,
@@ -5601,7 +5601,7 @@ mResponseMessageType::mResponseMessageType(const std::string& rclass,
 /**
  * @brief      Convert mb_error to response message
  *
- * @param      err   Original EWS error
+ * @param      err   Original error
  */
 mResponseMessageType::mResponseMessageType(const mb_error &err) :
 	ResponseClass("Error"),
@@ -5625,7 +5625,7 @@ mResponseMessageType& mResponseMessageType::success()
 /**
  * @brief      Set response message to warning state
  *
- * @param      rcode   EWS Error code
+ * @param      rcode   Error code
  * @param      mt      Warning message text
  *
  * @return     *this
@@ -5642,7 +5642,7 @@ mResponseMessageType& mResponseMessageType::warning(const std::string& rcode, co
 /**
  * @brief      Set response message to error state
  *
- * @param      rcode   EWS Error code
+ * @param      rcode   Error code
  * @param      mt      Error message text
  *
  * @return     *this
