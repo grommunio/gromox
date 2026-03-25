@@ -22,6 +22,7 @@
 #include <gromox/fileio.h>
 #include <gromox/freebusy.hpp>
 #include <gromox/ical.hpp>
+#include <gromox/mail_func.hpp>
 #include <gromox/mapi_types.hpp>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/namedtags.hpp>
@@ -5423,6 +5424,137 @@ bool tSerializableTimeZoneTime::valid() const
 {
 	return Time.hour < 24 && Time.minute < 60 && Time.second < 60 && DayOrder >= 1 && DayOrder <= 5 &&
 	       Month >= 1 && Month <= 12;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+namespace gromox::wsbase::Structures {
+
+/*
+ * Here are a few typed writers for an update. They hold the rules
+ * that go beyond one property write. Values are copied. A named
+ * property must be registered in the shape and resolved.
+ */
+
+/**
+ * Write the text form of an HTML body
+ *
+ * @html:   Body in UTF-8
+ * @shape:  Shape to store the properties in
+ *
+ * The store derives no PR_BODY for a message that is written as a whole
+ * or by properties, and the preview and a body search read only that.
+ * The text is made in the process: a renderer program per write is too
+ * much for the request thread. Nothing is written if the conversion
+ * fails.
+ */
+void putBodyText(std::string_view html, sShape &shape)
+{
+	std::string plain;
+	if (html_to_plain(html, CP_UTF8, plain) < 0)
+		return;
+	shape.write(TAGGED_PROPVAL{PR_BODY, context::cpystr(plain)});
+	shape.write(TAGGED_PROPVAL{PR_RTF_IN_SYNC, context::construct<uint8_t>(0)});
+}
+
+/**
+ * Write the body of an item
+ *
+ * @type:       Format of the text
+ * @text:       Body, nullptr for an empty one
+ * @shape:      Shape to store the property in
+ * @text_form:  Whether HTML is also stored as text
+ *
+ * An HTML body is taken as UTF-8. Its text form is stored with it if
+ * the caller asks for that.
+ */
+void putBody(const Enum::BodyTypeType &type, const char *text, sShape &shape,
+    bool text_form)
+{
+	text = znul(text);
+	size_t len = strlen(text);
+	if (type != Enum::Text && len > UINT32_MAX)
+		throw InputError(E3256);
+	auto copy = context::cpystr(text);
+	if (type == Enum::Text) {
+		shape.write(TAGGED_PROPVAL{PR_BODY, copy});
+		return;
+	}
+	auto html = context::construct<BINARY>(BINARY{static_cast<uint32_t>(len), {copy}});
+	shape.write(TAGGED_PROPVAL{PR_HTML, html});
+	if (text_form)
+		putBodyText({copy, len}, shape);
+}
+
+/**
+ * Write the sensitivity of an item
+ *
+ * @idx:    Index in Enum::SensitivityChoicesType
+ * @shape:  Shape to store the properties in
+ *
+ * Private and confidential items are also marked private for the
+ * calendar.
+ */
+void putSensitivity(uint32_t idx, sShape &shape)
+{
+	shape.write(TAGGED_PROPVAL{PR_SENSITIVITY, context::construct<uint32_t>(idx)});
+	auto tag = shape.tag(NtPrivate);
+	if (tag)
+		shape.write(TAGGED_PROPVAL{tag, context::construct<uint8_t>(
+			idx >= SENSITIVITY_PRIVATE ? TRUE : false)});
+}
+
+/**
+ * Write a point in time
+ *
+ * @tag:    Tag ID
+ * @time:   Time to write
+ * @local:  Whether the time came without an offset
+ * @shape:  Shape to store the property in
+ */
+void putDate(proptag_t tag, time_point time, bool local, sShape &shape)
+{
+	shape.write(TAGGED_PROPVAL{tag, context::construct<uint64_t>(
+		sTimePoint(time).toNT())});
+	if (local)
+		shape.offsetProps.emplace_back(tag);
+}
+
+/**
+ * Write the completion of a task
+ *
+ * @pc:     Percentage, 0 to 100
+ * @shape:  Shape to store the property in
+ */
+void putPercentComplete(double pc, sShape &shape)
+{
+	if (!(pc >= 0 && pc <= 100))
+		throw mb_error::InvalidPercentCompleteValue(E3624);
+	auto tag = shape.tag(NtPercentComplete);
+	if (tag)
+		shape.write(TAGGED_PROPVAL{tag, context::construct<double>(pc / 100.0)});
+}
+
+/**
+ * Write a list of strings
+ *
+ * @tag:     Tag ID
+ * @values;  Strings to write
+ * @shape:   Shape to store the property in
+ */
+void putStrArray(proptag_t tag, const std::vector<std::string> &values,
+    sShape &shape)
+{
+	if (values.size() > UINT32_MAX)
+		throw InputError(E3629);
+	auto count = static_cast<uint32_t>(values.size());
+	auto arr = context::construct<STRING_ARRAY>(STRING_ARRAY{count,
+	           context::alloc<char *>(count)});
+	for (uint32_t i = 0; i < count; ++i)
+		arr->ppstr[i] = context::cpystr(values[i]);
+	shape.write(TAGGED_PROPVAL{tag, arr});
+}
+
 }
 
 ///////////////////////////////////////////////////////////////////////////////

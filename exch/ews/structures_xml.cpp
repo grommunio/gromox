@@ -325,16 +325,8 @@ void tChangeDescription::convBody(const tinyxml2::XMLElement *xml, sShape &shape
 {
 	const char *bodyType = xml->Attribute("BodyType");
 	Enum::BodyTypeType type = bodyType ? bodyType : Enum::Text;
-	auto text = znul(xml->GetText());
-	if (type == Enum::Text) {
-		shape.write(TAGGED_PROPVAL{PR_BODY, const_cast<char *>(text)});
-		return;
-	}
-	size_t len = strlen(text);
-	if (len > UINT32_MAX)
-		throw InputError(E3256);
-	auto html = EWSContext::construct<BINARY>(BINARY{static_cast<uint32_t>(strlen(text)), {deconst(text)}});
-	shape.write(TAGGED_PROPVAL{PR_HTML, html});
+	/* SOAP stores the body as it came, without a text form */
+	putBody(type, xml->GetText(), shape, false);
 }
 
 /**
@@ -379,9 +371,9 @@ void tChangeDescription::convDate(proptag_t tag, const XMLElement *v, sShape &sh
 	const char *text = v->GetText();
 	if (!text)
 		throw EWSError::InvalidExtendedPropertyValue(E3257);
-	shape.write(mkProp(tag, sTimePoint(text).toNT()));
-	if (strlen(text) == 19)
-		shape.offsetProps.emplace_back(tag);
+	sTimePoint tp(text);
+	putDate(tag, std::chrono::time_point_cast<time_point::duration>(
+		tp.time + tp.offset), tp.needCalcOffset(), shape);
 }
 
 /**
@@ -487,12 +479,7 @@ void tChangeDescription::convInt32(const PROPERTY_NAME &name,
  */
 void tChangeDescription::convPercentComplete(const XMLElement *v, sShape &shape)
 {
-	double pc = strtod(znul(v->GetText()), nullptr);
-	if (!(pc >= 0 && pc <= 100))
-		throw EWSError::InvalidPercentCompleteValue(E3624);
-	auto tag = shape.tag(NtPercentComplete);
-	if (tag)
-		shape.write(TAGGED_PROPVAL{tag, EWSContext::construct<double>(pc / 100.0)});
+	putPercentComplete(strtod(znul(v->GetText()), nullptr), shape);
 }
 
 /* Written by upd_flag, which needs the stored item */
@@ -503,11 +490,7 @@ void tChangeDescription::convFlag(const XMLElement *v, sShape &shape)
 
 void tChangeDescription::convSensitivity(const XMLElement *v, sShape &shape)
 {
-	convEnumIndex<Enum::SensitivityChoicesType>(PR_SENSITIVITY, v, shape);
-	auto tag = shape.tag(NtPrivate);
-	if (tag)
-		shape.write(mkProp(tag, static_cast<uint8_t>(
-			Enum::SensitivityChoicesType{znul(v->GetText())}.index() >= 2 ? TRUE : false)));
+	putSensitivity(Enum::SensitivityChoicesType{znul(v->GetText())}.index(), shape);
 }
 
 void tChangeDescription::convUID(const XMLElement *v, sShape &shape)
@@ -528,16 +511,11 @@ void tChangeDescription::convUID(const XMLElement *v, sShape &shape)
 
 void tChangeDescription::convStrArray(proptag_t tag, const XMLElement *v, sShape &shape)
 {
-	uint32_t count = 0;
+	std::vector<std::string> values;
 	for (const XMLElement *s = v->FirstChildElement("String"); s != nullptr;
 	     s = s->NextSiblingElement("String"))
-		++count;
-	STRING_ARRAY* categories = EWSContext::construct<STRING_ARRAY>(STRING_ARRAY{count, EWSContext::alloc<char*>(count)});
-	char** dest = categories->ppstr;
-	for (const XMLElement *s = v->FirstChildElement("String"); s != nullptr;
-	     s = s->NextSiblingElement("String"))
-		*dest++ = EWSContext::cpystr(znul(s->GetText()));
-	shape.write(TAGGED_PROPVAL{tag, categories});
+		values.emplace_back(znul(s->GetText()));
+	putStrArray(tag, values, shape);
 }
 
 void tChangeDescription::convStrArray(const PROPERTY_NAME &name, const XMLElement *v, sShape &shape)

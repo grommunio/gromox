@@ -5159,4 +5159,11 @@ struct GX_EXPORT mUpdateInboxRulesResponse : public mResponseMessageType {
 
 #undef ALIAS
 
+extern GX_EXPORT void putBody(const Enum::BodyTypeType &, const char *text, sShape &, bool text_form = true);
+extern GX_EXPORT void putBodyText(std::string_view html, sShape &);
+extern GX_EXPORT void putSensitivity(uint32_t idx, sShape &);
+extern GX_EXPORT void putDate(proptag_t, time_point, bool local, sShape &);
+extern GX_EXPORT void putPercentComplete(double pc, sShape &);
+extern GX_EXPORT void putStrArray(proptag_t, const std::vector<std::string> &, sShape &);
+
 }
