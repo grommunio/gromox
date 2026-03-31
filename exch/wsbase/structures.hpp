@@ -377,6 +377,7 @@ class GX_EXPORT sShape {
 	std::unordered_map<std::string, std::string> smtpCache; ///< ESSDN -> SMTP
 
 	void deriveSmtp();
+	void growNames();
 
 	void collectExtendedProperty(const tExtendedFieldURI&);
 	void collectExtendedProperty(const tFieldURI&);

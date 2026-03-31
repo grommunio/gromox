@@ -1589,6 +1589,26 @@ sShape &sShape::add(proptag_t tag, uint8_t flags)
 }
 
 /**
+ * Make room for one more name
+ *
+ * The properties of a shape with known ids point at their names, so
+ * they follow a list that moves.
+ */
+void sShape::growNames()
+{
+	if (names.size() < names.capacity())
+		return;
+	std::vector<PROPERTY_NAME> grown;
+	grown.reserve(std::max<size_t>(8, 2 * names.size()));
+	grown.assign(names.begin(), names.end());
+	for (auto &entry : props)
+		if (entry.second.name != nullptr)
+			entry.second.name = grown.data() +
+			                    (entry.second.name - names.data());
+	names = std::move(grown);
+}
+
+/**
  * @brief      Add named property to the shape
  *
  * @param      name   Property name
@@ -1599,6 +1619,7 @@ sShape &sShape::add(proptag_t tag, uint8_t flags)
  */
 sShape &sShape::add(const PROPERTY_NAME &name, proptype_t type, uint8_t flags)
 {
+	growNames();
 	names.emplace_back(name);
 	namedTags.emplace_back(type);
 	nameMeta.emplace_back(flags);
@@ -1686,6 +1707,7 @@ void sShape::write(const PROPERTY_NAME& name, const TAGGED_PROPVAL& tp)
 	if (it == names.end()) {
 		namedTags.emplace_back(tp.proptag);
 		nameMeta.emplace_back(0);
+		growNames();
 		names.emplace_back(name);
 		namedCache.emplace_back(tp);
 		return;
