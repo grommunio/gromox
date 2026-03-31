@@ -694,6 +694,10 @@ E(3626, "tasks and calendar items cannot be flagged");
 E(3627, "insufficient access rights for free/busy data");
 E(3628, "conversations can only be listed by the store owner");
 E(3629, "too many strings in a list");
+E(3630, "only messages of a private store can be sent later");
+E(3631, "the message was submitted before");
+E(3632, "failed to write the sender of the message to send later");
+E(3633, "failed to submit the message for a later send");
 
 #undef E
 }

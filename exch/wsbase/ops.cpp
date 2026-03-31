@@ -933,14 +933,19 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 				sender = ctx.auth_info().username;
 
 			if (sender != nullptr && *sender != '\0') {
+				/* Like submitIdentity: the address is the last resort */
+				std::string name;
+				if (!mysql_adaptor_get_user_displayname(sender, name) ||
+				    name.empty())
+					name = sender;
 				content->proplist.set(PR_SENT_REPRESENTING_ADDRTYPE, "SMTP");
 				content->proplist.set(PR_SENDER_ADDRTYPE, "SMTP");
 				content->proplist.set(PR_SENT_REPRESENTING_EMAIL_ADDRESS, sender);
 				content->proplist.set(PR_SENDER_EMAIL_ADDRESS, sender);
 				content->proplist.set(PR_SENT_REPRESENTING_SMTP_ADDRESS, sender);
 				content->proplist.set(PR_SENDER_SMTP_ADDRESS, sender);
-				content->proplist.set(PR_SENT_REPRESENTING_NAME, sender);
-				content->proplist.set(PR_SENDER_NAME, sender);
+				content->proplist.set(PR_SENT_REPRESENTING_NAME, name.c_str());
+				content->proplist.set(PR_SENDER_NAME, name.c_str());
 			}
 		}
 
@@ -3128,6 +3133,29 @@ mGetItemResponse execute(mGetItemRequest &&request, const context &ctx)
 }
 
 /**
+ * Check whether a message is left to the store for a later send
+ *
+ * @ctx:      Request context
+ * @dir:      Home directory of the store
+ * @folder:   Folder of the message
+ * @content:  Message with the completed submit identity
+ *
+ * The store sends in the name of its owner. Any other sender is served
+ * at once, since the store would refuse the message when it is due.
+ */
+static bool defer_send(const context &ctx, const std::string &dir,
+    const sFolderSpec &folder, const MESSAGE_CONTENT &content)
+{
+	if (!ctx.defer_send() || folder.location != sFolderSpec::PRIVATE ||
+	    props_to_defer_interval(content.proplist) == 0 ||
+	    !ctx.actsAsOwner(dir))
+		return false;
+	auto repr = content.proplist.get<const char>(PR_SENT_REPRESENTING_SMTP_ADDRESS);
+	return repr != nullptr &&
+	       strcasecmp(repr, ctx.storeOwner(dir).c_str()) == 0;
+}
+
+/**
  * @brief      Process SendItem
  *
  * @param      request   Request data
@@ -3177,6 +3205,11 @@ mSendItemResponse execute(mSendItemRequest &&request, const context &ctx)
 			throw mb_error::NotEnoughMemory(E3532);
 		ctx.stampSubmitIdentity(dir, *content);
 		ctx.validate_sendas_perms(*content);
+		/* A draft carries the times of its first save */
+		auto now = context::construct<mapitime_t>(rop_util_current_nttime());
+		if (content->proplist.set(PR_CLIENT_SUBMIT_TIME, now) != ecSuccess ||
+		    content->proplist.set(PR_MESSAGE_DELIVERY_TIME, now) != ecSuccess)
+			throw mb_error::NotEnoughMemory(E3532);
 		uint64_t saveFid = 0;
 		if (request.SavedItemFolderId) {
 			if (saveFolder.target != folder.target)
@@ -3184,6 +3217,11 @@ mSendItemResponse execute(mSendItemRequest &&request, const context &ctx)
 			saveFid = saveFolder.folderId;
 		} else if (folder.location == sFolderSpec::PRIVATE) {
 			saveFid = eid_t(1, PRIVATE_FID_SENT_ITEMS);
+		}
+		if (defer_send(ctx, dir, folder, *content)) {
+			ctx.submitDeferred(dir, meid, *rdcontent, request.SaveItemToFolder);
+			data.ResponseMessages.emplace_back().success();
+			continue;
 		}
 		ctx.send(dir, meid.messageId().gcv(), *content);
 
@@ -3203,8 +3241,24 @@ mSendItemResponse execute(mSendItemRequest &&request, const context &ctx)
 			const TAGGED_PROPVAL sprops[] = {
 				{PR_MESSAGE_FLAGS, &newFlags},
 				{PR_READ, deconst(&byte_value_one)},
+				{PR_CLIENT_SUBMIT_TIME, now},
+				{PR_MESSAGE_DELIVERY_TIME, now},
 			};
-			const TPROPVAL_ARRAY proplist = {std::size(sprops), deconst(sprops)};
+			std::vector<TAGGED_PROPVAL> kept(std::begin(sprops), std::end(sprops));
+			/*
+			 * The kept copy names the sender like the mail that
+			 * went out and has its Message-ID, for answers to find
+			 * it.
+			 */
+			for (auto tag : {PR_SENT_REPRESENTING_NAME, PR_SENDER_NAME,
+			     PR_INTERNET_MESSAGE_ID}) {
+				auto name = content->proplist.get<char>(tag);
+				auto was = rdcontent->proplist.get<const char>(tag);
+				if (name != nullptr && (was == nullptr || strcmp(name, was) != 0))
+					kept.emplace_back(tag, name);
+			}
+			const TPROPVAL_ARRAY proplist = {
+				static_cast<uint16_t>(kept.size()), kept.data()};
 			/* The copy made by the move gets a change number of its own */
 			bool move = saveFid != 0 && saveFid != folder.folderId;
 			PROBLEM_ARRAY problems;

@@ -28,12 +28,14 @@ struct GX_EXPORT identity {
 };
 
 /**
- * @brief      Request settings of a context
+ * Request settings of a context
+ * @defer_send: SendItem leaves a message with a later send time to the store
  */
 struct GX_EXPORT context_opts {
 	std::string culture; ///< Language for server text, empty for the language of the user
 	std::optional<Structures::sRecurrenceFrame> recurrence_frame; ///< Time zone of recurrences the caller passes
 	std::optional<Structures::tSerializableTimeZone> tz_context; ///< Time zone the caller asks for
+	bool defer_send = false;
 };
 
 /**
@@ -42,6 +44,8 @@ struct GX_EXPORT context_opts {
  * @identity:      The strings of the identity (must outlive the context)
  * @m_act_user:    Buffer to hold the username set by act_as
  * @m_act_maildir: Buffer to hold the maildir set by act_as
+ * @m_tz_context:  Time zone the request asks for
+ * @m_defer_send:  Whether SendItem may defer
  */
 class GX_EXPORT context {
 	public:
@@ -131,8 +135,11 @@ class GX_EXPORT context {
 	const BINARY *findContactPhoto(const std::string &dir, const std::string &email) const;
 	const BINARY *contact_photo(const std::string &dir, eid_t mid) const;
 	void send(const std::string &dir, uint64_t log_msg_id, const MESSAGE_CONTENT &) const;
+	bool assertSendable(const MESSAGE_CONTENT &) const;
+	void submitDeferred(const std::string &dir, const Structures::sMessageEntryId &, const MESSAGE_CONTENT &, bool keep) const;
 	std::vector<TAGGED_PROPVAL> submitIdentity(const std::string &dir, const TPROPVAL_ARRAY &, std::vector<proptag_t> &) const;
 	void stampSubmitIdentity(const std::string &dir, MESSAGE_CONTENT &) const;
+	static const char *submitMessageId(const TPROPVAL_ARRAY &);
 	void sendMeetingCancellation(const std::string&, const Structures::sMessageEntryId&, const Structures::sFolderSpec&, bool, std::optional<uint32_t> = std::nullopt) const;
 	void sendOccurrenceUpdate(const std::string &, const Structures::sMessageEntryId &, const Structures::sFolderSpec &, bool, uint32_t) const;
 	void suppressReadReceipt(const Structures::tItemId&) const;
@@ -176,6 +183,7 @@ class GX_EXPORT context {
 	inline const backend &be() const { return m_be; }
 	/* Return the time zone of the request, if it names one */
 	inline const std::optional<Structures::tSerializableTimeZone> &tz_context() const { return m_tz_context; }
+	inline bool defer_send() const { return m_defer_send; }
 	static void* alloc(size_t);
 	template<typename T> static T* alloc(size_t=1);
 	template<typename T, typename... Args> static T* construct(Args&&...);
@@ -264,7 +272,8 @@ class GX_EXPORT context {
 	std::string m_act_maildir; ///< Buffer to hold the maildir set by act_as
 	std::optional<Structures::sRecurrenceFrame> m_recurrence_frame; ///< Time zone of recurrences in the request
 	std::string m_culture; ///< Language the request asks for, or empty
-	std::optional<Structures::tSerializableTimeZone> m_tz_context; ///< Time zone the request asks for
+	std::optional<Structures::tSerializableTimeZone> m_tz_context;
+	bool m_defer_send = false;
 	mutable std::unordered_map<std::string, bool> m_seesPrivateItems; ///< Whether the user sees private items, per store
 };
 

@@ -846,7 +846,8 @@ context::context(detail::ContextKey id, const identity &who, const backend &b,
 	m_ctx_id(id), m_auth_info(who), m_actor(who.username), m_be(b),
 	m_recurrence_frame(std::move(opts.recurrence_frame)),
 	m_culture(std::move(opts.culture)),
-	m_tz_context(std::move(opts.tz_context))
+	m_tz_context(std::move(opts.tz_context)),
+	m_defer_send(opts.defer_send)
 {}
 
 /**
@@ -5217,6 +5218,11 @@ std::vector<TAGGED_PROPVAL> context::submitIdentity(const std::string &dir,
 		drop.emplace_back(eidTag);
 		drop.emplace_back(skeyTag);
 	};
+	/* Drafts of older versions carry the address in place of a name */
+	auto unnamed = [&](proptag_t nameTag, const std::string &who) {
+		auto name = props.get<const char>(nameTag);
+		return name == nullptr || strcasecmp(name, who.c_str()) == 0;
+	};
 	auto repr = smtpOf(PR_SENT_REPRESENTING_SMTP_ADDRESS,
 	            PR_SENT_REPRESENTING_ADDRTYPE,
 	            PR_SENT_REPRESENTING_EMAIL_ADDRESS);
@@ -5226,7 +5232,7 @@ std::vector<TAGGED_PROPVAL> context::submitIdentity(const std::string &dir,
 		      PR_SENT_REPRESENTING_EMAIL_ADDRESS,
 		      PR_SENT_REPRESENTING_SMTP_ADDRESS,
 		      PR_SENT_REPRESENTING_ENTRYID, PR_SENT_REPRESENTING_SEARCH_KEY);
-	} else if (!repr.empty() && !props.has(PR_SENT_REPRESENTING_NAME)) {
+	} else if (!repr.empty() && unnamed(PR_SENT_REPRESENTING_NAME, repr)) {
 		auto name = dispName(repr);
 		if (name != nullptr)
 			out.emplace_back(PR_SENT_REPRESENTING_NAME, name);
@@ -5236,18 +5242,26 @@ std::vector<TAGGED_PROPVAL> context::submitIdentity(const std::string &dir,
 		sender = std::move(repr);
 	auto cur = smtpOf(PR_SENDER_SMTP_ADDRESS, PR_SENDER_ADDRTYPE,
 	           PR_SENDER_EMAIL_ADDRESS);
-	if (strcasecmp(cur.c_str(), sender.c_str()) != 0)
+	if (strcasecmp(cur.c_str(), sender.c_str()) != 0) {
 		stamp(sender, PR_SENDER_NAME, PR_SENDER_ADDRTYPE,
 		      PR_SENDER_EMAIL_ADDRESS, PR_SENDER_SMTP_ADDRESS,
 		      PR_SENDER_ENTRYID, PR_SENDER_SEARCH_KEY);
+	} else if (unnamed(PR_SENDER_NAME, sender)) {
+		auto name = dispName(sender);
+		if (name != nullptr)
+			out.emplace_back(PR_SENDER_NAME, name);
+	}
 	return out;
 }
 
 /**
- * @brief      Complete the sender identity of mail about to be submitted
+ * Complete the sender identity of mail about to be submitted
  *
- * @param      dir       Home directory of the store submitting the mail
- * @param      content   Message to submit
+ * @dir:       Home directory of the store submitting the mail
+ * @content:   Message to submit
+ *
+ * The mail also gets its Message-ID here, so that the copy the caller
+ * keeps carries the one that goes out.
  */
 void context::stampSubmitIdentity(const std::string &dir,
     MESSAGE_CONTENT &content) const
@@ -5258,6 +5272,29 @@ void context::stampSubmitIdentity(const std::string &dir,
 			throw mb_error::NotEnoughMemory(E3530);
 	for (auto tag : drop)
 		content.proplist.erase(tag);
+	auto msgid = submitMessageId(content.proplist);
+	if (msgid != nullptr &&
+	    content.proplist.set(PR_INTERNET_MESSAGE_ID, msgid) != ecSuccess)
+		throw mb_error::NotEnoughMemory(E3530);
+}
+
+/**
+ * Make the Message-ID of mail about to be submitted
+ * @props: Properties of the message to submit
+ *
+ * Like the other submit paths of Gromox, mail leaves with an id of its
+ * own, and the kept copy has the same. An id that is there is kept.
+ * Returns the new id, or nullptr if the message has one.
+ */
+const char *context::submitMessageId(const TPROPVAL_ARRAY &props)
+{
+	auto have = props.get<const char>(PR_INTERNET_MESSAGE_ID);
+	if (have != nullptr && *have != '\0')
+		return nullptr;
+	char msgid[UADDR_SIZE+2];
+	if (make_inet_msgid(msgid, std::size(msgid), 0x5753) != ecSuccess)
+		throw mb_error::NotEnoughMemory(E3530);
+	return cpystr(msgid);
 }
 
 /**
@@ -5470,23 +5507,20 @@ bool context::has_rcpt_address(const MESSAGE_CONTENT &content) const
 }
 
 /**
- * @brief     Send message
+ * @brief      Refuse a message that cannot be submitted
  *
- * The submit identity is completed on the outgoing copy only, callers
- * that keep a copy stamp it themselves.
+ * @param      msg      Message content
  *
- * @param     dir      Home directory the message is associtated with
- * @param     msg      Message content
+ * @return     Whether the message is meeting mail
  */
-void context::send(const std::string &dir, uint64_t log_msg_id,
-    const MESSAGE_CONTENT &msg) const
+bool context::assertSendable(const MESSAGE_CONTENT &msg) const
 {
 	if (msg.children.prcpts == nullptr ||
 	    msg.children.prcpts->count == 0)
 		throw mb_error::MissingRecipients(E3115);
 	/*
 	 * Like Exchange, refuse to submit mail with an unresolved recipient.
-	 * Meeting mail goes to the attendees that do resolve, see below.
+	 * Meeting mail goes to the attendees that do resolve, see send().
 	 */
 	auto cls = msg.proplist.get<const char>(PR_MESSAGE_CLASS);
 	bool meeting = cls != nullptr &&
@@ -5500,8 +5534,88 @@ void context::send(const std::string &dir, uint64_t log_msg_id,
 		auto name = rcpt.get<const char>(PR_DISPLAY_NAME);
 		throw mb_error::InvalidRecipients(E3618(name != nullptr ? name : ""));
 	}
+	return meeting;
+}
+
+/**
+ * Leave a message to the store for a later send
+ *
+ * @dir:      Home directory of the store
+ * @meid:     Message to send
+ * @content:  Message as stored
+ * @keep:     Whether the store keeps the message after the send
+ *
+ * The store sends a submitted message of the Outbox once its deferred
+ * send time has come. It does so in the name of the store owner and
+ * files the message in Sent Items, so the caller must act as the owner.
+ * The submit identity is written to the message, because the store
+ * sends what it finds there.
+ */
+void context::submitDeferred(const std::string &dir,
+    const sMessageEntryId &meid, const MESSAGE_CONTENT &content,
+    bool keep) const
+{
+	if (!meid.isPrivate())
+		throw mb_error::AccessDenied(E3630);
+	auto flags = content.proplist.get<const uint32_t>(PR_MESSAGE_FLAGS);
+	if (flags != nullptr && *flags & MSGFLAG_SUBMITTED)
+		throw mb_error::ItemSave(E3631);
+	assertSendable(content);
+
+	std::vector<proptag_t> drop;
+	auto props = submitIdentity(dir, content.proplist, drop);
+	uint8_t del = !keep;
+	props.emplace_back(PR_DELETE_AFTER_SUBMIT, &del);
+	/* The store sends the message as is: the Date is that of the submit */
+	uint64_t now = rop_util_current_nttime();
+	props.emplace_back(PR_CLIENT_SUBMIT_TIME, &now);
+	props.emplace_back(PR_MESSAGE_DELIVERY_TIME, &now);
+	auto msgid = submitMessageId(content.proplist);
+	if (msgid != nullptr)
+		props.emplace_back(PR_INTERNET_MESSAGE_ID, deconst(msgid));
+	const TPROPVAL_ARRAY proplist = {static_cast<uint16_t>(props.size()), props.data()};
+	PROBLEM_ARRAY problems;
+	if (!m_be.exmdb.set_message_properties(dir.c_str(), nullptr, CP_ACP,
+	    meid.messageId(), &proplist, &problems))
+		throw mb_error::ItemSave(E3632);
+	if (!drop.empty() && !m_be.exmdb.remove_message_properties(
+	    dir.c_str(), CP_ACP, meid.messageId(), drop))
+		throw mb_error::ItemSave(E3632);
+
+	uint64_t mid = meid.messageId();
+	uint64_t outbox = eid_t(1, PRIVATE_FID_OUTBOX);
+	if (meid.folderId() != outbox)
+		mid = moveCopyItem(dir, meid, outbox, false);
+	BOOL marked = false;
+	if (!m_be.exmdb.try_mark_submit(dir.c_str(), mid, &marked))
+		throw mb_error::ItemSave(E3633);
+	if (!marked)
+		throw mb_error::ItemSave(E3631);
+	mlog(LV_INFO, "%s-audit: %s scheduled message \"%s\" for a later send in mailbox %s",
+		m_be.tag, znul(m_actor),
+		txt2cstr(content.proplist.get<const char>(PR_SUBJECT)).c_str(),
+		znul(m_auth_info.username));
+}
+
+/**
+ * @brief     Send message
+ *
+ * The submit identity is completed on the outgoing copy only, callers
+ * that keep a copy stamp it themselves.
+ *
+ * @param     dir      Home directory the message is associtated with
+ * @param     msg      Message content
+ */
+void context::send(const std::string &dir, uint64_t log_msg_id,
+    const MESSAGE_CONTENT &msg) const
+{
+	bool meeting = assertSendable(msg);
 	std::vector<proptag_t> drop;
 	auto ident = submitIdentity(dir, msg.proplist, drop);
+	/* No mail leaves without a Message-ID, kept copy or not */
+	auto msgid = submitMessageId(msg.proplist);
+	if (msgid != nullptr)
+		ident.emplace_back(PR_INTERNET_MESSAGE_ID, deconst(msgid));
 	for (const auto &prop : ident)
 		drop.emplace_back(prop.proptag);
 	std::vector<TAGGED_PROPVAL> props;
