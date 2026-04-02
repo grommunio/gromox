@@ -2761,8 +2761,7 @@ uint32_t context::sOccurrenceSeries::toLocal(uint64_t nttime) const
 {
 	auto utc = rop_util_nttime_to_unix(nttime);
 	int32_t off = 0;
-	if (tzdef && tz_to_offset(*tzdef, utc, off) &&
-	    tz_to_offset(*tzdef, utc - off * 60, off))
+	if (tzdef && tz_utc_to_offset(*tzdef, utc, off))
 		return rop_util_unix_to_rtime(utc - off * 60);
 	return rop_util_unix_to_rtime(utc - tzOffset.count());
 }
