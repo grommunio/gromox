@@ -2427,6 +2427,9 @@ tAttachment::tAttachment(const sAttachmentId& aid, const sShape& shape)
 	fromProp(shape.get(PR_ATTACH_CONTENT_ID), ContentId);
 	fromProp(shape.get(PR_ATTACH_SIZE), Size);
 	fromProp(shape.get(PR_LAST_MODIFICATION_TIME), LastModifiedTime);
+	auto made = shape.get<const mapitime_t>(PR_CREATION_TIME);
+	if (made != nullptr)
+		CreationTime = *made;
 	auto flags = shape.get<const uint32_t>(PR_ATTACH_FLAGS);
 	if (flags != nullptr && *flags & ATT_MHTML_REF)
 		IsInline = true;

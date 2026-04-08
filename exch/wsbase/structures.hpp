@@ -648,6 +648,7 @@ struct GX_EXPORT tAttachment : public NS_Types {
 	std::optional<int32_t> Size;
 	std::optional<sTimePoint> LastModifiedTime; ///< PR_LAST_MODIFICATION_TIME
 	std::optional<bool> IsInline; ///< PR_ATTACH_FLAGS & ATT_MHTML_REF
+	std::optional<mapitime_t> CreationTime; ///< PR_CREATION_TIME, internal
 
 	void serialize(tinyxml2::XMLElement *) const;
 };

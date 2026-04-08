@@ -27,15 +27,18 @@
 #include <gromox/element_data.hpp>
 #include <gromox/fileio.h>
 #include <gromox/freebusy.hpp>
+#include <gromox/ical.hpp>
 #include <gromox/json.hpp>
 #include <gromox/mapitags.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/namedtags.hpp>
+#include <gromox/oxcmail.hpp>
 #include <gromox/propval.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/usercvt.hpp>
 #include <gromox/util.hpp>
+#include <gromox/vcard.hpp>
 #include "exceptions.hpp"
 #include "ops.hpp"
 #include "search.hpp"
@@ -1144,6 +1147,66 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 	return data;
 }
 
+namespace {
+
+/**
+ * Append an attachment to a message and save the message
+ *
+ * @ctx:       Request context
+ * @dir:       Store directory
+ * @fid:       Parent folder ID
+ * @mid:       Message ID
+ * @props:     Properties of the attachment
+ *
+ * Returns the number of the new attachment.
+ */
+uint32_t append_attachment(const context &ctx, const std::string &dir,
+    uint64_t fid, uint64_t mid, const TPROPVAL_ARRAY &props)
+{
+	auto mInst = ctx.be().loadCurrentMessageInstance(dir, fid, mid);
+	uint32_t aInstId = 0, aNum = 0;
+	if (!ctx.be().exmdb.create_attachment_instance(dir.c_str(),
+	    mInst->instanceId, &aInstId, &aNum))
+		throw mb_error::ItemSave(E3094);
+	/* The flush copies the attachment into the message instance */
+	auto cl_inst = HX::make_scope_exit([&] {
+		ctx.be().exmdb.unload_instance(dir.c_str(), aInstId);
+	});
+
+	static constexpr uint32_t rendpos = UINT32_MAX;
+	mapitime_t modtime = rop_util_current_nttime();
+	const TAGGED_PROPVAL initProps[] = {
+		{PR_ATTACH_NUM, &aNum},
+		{PR_RENDERING_POSITION, deconst(&rendpos)},
+		{PR_CREATION_TIME, &modtime},
+		{PR_LAST_MODIFICATION_TIME, &modtime},
+	};
+	const TPROPVAL_ARRAY initList = {std::size(initProps), deconst(initProps)};
+	PROBLEM_ARRAY initProblems;
+	if (!ctx.be().exmdb.set_instance_properties(dir.c_str(),
+	    aInstId, &initList, &initProblems))
+		throw mb_error::ItemSave(E3429);
+
+	attachment_content ac{};
+	ac.proplist = props;
+	ac.pembedded = nullptr;
+	PROBLEM_ARRAY problems;
+	if (!ctx.be().exmdb.write_attachment_instance(dir.c_str(),
+	    aInstId, &ac, false, &problems))
+		throw mb_error::ItemSave(E3430);
+	ec_error_t err;
+	if (!ctx.be().exmdb.flush_instance(dir.c_str(),
+	    aInstId, &err) || err != ecSuccess)
+		throw mb_error::ItemSave(E3431);
+	ctx.stampInstance(dir, mid, mInst->instanceId);
+	if (!ctx.be().exmdb.flush_instance(dir.c_str(),
+	    mInst->instanceId, &err) || err != ecSuccess)
+		throw mb_error::ItemSave(E3476);
+	return aNum;
+}
+
+}
+
 /**
  * @brief      Process CreateAttachment
  *
@@ -1168,44 +1231,10 @@ mCreateAttachmentResponse execute(mCreateAttachmentRequest &&request, const cont
 		ctx.assertCanReadPrivate(dir, parentFolder, rights, mid.messageId());
 
 		for (const tFileAttachment &att : request.Attachments) try {
-			auto mInst = ctx.be().loadCurrentMessageInstance(dir,
-			             parentFolder.folderId, mid.messageId());
-			uint32_t aInstId = 0, aNum = 0;
-			if (!ctx.be().exmdb.create_attachment_instance(dir.c_str(),
-			    mInst->instanceId, &aInstId, &aNum))
-				throw mb_error::ItemSave(E3094);
-
-			static constexpr uint32_t rendpos = UINT32_MAX;
-			mapitime_t modtime = rop_util_current_nttime();
-			const TAGGED_PROPVAL initProps[] = {
-				{PR_ATTACH_NUM, &aNum},
-				{PR_RENDERING_POSITION, deconst(&rendpos)},
-				{PR_CREATION_TIME, &modtime},
-				{PR_LAST_MODIFICATION_TIME, &modtime},
-			};
-			const TPROPVAL_ARRAY initList = {std::size(initProps), deconst(initProps)};
-			PROBLEM_ARRAY initProblems;
-			if (!ctx.be().exmdb.set_instance_properties(dir.c_str(),
-			    aInstId, &initList, &initProblems))
-				throw mb_error::ItemSave(E3429);
-
-			ATTACHMENT_CONTENT ac{};
 			auto props = att.props();
-			ac.proplist.count = props.size();
-			ac.proplist.ppropval = props.data();
-			ac.pembedded = nullptr;
-			PROBLEM_ARRAY problems;
-			if (!ctx.be().exmdb.write_attachment_instance(dir.c_str(),
-			    aInstId, &ac, false, &problems))
-				throw mb_error::ItemSave(E3430);
-			ec_error_t err;
-			if (!ctx.be().exmdb.flush_instance(dir.c_str(),
-			    aInstId, &err) || err != ecSuccess)
-				throw mb_error::ItemSave(E3431);
-			ctx.stampInstance(dir, mid.messageId(), mInst->instanceId);
-			if (!ctx.be().exmdb.flush_instance(dir.c_str(),
-			    mInst->instanceId, &err) || err != ecSuccess)
-				throw mb_error::ItemSave(E3476);
+			auto aNum = append_attachment(ctx, dir, parentFolder.folderId,
+			            mid.messageId(), {static_cast<uint16_t>(props.size()),
+			            props.data()});
 
 			mCreateAttachmentResponseMessage msg;
 			sAttachmentId aid(ctx.getItemEntryId(dir, mid.messageId()), aNum);
@@ -3099,6 +3128,7 @@ mGetItemResponse execute(mGetItemRequest &&request, const context &ctx)
 			msg.Items.emplace_back(ctx.loadOccurrence(dir, parentFolder.folderId, mid, basedate, shape));
 		} else if (itemId.type == tItemId::ID_OCCURRENCE) {
 			sOccurrenceId oid(itemId.Id.data(), itemId.Id.size());
+			ctx.checkOccurrence(dir, mid, oid.basedate);
 			msg.Items.emplace_back(ctx.loadOccurrence(dir, parentFolder.folderId, mid, oid.basedate, shape));
 		} else {
 			msg.Items.emplace_back(ctx.loadItem(dir, parentFolder.folderId, mid, shape));
@@ -4199,6 +4229,241 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 	results.SearchResultsCount = results.Items.size();
 	data.success();
 	return data;
+}
+
+namespace {
+
+/**
+ * Resolve the message of an attachment request
+ *
+ * @ctx:   Request context
+ * @meid:  Message entry ID
+ * @need:  Folder right the caller must hold
+ * @dir:   Receives the store directory
+ *
+ * Returns the parent folder of the message.
+ */
+sFolderSpec attachment_parent(const context &ctx, const sMessageEntryId &meid,
+    uint32_t need, std::string &dir)
+{
+	sFolderSpec folder = ctx.resolveFolder(meid);
+	dir = ctx.getDir(folder);
+	ctx.validate(dir, meid);
+	auto rights = ctx.permissions(dir, folder.folderId);
+	if (!(rights & need))
+		throw mb_error::AccessDenied(need == frightsEditAny ? E3190 : E3135);
+	ctx.assertCanReadPrivate(dir, folder, rights, meid.messageId());
+	return folder;
+}
+
+/**
+ * Add the recipients of an embedded message to its item
+ */
+void embedded_recipients(const message_content &content, uint64_t special,
+    sItem &item)
+{
+	auto rcpts = content.children.prcpts;
+	if (rcpts == nullptr || !(special & (sShape::ToRecipients |
+	    sShape::CcRecipients | sShape::BccRecipients)))
+		return;
+	std::visit([&](auto &it) {
+		if constexpr (std::is_base_of_v<tMessage, std::decay_t<decltype(it)>>) {
+			for (const auto &rcpt : *rcpts) {
+				auto type = rcpt.get<const uint32_t>(PR_RECIPIENT_TYPE);
+				if (type == nullptr)
+					continue;
+				auto &list = *type == MAPI_TO ? it.ToRecipients :
+				             *type == MAPI_CC ? it.CcRecipients :
+				             it.BccRecipients;
+				auto bit = *type == MAPI_TO ? sShape::ToRecipients :
+				           *type == MAPI_CC ? sShape::CcRecipients :
+				           *type == MAPI_BCC ? sShape::BccRecipients : 0;
+				if (!(special & bit))
+					continue;
+				if (!list)
+					list.emplace();
+				list->emplace_back(rcpt);
+			}
+		}
+	}, item);
+}
+
+/**
+ * Export an embedded message in the format of its class
+ *
+ * @ctx:      Request context
+ * @dir:      Store directory
+ * @content:  Embedded message
+ * @log_id:   Name of the message in log lines
+ * @type:     Receives the media type of the result
+ *
+ * Returns the iCalendar, vCard or MIME text.
+ */
+std::string export_embedded(const context &ctx, const std::string &dir,
+    const message_content &content, const std::string &log_id, std::string &type)
+{
+	auto cls = content.proplist.get<const char>(PR_MESSAGE_CLASS);
+	auto get_propids = [&](std::span<const property_name> names, PROPID_ARRAY *ids) {
+		*ids = ctx.getNamedPropIds(dir, names);
+		return true;
+	};
+	std::string text;
+	if (cls != nullptr && class_match_prefix(cls, "IPM.Appointment") == 0) {
+		oxcical_converter cvt;
+		cvt.log_id      = log_id.c_str();
+		cvt.org_name    = ctx.be().x500_org_name.c_str();
+		cvt.alloc       = context::alloc;
+		cvt.get_propids = get_propids;
+		cvt.id2user     = mysql_adaptor_userid_to_name;
+		ical cal;
+		if (cvt.mapi_to_ical(content, cal) &&
+		    cal.serialize(text) == ecSuccess) {
+			type = "text/calendar";
+			return text;
+		}
+	} else if (cls != nullptr && class_match_prefix(cls, "IPM.Contact") == 0) {
+		oxvcard_converter cvt;
+		cvt.log_id      = log_id.c_str();
+		cvt.get_propids = get_propids;
+		vcard card;
+		if (cvt.mapi_to_vcard(content, card) && card.serialize(text)) {
+			type = "text/vcard";
+			return text;
+		}
+	}
+	type = "message/rfc822";
+	return ctx.exportContent(dir, content, log_id);
+}
+
+}
+
+/**
+ * List the attachments of a message
+ *
+ * @ctx:   Request context
+ * @meid:  Message entry ID
+ *
+ * The caller needs frightsReadAny. Private items are handled as in
+ * GetAttachment. Of the hidden attachments, only inline ones are listed.
+ * No content is read.
+ *
+ * Returns attachments in the order of the store.
+ */
+std::vector<sAttachment> list_attachments(const context &ctx,
+    const sMessageEntryId &meid)
+{
+	static constexpr proptag_t tags[] = {
+		PR_ATTACH_NUM, PR_ATTACH_METHOD, PR_DISPLAY_NAME,
+		PR_ATTACH_MIME_TAG, PR_ATTACH_CONTENT_ID,
+		PR_ATTACH_LONG_FILENAME, PR_ATTACH_FLAGS, PR_ATTACH_SIZE,
+		PR_LAST_MODIFICATION_TIME, PR_ATTACHMENT_HIDDEN,
+		PR_CREATION_TIME,
+	};
+	std::string dir;
+	auto folder = attachment_parent(ctx, meid, frightsReadAny, dir);
+	auto mInst = ctx.be().loadCurrentMessageInstance(dir, folder.folderId,
+	             meid.messageId());
+	tarray_set rows{};
+	if (!ctx.be().exmdb.query_message_instance_attachment_table(dir.c_str(),
+	    mInst->instanceId, proptag_cspan{tags}, 0, INT32_MAX, &rows))
+		throw DispatchError(E3079);
+
+	std::vector<sAttachment> out;
+	out.reserve(rows.count);
+	for (const auto &row : rows) {
+		auto num    = row.get<const uint32_t>(PR_ATTACH_NUM);
+		auto hidden = row.get<const uint8_t>(PR_ATTACHMENT_HIDDEN);
+		auto flags  = row.get<const uint32_t>(PR_ATTACH_FLAGS);
+		/* MAPI clients hide the images of an HTML body as well */
+		bool shown = hidden == nullptr || !*hidden ||
+		             (flags != nullptr && *flags & ATT_MHTML_REF);
+		if (num == nullptr || !shown)
+			continue;
+		out.emplace_back(tAttachment::create(sAttachmentId(meid, *num),
+			sShape(row)));
+	}
+	return out;
+}
+
+/**
+ * Load one attachment
+ *
+ * @ctx:   Request context
+ * @aid:   Attachment ID
+ * @opts:  What to load besides the properties
+ *
+ * Rights and private items are checked as in GetAttachment.
+ * Returns the attachment and the export of its embedded item.
+ */
+attachment_data get_attachment(const context &ctx, const sAttachmentId &aid,
+    const attachment_opts &opts)
+{
+	static constexpr proptag_t tags[] = {
+		PR_ATTACH_METHOD, PR_DISPLAY_NAME, PR_ATTACH_MIME_TAG,
+		PR_ATTACH_CONTENT_ID, PR_ATTACH_LONG_FILENAME, PR_ATTACH_FLAGS,
+		PR_ATTACH_SIZE, PR_LAST_MODIFICATION_TIME, PR_CREATION_TIME,
+		PR_ATTACH_DATA_BIN,
+	};
+	std::string dir;
+	attachment_parent(ctx, aid, frightsReadAny, dir);
+	auto &exmdb = ctx.be().exmdb;
+	ctx.be().loadCurrentMessageInstance(dir, aid.folderId(),
+		aid.messageId(), true);
+	auto aInst = ctx.be().loadAttachmentInstance(dir, aid.folderId(),
+	             aid.messageId(), aid.attachment_num);
+	TPROPVAL_ARRAY props;
+	if (!exmdb.get_instance_properties(dir.c_str(), 0, aInst->instanceId,
+	    proptag_cspan{tags, std::size(tags) - (opts.content ? 0 : 1)}, &props))
+		throw DispatchError(E3083);
+	attachment_data out;
+	out.att = tAttachment::create(aid, sShape(props));
+	auto ia = std::get_if<tItemAttachment>(&out.att);
+	if (ia == nullptr || (!opts.exported && opts.item_shape == nullptr))
+		return out;
+
+	auto eInst = ctx.be().loadEmbeddedInstance(dir, aInst);
+	message_content content{};
+	if (!exmdb.read_message_instance(dir.c_str(), eInst->instanceId, &content))
+		throw DispatchError(E3208);
+	auto cls   = content.proplist.get<const char>(PR_MESSAGE_CLASS);
+	auto shape = opts.item_shape == nullptr ? nullptr :
+	             opts.item_shape(opts.arg, znul(cls));
+	if (shape != nullptr) {
+		shape->clean();
+		shape->x500Org = ctx.be().x500_org_name.c_str();
+		ctx.getNamedTags(dir, *shape);
+		TPROPVAL_ARRAY iprops;
+		if (!exmdb.get_instance_properties(dir.c_str(), 0,
+		    eInst->instanceId, shape->proptags(), &iprops))
+			throw DispatchError(E3083);
+		shape->properties(iprops);
+		auto &item = ia->Item.emplace(tItem::create(*shape));
+		embedded_recipients(content, shape->specials(), item);
+	}
+	if (opts.exported)
+		out.exported = export_embedded(ctx, dir, content, dir + ":a" +
+		               std::to_string(aid.attachment_num), out.exported_type);
+	return out;
+}
+
+/**
+ * Add an attachment to a message
+ *
+ * @ctx:       Request context
+ * @meid:      Message entry ID
+ * @props:     Properties as made by tFileAttachment::props()
+ *
+ * Rights are checked as in CreateAttachment.
+ * Returns the ID of the new attachment.
+ */
+sAttachmentId create_attachment(const context &ctx, const sMessageEntryId &meid,
+    const TPROPVAL_ARRAY &props)
+{
+	std::string dir;
+	auto folder = attachment_parent(ctx, meid, frightsEditAny, dir);
+	auto num = append_attachment(ctx, dir, folder.folderId,
+	           meid.messageId(), props);
+	return sAttachmentId(ctx.getItemEntryId(dir, meid.messageId()), num);
 }
 
 }
