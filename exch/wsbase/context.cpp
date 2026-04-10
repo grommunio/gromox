@@ -7714,6 +7714,11 @@ void context::toContent(const std::string &dir, tContact &item,
 			const char *displayName = entry.Name ? entry.Name->c_str() : entry.Entry.c_str();
 			shape.write(dispName, TAGGED_PROPVAL{PT_UNICODE, const_cast<char*>(displayName)});
 		}
+
+	/* These are needed by the contacts address book of Outlook */
+	tContact::declareEmailBook(shape);
+	tContact::genEmailBook(shape, {});
+
 	if (item.ImAddresses)
 		for (const tImAddressDictionaryEntry &entry : *item.ImAddresses)
 			if (entry.Key == Enum::ImAddress1)

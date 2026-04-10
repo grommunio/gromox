@@ -3215,6 +3215,203 @@ void tContact::genFields(sShape& shape)
 	}
 }
 
+namespace {
+
+/* MS-OXOCNTC v21 §2.2.1.2.11 */
+const PROPERTY_NAME NtBookEmailList = {MNID_ID, PSETID_Address, PidLidAddressBookProviderEmailList};
+const PROPERTY_NAME NtBookArrayType = {MNID_ID, PSETID_Address, PidLidAddressBookProviderArrayType};
+constexpr uint32_t bookEmailSlots = 3, bookSlots = 6;
+
+/* PidLidEmailNOriginalDisplayName and PidLidEmailNOriginalEntryId */
+const struct {
+	const PROPERTY_NAME &addr, &type, &disp;
+	PROPERTY_NAME origName, origEntry;
+} bookSlotNames[bookEmailSlots] = {
+	{
+		NtEmailAddress1, NtEmailAddressType1, NtEmailDisplayName1,
+		{MNID_ID, PSETID_Address, PidLidEmail1OriginalDisplayName},
+		{MNID_ID, PSETID_Address, PidLidEmail1OriginalEntryId}
+	},
+	{
+		NtEmailAddress2, NtEmailAddressType2, NtEmailDisplayName2,
+		{MNID_ID, PSETID_Address, PidLidEmail2OriginalDisplayName},
+		{MNID_ID, PSETID_Address, PidLidEmail2OriginalEntryId}
+	},
+	{
+		NtEmailAddress3, NtEmailAddressType3, NtEmailDisplayName3,
+		{MNID_ID, PSETID_Address, PidLidEmail3OriginalDisplayName},
+		{MNID_ID, PSETID_Address, PidLidEmail3OriginalEntryId}
+	},
+};
+
+/* Return the text that is about to be written under a name, else nullptr */
+const char *writtenText(const sShape &shape, const PROPERTY_NAME &name)
+{
+	if (shape.tag(name) == 0)
+		return nullptr;
+	const auto *prop = shape.writes(name);
+	return prop != nullptr && prop->proptag != 0 ?
+	       static_cast<const char *>(prop->pvalue) : nullptr;
+}
+
+/* Check whether a name with a known id is about to be removed */
+bool removesName(const sShape &shape, const PROPERTY_NAME &name)
+{
+	auto tag = shape.tag(name);
+	const auto &gone = shape.remove_vec();
+	return PROP_ID(tag) != 0 && ct_contains(gone, tag);
+}
+
+/* Remove a name with a known id. A new item has nothing to remove. */
+void removeName(sShape &shape, const PROPERTY_NAME &name)
+{
+	auto tag = shape.tag(name);
+	if (PROP_ID(tag) != 0)
+		shape.remove(tag);
+}
+
+/* Build a one-off entry id of an SMTP address, nullptr if it cannot be made */
+BINARY *mkOneOff(const char *name, const char *addr)
+{
+	ONEOFF_ENTRYID_view oneoff;
+	oneoff.ctrl_flags    = MAPI_ONE_OFF_NO_RICH_INFO | MAPI_ONE_OFF_UNICODE;
+	oneoff.pdisplay_name = name;
+	oneoff.paddress_type = "SMTP";
+	oneoff.pmail_address = addr;
+	EXT_PUSH ep;
+	if (!ep.init(nullptr, 0, EXT_FLAG_UTF16) ||
+	    ep.p_oneoff_eid(oneoff) != pack_result::ok)
+		return nullptr;
+	auto data = context::alloc<char>(ep.m_offset);
+	memcpy(data, ep.m_udata, ep.m_offset);
+	return context::construct<BINARY>(BINARY{ep.m_offset, {data}});
+}
+
+} /* anonymous namespace */
+
+/**
+ * Declare the names that genEmailBook writes
+ *
+ * @shape: Shape to add the names to
+ *
+ * Does nothing unless the shape names an e-mail address slot.
+ */
+void tContact::declareEmailBook(sShape &shape)
+{
+	if (std::none_of(std::begin(bookSlotNames), std::end(bookSlotNames),
+	    [&](const auto &slot) { return shape.tag(slot.addr) != 0; }))
+		return;
+	auto declare = [&](const PROPERTY_NAME &name, proptype_t type) {
+		if (shape.tag(name) == 0)
+			shape.add(name, type);
+	};
+	declare(NtBookEmailList, PT_MV_LONG);
+	declare(NtBookArrayType, PT_LONG);
+	for (const auto &s : bookSlotNames) {
+		declare(s.origName, PT_UNICODE);
+		declare(s.origEntry, PT_BINARY);
+	}
+}
+
+/**
+ * Return the tags that genEmailBook needs of the stored contact
+ *
+ * @shape: Shape with resolved names
+ *
+ * Returns the tags to load, or empty if no e-mail address slot changes.
+ */
+std::vector<proptag_t> tContact::emailBookTags(const sShape &shape)
+{
+	std::vector<proptag_t> tags;
+	if (PROP_ID(shape.tag(NtBookArrayType)) == 0)
+		return tags;
+	bool touched = false;
+	for (const auto &s : bookSlotNames) {
+		auto tag = shape.tag(s.addr);
+		if (PROP_ID(tag) == 0)
+			continue;
+		tags.emplace_back(tag);
+		touched |= writtenText(shape, s.addr) != nullptr ||
+		           removesName(shape, s.addr);
+	}
+	if (!touched)
+		return {};
+	tags.emplace_back(shape.tag(NtBookArrayType));
+	return tags;
+}
+
+/**
+ * Generate the address book properties of the e-mail slots
+ *
+ * @shape:  Shape with the written and removed slots.
+ * @before: Stored properties named by emailBookTags. Empty
+ *          for a new contact.
+ *
+ * Outlook offers a contact as recipient only if the provider list and
+ * mask name a slot. A written slot also gets its original display name
+ * and a one-off entry id. A removed slot loses both. The names must have
+ * been declared with declareEmailBook.
+ */
+void tContact::genEmailBook(sShape &shape, const TPROPVAL_ARRAY &before)
+{
+	if (shape.tag(NtBookArrayType) == 0)
+		return;
+	auto stored = before.get<const uint32_t>(shape.tag(NtBookArrayType));
+	/* The bits of the fax numbers stay as they are */
+	uint32_t mask = stored != nullptr ? *stored & ((1U << bookSlots) - 1) &
+	                ~((1U << bookEmailSlots) - 1) : 0;
+	bool touched = false;
+	for (uint32_t k = 0; k < bookEmailSlots; ++k) {
+		const auto &s = bookSlotNames[k];
+		auto addr = writtenText(shape, s.addr);
+		if (addr != nullptr && *addr == '\0')
+			addr = nullptr;
+		if (addr == nullptr && !removesName(shape, s.addr)) {
+			auto old = before.get<const char>(shape.tag(s.addr));
+			if (old != nullptr && *old != '\0')
+				mask |= 1U << k;
+			continue;
+		}
+		touched = true;
+		if (addr == nullptr) {
+			removeName(shape, s.origName);
+			removeName(shape, s.origEntry);
+			continue;
+		}
+		mask |= 1U << k;
+		if (writtenText(shape, s.origName) == nullptr)
+			shape.write(s.origName, TAGGED_PROPVAL{PT_UNICODE,
+				deconst(addr)});
+		if (shape.writes(s.origEntry) != nullptr &&
+		    shape.writes(s.origEntry)->proptag != 0)
+			continue;
+		auto type  = writtenText(shape, s.type);
+		auto name  = writtenText(shape, s.disp);
+		auto entry = type != nullptr && strcasecmp(type, "SMTP") != 0 ?
+		             nullptr : mkOneOff(name != nullptr ? name : addr, addr);
+		if (entry != nullptr)
+			shape.write(s.origEntry, TAGGED_PROPVAL{PT_BINARY, entry});
+		else
+			removeName(shape, s.origEntry);
+	}
+	if (!touched)
+		return;
+	if (mask == 0) {
+		removeName(shape, NtBookEmailList);
+		removeName(shape, NtBookArrayType);
+		return;
+	}
+	auto list = context::construct<LONG_ARRAY>();
+	list->pl  = context::alloc<uint32_t>(bookSlots);
+	list->count = 0;
+	for (uint32_t k = 0; k < bookSlots; ++k)
+		if (mask & (1U << k))
+			list->pl[list->count++] = k;
+	shape.write(NtBookEmailList, TAGGED_PROPVAL{PT_MV_LONG, list});
+	shape.write(NtBookArrayType, TAGGED_PROPVAL{PT_LONG,
+		context::construct<uint32_t>(mask)});
+}
+
 /**
  * @brief      Build combined address from (optional) parts
  *

@@ -2594,6 +2594,9 @@ struct GX_EXPORT tContact : public tItem {
 	                             const std::optional<std::string>&);
 
 	static void genFields(sShape&);
+	static void declareEmailBook(sShape &);
+	static std::vector<gromox::proptag_t> emailBookTags(const sShape &);
+	static void genEmailBook(sShape &, const TPROPVAL_ARRAY &);
 };
 
 struct GX_EXPORT tItemChange {

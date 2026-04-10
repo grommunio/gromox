@@ -141,6 +141,7 @@ extern GX_EXPORT Structures::sFolder update_folder(const context &, const Struct
 extern GX_EXPORT std::vector<Structures::sAttachment> list_attachments(const context &, const Structures::sMessageEntryId &);
 extern GX_EXPORT attachment_data get_attachment(const context &, const Structures::sAttachmentId &, const attachment_opts &);
 extern GX_EXPORT Structures::sAttachmentId create_attachment(const context &, const Structures::sMessageEntryId &, const TPROPVAL_ARRAY &props);
+extern GX_EXPORT void set_contact_photo(const context &, const Structures::sMessageEntryId &, std::string_view image, const char *mime, const char *filename);
 extern GX_EXPORT std::optional<std::string> load_user_photo(const context &, const std::string &dir);
 extern GX_EXPORT find_result find_items(const context &, const find_query &, Structures::sShape &);
 extern GX_EXPORT find_result find_items(const context &, const find_query &, Structures::sShape &, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);

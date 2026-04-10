@@ -4466,4 +4466,64 @@ sAttachmentId create_attachment(const context &ctx, const sMessageEntryId &meid,
 	return sAttachmentId(ctx.getItemEntryId(dir, meid.messageId()), num);
 }
 
+/**
+ * Replace the photo of a contact
+ *
+ * @ctx:       Request context
+ * @meid:      Message entry ID of the contact
+ * @image:     Bytes of the image
+ * @mime:      Content type of the image
+ * @filename:  File name of the attachment
+ *
+ * Every attachment marked as contact photo is dropped, the image becomes
+ * the only one, and PidLidHasPicture is set. All of it is saved with one
+ * change. Rights are checked as in CreateAttachment.
+ */
+void set_contact_photo(const context &ctx, const sMessageEntryId &meid,
+    std::string_view image, const char *mime, const char *filename)
+{
+	static constexpr proptag_t tags[] = {PR_ATTACH_NUM, PR_ATTACHMENT_CONTACTPHOTO};
+	static const PROPERTY_NAME hasPicture = {MNID_ID, PSETID_Address,
+		PidLidHasPicture};
+	std::string dir;
+	auto folder = attachment_parent(ctx, meid, frightsEditAny, dir);
+	auto mid    = meid.messageId();
+	auto &exmdb = ctx.be().exmdb;
+	auto mInst  = ctx.be().loadCurrentMessageInstance(dir, folder.folderId, mid);
+	tarray_set rows{};
+	if (!exmdb.query_message_instance_attachment_table(dir.c_str(),
+	    mInst->instanceId, proptag_cspan{tags}, 0, INT32_MAX, &rows))
+		throw DispatchError(E3079);
+
+	for (const auto &row : rows) {
+		auto num   = row.get<const uint32_t>(PR_ATTACH_NUM);
+		auto photo = row.get<const uint8_t>(PR_ATTACHMENT_CONTACTPHOTO);
+		if (num == nullptr || photo == nullptr || !*photo)
+			continue;
+		if (!exmdb.delete_message_instance_attachment(dir.c_str(),
+		    mInst->instanceId, *num))
+			throw mb_error::ItemSave(E3432);
+		ctx.be().unloadAttachmentInstance(dir, mid, *num);
+	}
+
+	TAGGED_PROPVAL flag{PROP_TAG(PT_BOOLEAN, ctx.getNamedPropId(dir,
+		hasPicture, true)), deconst(&byte_value_one)};
+	const TPROPVAL_ARRAY flags{1, &flag};
+	PROBLEM_ARRAY problems;
+	if (PROP_ID(flag.proptag) == 0 ||
+	    !exmdb.set_instance_properties(dir.c_str(), mInst->instanceId,
+	    &flags, &problems))
+		throw mb_error::ItemSave(E3652);
+
+	tFileAttachment att;
+	att.Name           = filename;
+	att.ContentType    = mime;
+	att.IsContactPhoto = true;
+	att.Content.emplace(std::string(image));
+	auto props = att.props();
+	/* This saves the message instance, with the changes made above */
+	append_attachment(ctx, dir, folder.folderId, mid,
+		{static_cast<uint16_t>(props.size()), props.data()});
+}
+
 }
