@@ -1723,6 +1723,8 @@ struct GX_EXPORT tIntervalRecurrencePatternBase : public tRecurrencePatternBase 
 
 /**
  * Types.xsd:4577
+ *
+ * @Interval: Years between occurrences (not in the XML type)
  */
 struct GX_EXPORT tRelativeYearlyRecurrencePattern : public tRecurrencePatternBase {
 	static constexpr char NAME[] = "RelativeYearlyRecurrence";
@@ -1730,6 +1732,7 @@ struct GX_EXPORT tRelativeYearlyRecurrencePattern : public tRecurrencePatternBas
 	std::string DaysOfWeek;
 	Enum::DayOfWeekIndexType DayOfWeekIndex;
 	Enum::MonthNamesType Month;
+	int Interval = 1;
 
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -1742,12 +1745,15 @@ struct GX_EXPORT tRelativeYearlyRecurrencePattern : public tRecurrencePatternBas
 
 /**
  * Types.xsd:4589
+ *
+ * @Interval: Years between occurrences (not in the XML type)
  */
 struct GX_EXPORT tAbsoluteYearlyRecurrencePattern : public tRecurrencePatternBase {
 	static constexpr char NAME[] = "AbsoluteYearlyRecurrence";
 
 	int DayOfMonth;
 	Enum::MonthNamesType Month;
+	int Interval = 1;
 
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -5315,5 +5321,6 @@ extern GX_EXPORT void putSensitivity(uint32_t idx, sShape &);
 extern GX_EXPORT void putDate(proptag_t, time_point, bool local, sShape &);
 extern GX_EXPORT void putPercentComplete(double pc, sShape &);
 extern GX_EXPORT void putStrArray(proptag_t, const std::vector<std::string> &, sShape &);
+extern GX_EXPORT tTaskRecurrence taskRecurrenceOf(const RECURRENCE_PATTERN &);
 
 }

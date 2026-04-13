@@ -101,8 +101,12 @@ class GX_EXPORT context {
 	void checkOccurrence(const std::string &, uint64_t, uint32_t) const;
 	void deleteOccurrence(const std::string &, uint64_t, uint64_t, uint32_t) const;
 	void updateOccurrence(const std::string &, uint64_t, uint64_t, uint32_t, const TPROPVAL_ARRAY &, const proptag_cspan &) const;
-	void applyRecurrence(const std::string &, uint64_t, const Structures::tRecurrenceType &, Structures::sShape &) const;
-	void moveRecurrence(const std::string &, uint64_t, Structures::sShape &) const;
+	std::vector<mapitime_t> applyRecurrence(const std::string &, uint64_t, const Structures::tRecurrenceType &, Structures::sShape &) const;
+	std::vector<mapitime_t> moveRecurrence(const std::string &, uint64_t, Structures::sShape &) const;
+	std::vector<mapitime_t> exceptionReplaceTimes(const std::string &, uint64_t) const;
+	void deleteExceptionAttachments(const std::string &, uint64_t, uint64_t, const std::vector<mapitime_t> &) const;
+	static BINARY *taskRecurrence(const Structures::tTaskRecurrence &);
+	static BINARY *taskRecurrenceNext(const BINARY &, uint32_t &minutes);
 	void updateAttendees(const std::string&, const Structures::sFolderSpec&, uint64_t, const Structures::sShape&, const TARRAY_SET&, bool) const;
 	void propagateAttendees(const std::string &, uint64_t, uint64_t, const std::vector<std::pair<std::string, uint32_t>> &, const std::vector<const TPROPVAL_ARRAY *> &) const;
 	void updateMessageRecipients(const std::string&, const Structures::sFolderSpec&, uint64_t, const Structures::sShape&) const;
@@ -206,6 +210,7 @@ class GX_EXPORT context {
 	bool saveRecurBlob(const std::string &, uint64_t, proptag_t, const APPOINTMENT_RECUR_PAT &) const;
 	std::pair<proptag_t, APPOINTMENT_RECUR_PAT> loadRecurPat(const std::string &, uint64_t) const;
 	void deleteExceptionAttachment(const std::string &, uint64_t, uint64_t, uint32_t) const;
+	std::vector<mapitime_t> exceptionReplaceTimes(const std::string &, uint64_t, const std::vector<uint32_t> &) const;
 	void toInstance(const std::string &, uint32_t, MESSAGE_CONTENT &) const;
 	void sendInstance(const std::string &, const Structures::sFolderSpec &, uint64_t, const MESSAGE_CONTENT &, uint32_t, const char *, bool) const;
 

@@ -199,6 +199,19 @@ void daysofweek_to_pts(const std::string& daysOfWeek, uint32_t& weekrecur)
 }
 
 /**
+ * Compute the period of a yearly pattern in months
+ *
+ * @years:  Years between two occurrences, 1 for every request
+ *          that came as XML
+ */
+static uint32_t yearly_period(int years)
+{
+	if (years < 1 || years > 99)
+		throw mb_error::CalendarInvalidRecurrence(E3273);
+	return 12 * years;
+}
+
+/**
  * @brief Calculate the first ever day, week, or month of a recurring series
  *
  * @param recur_pat
@@ -3390,6 +3403,152 @@ void context::deleteExceptionAttachment(const std::string &dir,
 }
 
 /**
+ * List the replace times of the exception attachments of some days
+ *
+ * @dir:  Store directory
+ * @mid:  Message ID of the recurring master
+ * @days: Basedates of the occurrences
+ */
+std::vector<mapitime_t> context::exceptionReplaceTimes(const std::string &dir,
+    uint64_t mid, const std::vector<uint32_t> &days) const
+{
+	std::vector<mapitime_t> out;
+	auto fid = days.empty() ? nullptr :
+	           getItemProp<const uint64_t>(dir, mid, PidTagParentFolderId);
+	if (fid == nullptr)
+		return out;
+	auto &exmdb = m_be.exmdb;
+	m_be.unloadMessageInstance(dir, mid);
+	auto mInst = m_be.loadMessageInstance(dir, *fid, mid);
+	uint16_t count = 0;
+	if (!exmdb.get_message_instance_attachments_num(dir.c_str(),
+	    mInst->instanceId, &count))
+		throw DispatchError(E3485);
+	const proptag_t tags[] = {PROP_TAG(PT_SYSTIME,
+		getNamedPropId(dir, NtExceptionReplaceTime, true))};
+	auto series = loadSeriesTimes(dir, mid);
+	for (uint16_t i = 0; i < count; ++i) {
+		auto aInst = m_be.loadAttachmentInstance(dir, *fid, mid, i);
+		std::shared_ptr<backend::ExmdbInstance> eInst;
+		try {
+			eInst = m_be.loadEmbeddedInstance(dir, aInst);
+		} catch (const DispatchError &) {
+			continue; /* skip non-embedded attachments */
+		}
+		TPROPVAL_ARRAY props{};
+		if (!exmdb.get_instance_properties(dir.c_str(), 0,
+		    eInst->instanceId, proptag_cspan{tags}, &props))
+			throw DispatchError(E3486);
+		auto extime = props.get<const mapitime_t>(tags[0]);
+		if (extime != nullptr && std::any_of(days.begin(), days.end(),
+		    [&](uint32_t d) { return series.replaces(d, *extime); }))
+			out.emplace_back(*extime);
+	}
+	return out;
+}
+
+/**
+ * List the replace times of all exceptions of a series
+ *
+ * @dir: Store directory
+ * @mid: Message ID of the recurring master
+ *
+ * For a series that loses its pattern, none of its exceptions has a place
+ * in the single appointment that is left.
+ */
+std::vector<mapitime_t> context::exceptionReplaceTimes(const std::string &dir,
+    uint64_t mid) const
+{
+	std::vector<mapitime_t> out;
+	auto fid = getItemProp<const uint64_t>(dir, mid, PidTagParentFolderId);
+	if (fid == nullptr)
+		return out;
+	auto &exmdb = m_be.exmdb;
+	m_be.unloadMessageInstance(dir, mid);
+	auto mInst = m_be.loadMessageInstance(dir, *fid, mid);
+	uint16_t count = 0;
+	if (!exmdb.get_message_instance_attachments_num(dir.c_str(),
+	    mInst->instanceId, &count))
+		throw DispatchError(E3485);
+	const proptag_t tags[] = {PROP_TAG(PT_SYSTIME,
+		getNamedPropId(dir, NtExceptionReplaceTime, true))};
+	for (uint16_t i = 0; i < count; ++i) {
+		auto aInst = m_be.loadAttachmentInstance(dir, *fid, mid, i);
+		std::shared_ptr<backend::ExmdbInstance> eInst;
+		try {
+			eInst = m_be.loadEmbeddedInstance(dir, aInst);
+		} catch (const DispatchError &) {
+			continue; /* skip non-embedded attachments */
+		}
+		TPROPVAL_ARRAY props{};
+		if (!exmdb.get_instance_properties(dir.c_str(), 0,
+		    eInst->instanceId, proptag_cspan{tags}, &props))
+			throw DispatchError(E3486);
+		auto extime = props.get<const mapitime_t>(tags[0]);
+		if (extime != nullptr)
+			out.emplace_back(*extime);
+	}
+	return out;
+}
+
+/**
+ * Remove the exception attachments with the given replace times
+ *
+ * @dir:   Store directory
+ * @fid:   Folder ID
+ * @mid:   Message ID of the recurring master
+ * @times: PidLidExceptionReplaceTime of the exceptions to drop
+ *
+ * This is the second half of applyRecurrence() and moveRecurrence(), to be run
+ * when the new pattern is stored.
+ */
+void context::deleteExceptionAttachments(const std::string &dir, uint64_t fid,
+    uint64_t mid, const std::vector<mapitime_t> &times) const
+{
+	if (times.empty())
+		return;
+	auto &exmdb = m_be.exmdb;
+	const proptag_t tags[] = {PROP_TAG(PT_SYSTIME,
+		getNamedPropId(dir, NtExceptionReplaceTime, true))};
+	m_be.unloadMessageInstance(dir, mid);
+	auto mInst = m_be.loadMessageInstance(dir, fid, mid);
+	uint16_t count = 0;
+	if (!exmdb.get_message_instance_attachments_num(dir.c_str(),
+	    mInst->instanceId, &count))
+		throw DispatchError(E3485);
+	/* From the end, so that the numbers ahead stay what they are */
+	bool changed = false;
+	for (uint16_t i = count; i-- > 0; ) {
+		auto aInst = m_be.loadAttachmentInstance(dir, fid, mid, i);
+		std::shared_ptr<backend::ExmdbInstance> eInst;
+		try {
+			eInst = m_be.loadEmbeddedInstance(dir, aInst);
+		} catch (const DispatchError &) {
+			continue; /* skip non-embedded attachments */
+		}
+		TPROPVAL_ARRAY props{};
+		if (!exmdb.get_instance_properties(dir.c_str(), 0,
+		    eInst->instanceId, proptag_cspan{tags}, &props))
+			throw DispatchError(E3486);
+		auto extime = props.get<const mapitime_t>(tags[0]);
+		if (extime == nullptr || std::find(times.begin(), times.end(),
+		    *extime) == times.end())
+			continue;
+		if (!exmdb.delete_message_instance_attachment(dir.c_str(),
+		    mInst->instanceId, i))
+			throw mb_error::ItemSave(E3487);
+		changed = true;
+	}
+	if (!changed)
+		return;
+	ec_error_t err = ecSuccess;
+	if (!exmdb.flush_instance(dir.c_str(), mInst->instanceId, &err) ||
+	    err != ecSuccess)
+		throw mb_error::ItemSave(E3487);
+	m_be.unloadMessageInstance(dir, mid);
+}
+
+/**
  * Compute timezone offset (in rtime minutes) from the master appointment's
  * real UTC start vs the recurrence blob's local-as-UTC startdate.
  */
@@ -4407,6 +4566,87 @@ static uint64_t clip_time(const std::optional<TZDEF> &tz, uint32_t rtime)
 	return rop_util_unix_to_nttime(t);
 }
 
+static void recur_fill(const tRecurrencePattern &, const tRecurrenceRange &, RECURRENCE_PATTERN &);
+
+/**
+ * Carry the exceptions of a series over to its new pattern
+ *
+ * @old: Stored recurrence
+ * @apr: New recurrence, receives what is kept
+ *
+ * A pattern that differs in its range end alone keeps the deleted and
+ * the modified occurrences up to the new end. Any other change makes the
+ * days of the old pattern meaningless, so all of them are dropped.
+ *
+ * Returns the original days of the exceptions that were dropped.
+ */
+static std::vector<uint32_t> recur_keep_exceptions(
+    const APPOINTMENT_RECUR_PAT &old, APPOINTMENT_RECUR_PAT &apr)
+{
+	const auto &o = old.recur_pat;
+	auto &n = apr.recur_pat;
+	bool same = o.patterntype == n.patterntype && o.period == n.period &&
+	            o.startdate == n.startdate &&
+	            o.firstdatetime == n.firstdatetime &&
+	            old.starttimeoffset == apr.starttimeoffset &&
+	            old.endtimeoffset == apr.endtimeoffset;
+	switch (n.patterntype) {
+	case rptMinute:
+		same = same && o.recurfrequency == n.recurfrequency;
+		break;
+	case rptWeek:
+		/* every weekday may be stored as daily or as weekly */
+		same = same && o.pts.weekrecur == n.pts.weekrecur &&
+		       (n.period == 1 || o.firstdow == n.firstdow);
+		break;
+	case rptMonthNth:
+		same = same && o.recurfrequency == n.recurfrequency &&
+		       o.pts.monthnth.weekrecur == n.pts.monthnth.weekrecur &&
+		       o.pts.monthnth.recurnum == n.pts.monthnth.recurnum;
+		break;
+	default:
+		same = same && o.recurfrequency == n.recurfrequency &&
+		       o.pts.dayofmonth == n.pts.dayofmonth;
+		break;
+	}
+
+	bool open = n.endtype != IDC_RCEV_PAT_ERB_END &&
+	            n.endtype != IDC_RCEV_PAT_ERB_AFTERNOCCUR;
+	auto kept = [&](uint32_t d) {
+		return same && (open || d / 1440 <= n.enddate / 1440);
+	};
+	std::vector<uint32_t> dropped;
+	for (auto d : o.pdeletedinstancedates)
+		if (kept(d))
+			n.pdeletedinstancedates.emplace_back(d);
+
+	/* The entry of an exception is its new day, or its original one */
+	std::vector<uint32_t> mods(o.pmodifiedinstancedates);
+	for (size_t i = 0; i < old.pexceptioninfo.size(); ++i) {
+		const auto &ei = old.pexceptioninfo[i];
+		auto on = [&](uint32_t day) {
+			return std::find_if(mods.begin(), mods.end(),
+			       [=](uint32_t m) { return m / 1440 == day / 1440; });
+		};
+		auto mit = on(ei.startdatetime);
+		if (mit == mods.end())
+			mit = on(ei.originalstartdate);
+		if (kept(ei.originalstartdate)) {
+			apr.pexceptioninfo.emplace_back(ei);
+			apr.pextendedexception.emplace_back(i < old.pextendedexception.size() ?
+				old.pextendedexception[i] : EXTENDEDEXCEPTION{});
+			n.pmodifiedinstancedates.emplace_back(mit != mods.end() ? *mit :
+				ei.startdatetime / 1440 * 1440);
+		} else {
+			dropped.emplace_back(ei.originalstartdate / 1440 * 1440);
+		}
+		if (mit != mods.end())
+			mods.erase(mit);
+	}
+	n.sort_mods();
+	return dropped;
+}
+
 /**
  * @brief      Convert a recurrence to MAPI properties and write to shape
  *
@@ -4418,9 +4658,13 @@ static uint64_t clip_time(const std::optional<TZDEF> &tz, uint32_t rtime)
  * @param      mid   Message ID of the calendar item
  * @param      rec   Recurrence pattern and range to set
  * @param      shape Shape to write properties to
+ *
+ * Returns the replacement times of the exceptions that the new pattern drops.
+ * Their attachments are for deleteExceptionAttachments() once the update is
+ * stored.
  */
-void context::applyRecurrence(const std::string &dir, uint64_t mid,
-    const tRecurrenceType &rec, sShape &shape) const
+std::vector<mapitime_t> context::applyRecurrence(const std::string &dir,
+    uint64_t mid, const tRecurrenceType &rec, sShape &shape) const
 {
 	/* Shifted to the zone of the item below */
 	tRecurrenceType recurrence(rec);
@@ -4506,17 +4750,6 @@ void context::applyRecurrence(const std::string &dir, uint64_t mid,
 			shape.write(TAGGED_PROPVAL{end_tag, corrected_end});
 		}
 	}
-	/*
-	 * Use RecurrenceRange StartDate for the recurrence start date. For
-	 * all-day events, the Start time is midnight local in UTC (e.g. 23:00Z
-	 * for CET), but StartDate is the correct date.
-	 */
-	auto &rr = recurrence.RecurrenceRange;
-	auto rangeStart = clock::to_time_t(std::visit([](const auto &r) STATIC_IN_CXX23 { return r.StartDate; }, rr));
-	struct tm startdate_tm{};
-	if (gmtime_r(&rangeStart, &startdate_tm) == nullptr)
-		throw mb_error::CalendarInvalidRecurrence(E3356);
-
 	APPOINTMENT_RECUR_PAT apr{};
 
 	if (isAllDay) {
@@ -4535,116 +4768,36 @@ void context::applyRecurrence(const std::string &dir, uint64_t mid,
 		apr.starttimeoffset = 60 * start_tm.tm_hour + start_tm.tm_min;
 		apr.endtimeoffset = apr.starttimeoffset + duration / 60;
 	}
-	startdate_tm.tm_hour = 0;
-	startdate_tm.tm_min = 0;
-	startdate_tm.tm_sec = 0;
-	time_t startdate = timegm(&startdate_tm);
-	apr.recur_pat.startdate = rop_util_unix_to_rtime(startdate);
-	uint8_t rectype = rectypeNone;
-	auto &rp = recurrence.RecurrencePattern;
-
-	if (std::holds_alternative<tDailyRecurrencePattern>(rp)) {
-		auto interval = std::get<tDailyRecurrencePattern>(rp).Interval;
-		if (interval < 1 || interval > 999)
-			throw mb_error::CalendarInvalidRecurrence(E3266);
-		apr.recur_pat.recurfrequency = IDC_RCEV_PAT_ORB_DAILY;
-		apr.recur_pat.patterntype = rptMinute;
-		apr.recur_pat.period = interval * 1440;
-		rectype = rectypeDaily;
-	} else if (std::holds_alternative<tWeeklyRecurrencePattern>(rp)) {
-		auto interval = std::get<tWeeklyRecurrencePattern>(rp).Interval;
-		if (interval < 1 || interval > 99)
-			throw mb_error::CalendarInvalidRecurrence(E3267);
-		auto firstdow = 1;
-		if (std::get<tWeeklyRecurrencePattern>(rp).FirstDayOfWeek)
-			firstdow = std::get<tWeeklyRecurrencePattern>(rp).FirstDayOfWeek->index();
-		if (firstdow > 6)
-			throw mb_error::CalendarInvalidRecurrence(E3268);
-		const auto &daysOfWeek = std::get<tWeeklyRecurrencePattern>(rp).DaysOfWeek;
-		apr.recur_pat.pts.weekrecur = 0;
-		daysofweek_to_pts(daysOfWeek, apr.recur_pat.pts.weekrecur);
-		if (apr.recur_pat.pts.weekrecur == 0)
-			throw mb_error::CalendarInvalidRecurrence(E3269);
-		apr.recur_pat.recurfrequency = apr.recur_pat.pts.weekrecur != 0x3E ?
-			IDC_RCEV_PAT_ORB_WEEKLY : IDC_RCEV_PAT_ORB_DAILY;
-		apr.recur_pat.patterntype = rptWeek;
-		apr.recur_pat.period = interval;
-		apr.recur_pat.firstdow = firstdow;
-		rectype = rectypeWeekly;
-	} else if (std::holds_alternative<tRelativeMonthlyRecurrencePattern>(rp)) {
-		auto interval = std::get<tRelativeMonthlyRecurrencePattern>(rp).Interval;
-		if (interval < 1 || interval > 99)
-			throw mb_error::CalendarInvalidRecurrence(E3270);
-		const auto &daysOfWeek = std::get<tRelativeMonthlyRecurrencePattern>(rp).DaysOfWeek;
-		apr.recur_pat.pts.monthnth.weekrecur = 0;
-		daysofweek_to_pts(daysOfWeek, apr.recur_pat.pts.monthnth.weekrecur);
-		if (apr.recur_pat.pts.monthnth.weekrecur == 0)
-			throw mb_error::CalendarInvalidRecurrence(E3271);
-		auto dayOfWeekIndex = std::get<tRelativeMonthlyRecurrencePattern>(rp).DayOfWeekIndex.index();
-		if (dayOfWeekIndex > 4)
-			throw mb_error::CalendarInvalidRecurrence(E3272);
-		apr.recur_pat.recurfrequency = IDC_RCEV_PAT_ORB_MONTHLY;
-		apr.recur_pat.patterntype = rptMonthNth;
-		apr.recur_pat.period = interval;
-		apr.recur_pat.pts.monthnth.recurnum = static_cast<uint8_t>(dayOfWeekIndex) + 1;
-		rectype = rectypeMonthly;
-	} else if (std::holds_alternative<tAbsoluteMonthlyRecurrencePattern>(rp)) {
-		auto interval = std::get<tAbsoluteMonthlyRecurrencePattern>(rp).Interval;
-		if (interval < 1 || interval > 99)
-			throw mb_error::CalendarInvalidRecurrence(E3273);
-		apr.recur_pat.recurfrequency = IDC_RCEV_PAT_ORB_MONTHLY;
-		apr.recur_pat.patterntype = rptMonth;
-		apr.recur_pat.period = interval;
-		apr.recur_pat.pts.dayofmonth = std::get<tAbsoluteMonthlyRecurrencePattern>(rp).DayOfMonth;
-		if (apr.recur_pat.pts.dayofmonth < 1 || apr.recur_pat.pts.dayofmonth > 31)
-			throw mb_error::CalendarInvalidRecurrence(E3274);
-		rectype = rectypeMonthly;
-	} else if (std::holds_alternative<tRelativeYearlyRecurrencePattern>(rp)) {
-		const auto &daysOfWeek = std::get<tRelativeYearlyRecurrencePattern>(rp).DaysOfWeek;
-		apr.recur_pat.pts.monthnth.weekrecur = 0;
-		daysofweek_to_pts(daysOfWeek, apr.recur_pat.pts.monthnth.weekrecur);
-		if (apr.recur_pat.pts.monthnth.weekrecur == 0)
-			throw mb_error::CalendarInvalidRecurrence(E3275);
-		auto dayOfWeekIndex = std::get<tRelativeYearlyRecurrencePattern>(rp).DayOfWeekIndex.index();
-		auto month = std::get<tRelativeYearlyRecurrencePattern>(rp).Month.index();
-		apr.recur_pat.recurfrequency = IDC_RCEV_PAT_ORB_YEARLY;
-		apr.recur_pat.patterntype = rptMonthNth;
-		apr.recur_pat.period = 12;
-		apr.recur_pat.pts.monthnth.recurnum = static_cast<uint8_t>(dayOfWeekIndex) + 1;
-		rectype = rectypeYearly;
-		startdate_tm.tm_mon = month;
-	} else if (std::holds_alternative<tAbsoluteYearlyRecurrencePattern>(rp)) {
-		auto month = std::get<tAbsoluteYearlyRecurrencePattern>(rp).Month.index();
-		apr.recur_pat.recurfrequency = IDC_RCEV_PAT_ORB_YEARLY;
-		apr.recur_pat.patterntype = rptMonth;
-		apr.recur_pat.period = 12;
-		apr.recur_pat.pts.dayofmonth = std::get<tAbsoluteYearlyRecurrencePattern>(rp).DayOfMonth;
-		if (apr.recur_pat.pts.dayofmonth < 1 || apr.recur_pat.pts.dayofmonth > 31)
-			throw mb_error::CalendarInvalidRecurrence(E3279);
-		rectype = rectypeYearly;
-		startdate_tm.tm_mon = month;
-	} else {
-		throw mb_error::CalendarInvalidRecurrence(E3280);
+	/*
+	 * The series starts at the StartDate of the range. For all-day
+	 * events, the Start time is midnight local in UTC (e.g. 23:00Z for
+	 * CET), but StartDate is the correct date.
+	 */
+	recur_fill(recurrence.RecurrencePattern, recurrence.RecurrenceRange,
+		apr.recur_pat);
+	/*
+	 * A new range end leaves the moved and the deleted occurrences of
+	 * the stored series in place. What no longer applies loses its
+	 * attachment too, or the day would still read as an exception.
+	 * Nothing is deleted before the update is stored, though.
+	 */
+	std::vector<mapitime_t> gone;
+	if (const proptag_t rtag = shape.tag(NtAppointmentRecur); rtag != 0) {
+		auto props = getItemProps(dir, mid, {&rtag, 1});
+		auto bin = props.get<const BINARY>(rtag);
+		EXT_PULL ext_pull;
+		APPOINTMENT_RECUR_PAT old{};
+		if (bin != nullptr)
+			ext_pull.init(bin->pb, bin->cb, nullptr, EXT_FLAG_UTF16);
+		if (bin != nullptr && ext_pull.g_apptrecpat(&old) == pack_result::ok)
+			gone = exceptionReplaceTimes(dir, mid,
+			       recur_keep_exceptions(old, apr));
 	}
-
-	calc_firstdatetime(apr.recur_pat, &startdate_tm);
-	if (std::holds_alternative<tNoEndRecurrenceRange>(rr)) {
-		apr.recur_pat.endtype = IDC_RCEV_PAT_ERB_NOEND;
-		apr.recur_pat.occurrencecount = 0xA;
-		apr.recur_pat.enddate = ENDDATE_MISSING;
-	} else if (std::holds_alternative<tEndDateRecurrenceRange>(rr)) {
-		apr.recur_pat.endtype = IDC_RCEV_PAT_ERB_END;
-		apr.recur_pat.occurrencecount = 0xA;
-		auto ed = std::get<tEndDateRecurrenceRange>(rr).EndDate;
-		auto enddate = clock::to_time_t(ed);
-		apr.recur_pat.enddate = rop_util_unix_to_rtime(enddate);
-	} else if (std::holds_alternative<tNumberedRecurrenceRange>(rr)) {
-		apr.recur_pat.endtype = IDC_RCEV_PAT_ERB_AFTERNOCCUR;
-		apr.recur_pat.occurrencecount = std::get<tNumberedRecurrenceRange>(rr).NumberOfOccurrences;
-		calc_enddate(apr.recur_pat, &startdate_tm);
-	} else {
-		throw mb_error::CalendarInvalidRecurrence(E3281);
-	}
+	const auto &pat = apr.recur_pat;
+	uint8_t rectype = pat.patterntype == rptMinute ? rectypeDaily :
+	                  pat.patterntype == rptWeek ? rectypeWeekly :
+	                  pat.recurfrequency == IDC_RCEV_PAT_ORB_YEARLY ?
+	                  rectypeYearly : rectypeMonthly;
 
 	BINARY tmp_bin;
 	EXT_PUSH ext_push;
@@ -4660,10 +4813,183 @@ void context::applyRecurrence(const std::string &dir, uint64_t mid,
 	shape.write(NtRecurrenceType, TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(rectype)});
 	shape.write(NtAppointmentRecur, TAGGED_PROPVAL{PT_BINARY, construct<BINARY>(BINARY{tmp_bin.cb, {recurdata}})});
 	shape.write(NtRecurring, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint8_t>(1)});
-	auto clipstart = construct<uint64_t>(clip_time(item_tz, apr.recur_pat.startdate));
+	auto clipstart = construct<mapitime_t>(clip_time(item_tz, apr.recur_pat.startdate));
 	shape.write(NtClipStart, TAGGED_PROPVAL{PT_SYSTIME, clipstart});
-	auto clipend = construct<uint64_t>(clip_time(item_tz, apr.recur_pat.enddate));
+	auto clipend = construct<mapitime_t>(clip_time(item_tz, apr.recur_pat.enddate));
 	shape.write(NtClipEnd, TAGGED_PROPVAL{PT_SYSTIME, clipend});
+	return gone;
+}
+
+/**
+ * Fill a recurrence pattern from its typed form
+ *
+ * @rp:   Pattern
+ * @rr:   Range, its start date is the first day of the series
+ * @pat:  Pattern to fill
+ *
+ * (This is shared by the series of an appointment and of a task.)
+ */
+static void recur_fill(const tRecurrencePattern &rp,
+    const tRecurrenceRange &rr, RECURRENCE_PATTERN &pat)
+{
+	auto first = clock::to_time_t(std::visit([](const auto &r) STATIC_IN_CXX23 {
+	             	return r.StartDate;
+	             }, rr));
+	struct tm tm{};
+	if (gmtime_r(&first, &tm) == nullptr)
+		throw mb_error::CalendarInvalidRecurrence(E3356);
+	tm.tm_hour = tm.tm_min = tm.tm_sec = 0;
+	pat.startdate = rop_util_unix_to_rtime(timegm(&tm));
+
+	auto weekdays = [](const std::string &days, const char *err) {
+		uint32_t bits = 0;
+		daysofweek_to_pts(days, bits);
+		if (bits == 0)
+			throw mb_error::CalendarInvalidRecurrence(err);
+		return bits;
+	};
+	if (auto d = std::get_if<tDailyRecurrencePattern>(&rp)) {
+		if (d->Interval < 1 || d->Interval > 999)
+			throw mb_error::CalendarInvalidRecurrence(E3266);
+		pat.recurfrequency = IDC_RCEV_PAT_ORB_DAILY;
+		pat.patterntype = rptMinute;
+		pat.period = d->Interval * 1440;
+	} else if (auto w = std::get_if<tWeeklyRecurrencePattern>(&rp)) {
+		if (w->Interval < 1 || w->Interval > 99)
+			throw mb_error::CalendarInvalidRecurrence(E3267);
+		auto firstdow = w->FirstDayOfWeek ? w->FirstDayOfWeek->index() : 1;
+		if (firstdow > 6)
+			throw mb_error::CalendarInvalidRecurrence(E3268);
+		pat.pts.weekrecur = weekdays(w->DaysOfWeek, E3269);
+		pat.recurfrequency = pat.pts.weekrecur != 0x3E ?
+			IDC_RCEV_PAT_ORB_WEEKLY : IDC_RCEV_PAT_ORB_DAILY;
+		pat.patterntype = rptWeek;
+		pat.period = w->Interval;
+		pat.firstdow = firstdow;
+	} else if (auto rm = std::get_if<tRelativeMonthlyRecurrencePattern>(&rp)) {
+		if (rm->Interval < 1 || rm->Interval > 99)
+			throw mb_error::CalendarInvalidRecurrence(E3270);
+		pat.pts.monthnth.weekrecur = weekdays(rm->DaysOfWeek, E3271);
+		if (rm->DayOfWeekIndex.index() > 4)
+			throw mb_error::CalendarInvalidRecurrence(E3272);
+		pat.recurfrequency = IDC_RCEV_PAT_ORB_MONTHLY;
+		pat.patterntype = rptMonthNth;
+		pat.period = rm->Interval;
+		pat.pts.monthnth.recurnum = rm->DayOfWeekIndex.index() + 1;
+	} else if (auto am = std::get_if<tAbsoluteMonthlyRecurrencePattern>(&rp)) {
+		if (am->Interval < 1 || am->Interval > 99)
+			throw mb_error::CalendarInvalidRecurrence(E3273);
+		if (am->DayOfMonth < 1 || am->DayOfMonth > 31)
+			throw mb_error::CalendarInvalidRecurrence(E3274);
+		pat.recurfrequency = IDC_RCEV_PAT_ORB_MONTHLY;
+		pat.patterntype = rptMonth;
+		pat.period = am->Interval;
+		pat.pts.dayofmonth = am->DayOfMonth;
+	} else if (auto ry = std::get_if<tRelativeYearlyRecurrencePattern>(&rp)) {
+		pat.pts.monthnth.weekrecur = weekdays(ry->DaysOfWeek, E3275);
+		if (ry->DayOfWeekIndex.index() > 4)
+			throw mb_error::CalendarInvalidRecurrence(E3272);
+		pat.recurfrequency = IDC_RCEV_PAT_ORB_YEARLY;
+		pat.patterntype = rptMonthNth;
+		pat.period = yearly_period(ry->Interval);
+		pat.pts.monthnth.recurnum = ry->DayOfWeekIndex.index() + 1;
+		tm.tm_mon = ry->Month.index();
+	} else if (auto ay = std::get_if<tAbsoluteYearlyRecurrencePattern>(&rp)) {
+		if (ay->DayOfMonth < 1 || ay->DayOfMonth > 31)
+			throw mb_error::CalendarInvalidRecurrence(E3279);
+		pat.recurfrequency = IDC_RCEV_PAT_ORB_YEARLY;
+		pat.patterntype = rptMonth;
+		pat.period = yearly_period(ay->Interval);
+		pat.pts.dayofmonth = ay->DayOfMonth;
+		tm.tm_mon = ay->Month.index();
+	} else {
+		throw mb_error::CalendarInvalidRecurrence(E3280);
+	}
+
+	calc_firstdatetime(pat, &tm);
+	pat.occurrencecount = 0xA;
+	if (std::holds_alternative<tNoEndRecurrenceRange>(rr)) {
+		pat.endtype = IDC_RCEV_PAT_ERB_NOEND;
+		pat.enddate = ENDDATE_MISSING;
+	} else if (auto until = std::get_if<tEndDateRecurrenceRange>(&rr)) {
+		pat.endtype = IDC_RCEV_PAT_ERB_END;
+		pat.enddate = rop_util_unix_to_rtime(clock::to_time_t(until->EndDate));
+	} else {
+		pat.endtype = IDC_RCEV_PAT_ERB_AFTERNOCCUR;
+		pat.occurrencecount = std::get<tNumberedRecurrenceRange>(rr).NumberOfOccurrences;
+		calc_enddate(pat, &tm);
+	}
+}
+
+/**
+ * Convert a task recurrence to PidLidTaskRecurrence
+ *
+ * @rec: Pattern and range. A regenerating pattern is refused.
+ *
+ * Returns the property value on the request stack.
+ */
+BINARY *context::taskRecurrence(const tTaskRecurrence &rec)
+{
+	/*
+	 * A task holds the pattern alone. In an appointment pattern without
+	 * exceptions, it is followed by two versions, two times, the
+	 * exception count and two empty blocks.
+	 */
+	static constexpr uint32_t appt_tail = 4 * 4 + 2 + 2 * 4;
+	APPOINTMENT_RECUR_PAT apr{};
+	recur_fill(rec.TaskRecurrencePattern, rec.RecurrenceRange, apr.recur_pat);
+	EXT_PUSH ext_push;
+	if (!ext_push.init(nullptr, 0, EXT_FLAG_UTF16) ||
+	    ext_push.p_apptrecpat(apr) != pack_result::ok ||
+	    ext_push.m_offset <= appt_tail)
+		throw DispatchError(E3120);
+	uint32_t size = ext_push.m_offset - appt_tail;
+	auto data = alloc<char>(size);
+	memcpy(data, ext_push.m_udata, size);
+	return construct<BINARY>(BINARY{size, {data}});
+}
+
+/**
+ * Build the pattern of a task series from its next occurrence on
+ *
+ * @blob:    PidLidTaskRecurrence of the task
+ * @minutes: Receives the distance to the new start date
+ *
+ * The series starts at the first occurrence after its current start
+ * date. A series that ends after a number of occurrences loses one.
+ *
+ * Returns the poperty value on the request stack, or nullptr if no occurrence
+ * is left, for a pattern that counts from the completion and for one that is
+ * not understood.
+ */
+BINARY *context::taskRecurrenceNext(const BINARY &blob, uint32_t &minutes) try
+{
+	APPOINTMENT_RECUR_PAT apr{};
+	const auto &rp = apr.recur_pat;
+	EXT_PULL ext_pull;
+	ext_pull.init(blob.pb, blob.cb, gromox::zalloc, EXT_FLAG_UTF16);
+	if (ext_pull.g_recpat(&apr.recur_pat) != pack_result::ok ||
+	    rp.slidingflag || rp.period == 0)
+		return nullptr;
+	uint32_t next = 0;
+	walkOccurrenceDates(apr, [&](uint32_t date) {
+		if (date <= rp.startdate)
+			return false;
+		next = date;
+		return true;
+	}, true);
+	if (next == 0)
+		return nullptr;
+	auto rec = taskRecurrenceOf(rp);
+	std::visit([&](auto &r) {
+		r.StartDate = rop_util_rtime_to_unix2(next);
+	}, rec.RecurrenceRange);
+	if (auto n = std::get_if<tNumberedRecurrenceRange>(&rec.RecurrenceRange))
+		n->NumberOfOccurrences = std::max(1, n->NumberOfOccurrences - 1);
+	minutes = next - rp.startdate;
+	return taskRecurrence(rec);
+} catch (const std::runtime_error &) {
+	return nullptr;
 }
 
 /**
@@ -4760,22 +5086,73 @@ static bool move_pattern(RECURRENCE_PATTERN &rp, time_t date, int days)
 }
 
 /**
+ * Find the places of some days in a series, counted from 1
+ *
+ * @apr:  Series
+ * @days: Days of occurrences, deleted ones included
+ */
+static std::vector<uint32_t> occ_places(const APPOINTMENT_RECUR_PAT &apr,
+    const std::vector<uint32_t> &days)
+{
+	std::vector<uint32_t> out;
+	if (days.empty())
+		return out;
+	auto last = *std::max_element(days.begin(), days.end()) / 1440;
+	uint32_t n = 0;
+	walkOccurrenceDates(apr, [&](uint32_t date) {
+		if (date / 1440 > last || ++n > 65536)
+			return true;
+		if (std::any_of(days.begin(), days.end(),
+		    [=](uint32_t d) { return d / 1440 == date / 1440; }))
+			out.emplace_back(n);
+		return false;
+	}, true);
+	return out;
+}
+
+/**
+ * Find the days of the occurrences at some places of a series
+ *
+ * @apr:    Series
+ * @places: Output of occ_places()
+ */
+static std::vector<uint32_t> occ_days(const APPOINTMENT_RECUR_PAT &apr,
+    const std::vector<uint32_t> &places)
+{
+	std::vector<uint32_t> out;
+	if (places.empty())
+		return out;
+	uint32_t n = 0;
+	walkOccurrenceDates(apr, [&](uint32_t date) {
+		if (++n == places[out.size()])
+			out.emplace_back(date);
+		return out.size() == places.size();
+	}, true);
+	return out;
+}
+
+/**
  * @brief      Keep a series in line with its start and end
  *
- * macOS Calendar moves a series by sending a new Start and End without
- * the Recurrence. Series with exceptions are left alone.
+ * A client moves a series by sending a new Start and End without the
+ * Recurrence. The deleted occurrences stay deleted, at their place in the
+ * series. The modified ones return to the pattern, as in Exchange.
  *
  * @param      dir    Store directory
  * @param      mid    Message ID of the series
  * @param      shape  Shape of the update
+ *
+ * Returns the replacement times of the exceptions that are dropped. Their
+ * attachments are for deleteExceptionAttachments() once the update is stored.
  */
-void context::moveRecurrence(const std::string &dir, uint64_t mid,
-    sShape &shape) const
+std::vector<mapitime_t> context::moveRecurrence(const std::string &dir,
+    uint64_t mid, sShape &shape) const
 {
 	auto sp = shape.writes(NtCommonStart);
 	auto ep = shape.writes(NtCommonEnd);
 	if (sp == nullptr && ep == nullptr)
-		return;
+		return {};
+
 	const PROPERTY_NAME pn[] = {
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentRecur},
 		{MNID_ID, PSETID_Appointment, PidLidRecurring},
@@ -4786,7 +5163,8 @@ void context::moveRecurrence(const std::string &dir, uint64_t mid,
 	/* the Recurrence is being deleted */
 	for (auto t : shape.remove_vec())
 		if (PROP_ID(t) == ids[0] || PROP_ID(t) == ids[1])
-			return;
+			return {};
+
 	const proptag_t tags[] = {PROP_TAG(PT_BINARY, ids[0]),
 		PROP_TAG(PT_BOOLEAN, ids[1]), PROP_TAG(PT_BINARY, ids[2]),
 		PROP_TAG(PT_BOOLEAN, ids[3]), PR_START_DATE, PR_END_DATE};
@@ -4797,15 +5175,14 @@ void context::moveRecurrence(const std::string &dir, uint64_t mid,
 	auto oend = props.get<const uint64_t>(PR_END_DATE);
 	if (bin == nullptr || (recurring != nullptr && *recurring == 0) ||
 	    ostart == nullptr || oend == nullptr)
-		return;
+		return {};
+
 	EXT_PULL ext_pull;
 	ext_pull.init(bin->pb, bin->cb, nullptr, EXT_FLAG_UTF16);
 	APPOINTMENT_RECUR_PAT apr{};
-	if (ext_pull.g_apptrecpat(&apr) != pack_result::ok ||
-	    !apr.recur_pat.pdeletedinstancedates.empty() ||
-	    !apr.recur_pat.pmodifiedinstancedates.empty() ||
-	    !apr.pexceptioninfo.empty())
-		return;
+	if (ext_pull.g_apptrecpat(&apr) != pack_result::ok)
+		return {};
+
 	std::optional<TZDEF> tz;
 	if (auto t = shape.writes(NtAppointmentTimeZoneDefinitionRecur))
 		tz = binary_to_tzdef(static_cast<const BINARY *>(t->pvalue));
@@ -4843,21 +5220,44 @@ void context::moveRecurrence(const std::string &dir, uint64_t mid,
 		ne = unix_day(ne + 43200) * 86400;
 	}
 	if (ne < ns)
-		return;
+		return {};
+
 	int days = unix_day(ns) - unix_day(os);
 	uint32_t st = (ns - unix_day(ns) * 86400) / 60;
 	uint32_t et = st + (ne - ns) / 60;
 	if (days == 0 && st == apr.starttimeoffset && et == apr.endtimeoffset)
-		return;
+		return {};
+
+	/* The list of the deleted days names the modified ones as well */
+	std::vector<uint32_t> excdays;
+	for (const auto &ei : apr.pexceptioninfo)
+		excdays.emplace_back(ei.originalstartdate / 1440 * 1440);
+	auto &dels = apr.recur_pat.pdeletedinstancedates;
+	std::erase_if(dels, [&](uint32_t d) {
+		return std::any_of(excdays.begin(), excdays.end(),
+		       [=](uint32_t x) { return x / 1440 == d / 1440; });
+	});
+	std::vector<uint32_t> places;
+	if (days != 0) {
+		places = occ_places(apr, dels);
+		dels.clear();
+	}
+	apr.recur_pat.pmodifiedinstancedates.clear();
+	apr.pexceptioninfo.clear();
+	apr.pextendedexception.clear();
 	if (days != 0 &&
 	    !move_pattern(apr.recur_pat, unix_day(ns) * 86400, days))
-		return;
+		return {};
+
 	if (days != 0 && apr.recur_pat.endtype == IDC_RCEV_PAT_ERB_AFTERNOCCUR) try {
 		apr.recur_pat.enddate = nthOccurrenceDate(apr,
 		                        apr.recur_pat.occurrencecount, true);
 	} catch (const InputError &) {
-		return;
+		return {};
 	}
+	if (days != 0)
+		for (auto d : occ_days(apr, places))
+			dels.emplace_back(d);
 	apr.starttimeoffset = st;
 	apr.endtimeoffset = et;
 	EXT_PUSH ext_push;
@@ -4876,6 +5276,7 @@ void context::moveRecurrence(const std::string &dir, uint64_t mid,
 	               ENDDATE_MISSING : rp.enddate;
 	shape.write(NtClipEnd, TAGGED_PROPVAL{PT_SYSTIME,
 		construct<uint64_t>(clip_time(tz, clipend))});
+	return exceptionReplaceTimes(dir, mid, excdays);
 }
 
 /**
@@ -7375,7 +7776,7 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 			auto month = std::get<tRelativeYearlyRecurrencePattern>(rp).Month.index();
 			apr.recur_pat.recurfrequency = IDC_RCEV_PAT_ORB_YEARLY;
 			apr.recur_pat.patterntype = rptMonthNth;
-			apr.recur_pat.period = 12;
+			apr.recur_pat.period = yearly_period(std::get<tRelativeYearlyRecurrencePattern>(rp).Interval);
 			apr.recur_pat.pts.monthnth.recurnum = static_cast<uint8_t>(dayOfWeekIndex) + 1;
 			rectype = rectypeYearly;
 			startdate_tm.tm_mon = month;
@@ -7383,7 +7784,7 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 			auto month = std::get<tAbsoluteYearlyRecurrencePattern>(rp).Month.index();
 			apr.recur_pat.recurfrequency = IDC_RCEV_PAT_ORB_YEARLY;
 			apr.recur_pat.patterntype = rptMonth;
-			apr.recur_pat.period = 12;
+			apr.recur_pat.period = yearly_period(std::get<tAbsoluteYearlyRecurrencePattern>(rp).Interval);
 			apr.recur_pat.pts.dayofmonth = std::get<tAbsoluteYearlyRecurrencePattern>(rp).DayOfMonth;
 			if (apr.recur_pat.pts.dayofmonth < 1 || apr.recur_pat.pts.dayofmonth > 31)
 				throw mb_error::CalendarInvalidRecurrence(E3370);

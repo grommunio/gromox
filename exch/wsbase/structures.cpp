@@ -375,8 +375,10 @@ tRecurrencePattern get_recurrence_pattern(const RECURRENCE_PATTERN& recur_pat)
 		}
 		if (recur_pat.slidingflag)
 			return tYearlyRegeneratingPattern(recur_pat.period);
-		return tAbsoluteYearlyRecurrencePattern(recur_pat.pts.dayofmonth,
-				Enum::MonthNamesType(static_cast<uint8_t>(itime.month - 1)));
+		tAbsoluteYearlyRecurrencePattern yearly(recur_pat.pts.dayofmonth,
+			Enum::MonthNamesType(static_cast<uint8_t>(itime.month - 1)));
+		yearly.Interval = recur_pat.period / 12;
+		return yearly;
 	}
 	case rptMonthNth:
 	case rptHjMonthNth: {
@@ -392,8 +394,10 @@ tRecurrencePattern get_recurrence_pattern(const RECURRENCE_PATTERN& recur_pat)
 		}
 		if (recur_pat.slidingflag)
 			return tYearlyRegeneratingPattern(recur_pat.period);
-		return tRelativeYearlyRecurrencePattern(daysofweek, dayofweekindex,
-				Enum::MonthNamesType(static_cast<uint8_t>(itime.month - 1)));
+		tRelativeYearlyRecurrencePattern yearly(daysofweek, dayofweekindex,
+			Enum::MonthNamesType(static_cast<uint8_t>(itime.month - 1)));
+		yearly.Interval = recur_pat.period / 12;
+		return yearly;
 	}
 	default:
 		throw InputError(E3110);
@@ -5737,6 +5741,21 @@ namespace gromox::wsbase::Structures {
  * that go beyond one property write. Values are copied. A named
  * property must be registered in the shape and resolved.
  */
+
+/**
+ * Return the pattern and range of a stored recurrence pattern
+ *
+ * @rp: Pattern of PidLidTaskRecurrence
+ *
+ * Returns the recurrence that a task shows for it.
+ */
+tTaskRecurrence taskRecurrenceOf(const RECURRENCE_PATTERN &rp)
+{
+	tTaskRecurrence rec;
+	rec.TaskRecurrencePattern = get_recurrence_pattern(rp);
+	rec.RecurrenceRange = get_recurrence_range(rp);
+	return rec;
+}
 
 /**
  * Write the text form of an HTML body

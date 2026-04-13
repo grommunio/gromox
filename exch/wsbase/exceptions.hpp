@@ -417,7 +417,7 @@ E(3276, "invalid ConnectingSID address type for impersonation");
 // 3278 removed
 E(3279, "yearly recurrence invalid day of month");
 E(3280, "invalid recurrence type for a calendar item");
-E(3281, "invalid recurrence range for a calendar item");
+// 3281 removed
 E(3282, "daycount must not be zero");
 E(3283, "failed to load permission table");
 E(3284, "failed to load permissions");
@@ -720,6 +720,9 @@ E(3649, "failed to list the folders to search");
 E(3650, "MaxPreviewLength must not be negative");
 inline std::string E3651(const char *m) { return fmt::format("E-3651: invalid query string: {}", m); }
 E(3652, "failed to mark the contact as having a picture");
+E(3680, "failed to reset the next occurrence of a recurring task");
+E(3681, "failed to write the next occurrence of a recurring task");
+E(3682, "failed to mark the completed occurrence of a recurring task");
 
 #undef E
 }
