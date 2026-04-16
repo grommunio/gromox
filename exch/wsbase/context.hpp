@@ -30,12 +30,13 @@ struct GX_EXPORT identity {
 /**
  * Request settings of a context
  * @defer_send: SendItem leaves a message with a later send time to the store
+ * @exception_attendees: An exception of a series has attendees of its own
  */
 struct GX_EXPORT context_opts {
 	std::string culture; ///< Language for server text, empty for the language of the user
 	std::optional<Structures::sRecurrenceFrame> recurrence_frame; ///< Time zone of recurrences the caller passes
 	std::optional<Structures::tSerializableTimeZone> tz_context; ///< Time zone the caller asks for
-	bool defer_send = false;
+	bool defer_send = false, exception_attendees = false;
 };
 
 /**
@@ -46,6 +47,7 @@ struct GX_EXPORT context_opts {
  * @m_act_maildir: Buffer to hold the maildir set by act_as
  * @m_tz_context:  Time zone the request asks for
  * @m_defer_send:  Whether SendItem may defer
+ * @m_exception_attendees: Whether exceptions have attendees of their own
  */
 class GX_EXPORT context {
 	public:
@@ -108,6 +110,8 @@ class GX_EXPORT context {
 	static BINARY *taskRecurrence(const Structures::tTaskRecurrence &);
 	static BINARY *taskRecurrenceNext(const BINARY &, uint32_t &minutes);
 	void updateAttendees(const std::string&, const Structures::sFolderSpec&, uint64_t, const Structures::sShape&, const TARRAY_SET&, bool) const;
+	void updateExceptionAttendees(const std::string &, const Structures::sFolderSpec &, uint64_t, uint32_t, const Structures::sShape &, bool, bool) const;
+	inline bool exceptionAttendees() const { return m_exception_attendees; }
 	void propagateAttendees(const std::string &, uint64_t, uint64_t, const std::vector<std::pair<std::string, uint32_t>> &, const std::vector<const TPROPVAL_ARRAY *> &) const;
 	void updateMessageRecipients(const std::string&, const Structures::sFolderSpec&, uint64_t, const Structures::sShape&) const;
 	void removeMeetingCancellation(const Structures::tItemId &) const;
@@ -212,6 +216,8 @@ class GX_EXPORT context {
 	void deleteExceptionAttachment(const std::string &, uint64_t, uint64_t, uint32_t) const;
 	std::vector<mapitime_t> exceptionReplaceTimes(const std::string &, uint64_t, const std::vector<uint32_t> &) const;
 	void toInstance(const std::string &, uint32_t, MESSAGE_CONTENT &) const;
+	const tarray_set *exceptionRcpts(const std::string &, const message_content &, uint32_t) const;
+	void loadExceptionAttendees(const std::string &, uint64_t, uint32_t, Structures::tCalendarItem &, uint64_t) const;
 	void sendInstance(const std::string &, const Structures::sFolderSpec &, uint64_t, const MESSAGE_CONTENT &, uint32_t, const char *, bool) const;
 
 	/* State shared by the occurrences of one recurring series */
@@ -279,7 +285,7 @@ class GX_EXPORT context {
 	std::optional<Structures::sRecurrenceFrame> m_recurrence_frame; ///< Time zone of recurrences in the request
 	std::string m_culture; ///< Language the request asks for, or empty
 	std::optional<Structures::tSerializableTimeZone> m_tz_context;
-	bool m_defer_send = false;
+	bool m_defer_send = false, m_exception_attendees = false;
 	mutable std::unordered_map<std::string, bool> m_seesPrivateItems; ///< Whether the user sees private items, per store
 };
 

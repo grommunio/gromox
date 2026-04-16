@@ -861,7 +861,8 @@ context::context(detail::ContextKey id, const identity &who, const backend &b,
 	m_recurrence_frame(std::move(opts.recurrence_frame)),
 	m_culture(std::move(opts.culture)),
 	m_tz_context(std::move(opts.tz_context)),
-	m_defer_send(opts.defer_send)
+	m_defer_send(opts.defer_send),
+	m_exception_attendees(opts.exception_attendees)
 {}
 
 /**
@@ -3064,6 +3065,73 @@ void context::loadOccurrenceInstances(const std::string &dir,
 }
 
 /**
+ * Load the attendees of an exception of a series
+ *
+ * @dir:     Store directory
+ * @mid:     Message ID of the series
+ * @instId:  Instance of the exception message
+ * @cal:     Occurrence to store the attendees in
+ * @special: Bit mask of the attendee lists to load
+ *
+ * An exception without recipients has the attendees of its series. The
+ * responses are kept with the series, so a row of the series stands in
+ * for the row of the exception with the same address and kind.
+ */
+void context::loadExceptionAttendees(const std::string &dir, uint64_t mid,
+    uint32_t instId, tCalendarItem &cal, uint64_t special) const
+{
+	auto &exmdb = m_be.exmdb;
+	uint16_t count = 0;
+	tarray_set rows{}, series{};
+	if (!exmdb.get_message_instance_rcpts_num(dir.c_str(), instId, &count) ||
+	    count == 0 || !exmdb.get_message_instance_rcpts(dir.c_str(), instId,
+	    0, count, &rows) || rows.count == 0)
+		return;
+	if (!exmdb.get_message_rcpts(dir.c_str(), mid, &series))
+		series = {};
+	std::vector<std::string> known;
+	for (const auto &row : series)
+		known.emplace_back(rcptAddress(row));
+	if (special & sShape::RequiredAttendees)
+		cal.RequiredAttendees.reset();
+	if (special & sShape::OptionalAttendees)
+		cal.OptionalAttendees.reset();
+	if (special & sShape::Resources)
+		cal.Resources.reset();
+
+	for (const auto &row : rows) {
+		auto type  = row.get<const uint32_t>(PR_RECIPIENT_TYPE);
+		auto flags = row.get<const uint32_t>(PR_RECIPIENT_FLAGS);
+		if (type == nullptr || (flags != nullptr && *flags & recipOrganizer))
+			continue;
+		const TPROPVAL_ARRAY *use = &row;
+		auto addr = rcptAddress(row);
+		for (size_t i = 0; !addr.empty() && i < known.size(); ++i) {
+			auto t = series.pparray[i]->get<const uint32_t>(PR_RECIPIENT_TYPE);
+			if (t == nullptr || *t != *type ||
+			    strcasecmp(known[i].c_str(), addr.c_str()) != 0)
+				continue;
+			use = series.pparray[i];
+			break;
+		}
+		switch (*type) {
+		case MAPI_TO:
+			if (special & sShape::RequiredAttendees)
+				defaulted(cal.RequiredAttendees).emplace_back(*use);
+			break;
+		case MAPI_CC:
+			if (special & sShape::OptionalAttendees)
+				defaulted(cal.OptionalAttendees).emplace_back(*use);
+			break;
+		case MAPI_BCC:
+			if (special & sShape::Resources)
+				defaulted(cal.Resources).emplace_back(*use);
+			break;
+		}
+	}
+}
+
+/**
  * @brief      Build one occurrence of a series
  *
  * @param      dir      Store directory
@@ -3107,6 +3175,11 @@ sItem context::materializeOccurrence(const std::string &dir,
 			throw DispatchError(E3211);
 		sItem item = *s.base;
 		std::visit([&](auto &&it) { updateProps(it, shape, props); }, item);
+		auto cal = std::get_if<tCalendarItem>(&item);
+		if (m_exception_attendees && cal != nullptr &&
+		    shape.specials() & sShape::Attendees)
+			loadExceptionAttendees(dir, s.mid, slot->inst->instanceId,
+				*cal, shape.specials());
 		stamp(item, Enum::Exception);
 		return item;
 	}
@@ -3567,6 +3640,16 @@ int32_t context::recurTzOffset(const std::string &dir, uint64_t mid,
 	return int32_t(diff);
 }
 
+/* Read the integer value of a property that may be PT_BOOLEAN or PT_LONG. */
+static uint32_t intOrBool(const TAGGED_PROPVAL &pv)
+{
+	if (PROP_TYPE(pv.proptag) == PT_BOOLEAN)
+		return *static_cast<const uint8_t *>(pv.pvalue) != 0;
+	if (PROP_TYPE(pv.proptag) == PT_LONG)
+		return *static_cast<const uint32_t *>(pv.pvalue);
+	throw "Misuse of API";
+}
+
 /**
  * Apply property changes to an EXCEPTIONINFO/EXTENDEDEXCEPTION pair
  * in the recurrence blob.
@@ -3593,13 +3676,13 @@ template<typename F> static void applyExceptionOverrides(EXCEPTIONINFO &ei,
 			ei.busystatus = *static_cast<uint32_t *>(props.ppropval[j].pvalue);
 		} else if (PROP_ID(tag) == subtype_id) {
 			ei.overrideflags |= ARO_SUBTYPE;
-			ei.subtype = *static_cast<uint32_t *>(props.ppropval[j].pvalue);
+			ei.subtype = intOrBool(props.ppropval[j]);
 		} else if (PROP_ID(tag) == reminderdelta_id) {
 			ei.overrideflags |= ARO_REMINDERDELTA;
 			ei.reminderdelta = *static_cast<uint32_t *>(props.ppropval[j].pvalue);
 		} else if (PROP_ID(tag) == reminderset_id) {
 			ei.overrideflags |= ARO_REMINDER;
-			ei.reminderset = *static_cast<uint32_t *>(props.ppropval[j].pvalue);
+			ei.reminderset = intOrBool(props.ppropval[j]);
 		} else if (tag == PR_START_DATE) {
 			auto nt = *static_cast<const uint64_t *>(props.ppropval[j].pvalue);
 			ei.startdatetime = to_local(nt);
@@ -3693,11 +3776,33 @@ context::loadRecurPat(const std::string &dir, uint64_t mid) const
 }
 
 void context::updateOccurrence(const std::string &dir, uint64_t fid,
-    uint64_t mid, uint32_t basedate, const TPROPVAL_ARRAY &props,
+    uint64_t mid, uint32_t basedate, const TPROPVAL_ARRAY &given,
     const proptag_cspan &rm_tags) const
 {
 	auto &exmdb = m_be.exmdb;
 
+	/*
+	 * What an exception lacks is read from the series, so a removed
+	 * text or list of texts is written as an empty one. The body has
+	 * formats that are removed for one another and stays as it is.
+	 */
+	std::vector<TAGGED_PROPVAL> pvec(given.ppropval, given.ppropval + given.count);
+	for (auto tag : rm_tags) {
+		if (PROP_ID(tag) == PROP_ID(PR_BODY) || given.has(tag))
+			continue;
+		switch (PROP_TYPE(tag)) {
+		case PT_UNICODE:
+		case PT_STRING8:
+			pvec.emplace_back(tag, deconst(""));
+			break;
+		case PT_MV_UNICODE:
+		case PT_MV_STRING8:
+			pvec.emplace_back(tag, construct<STRING_ARRAY>());
+			break;
+		}
+	}
+
+	const TPROPVAL_ARRAY props = {static_cast<uint16_t>(pvec.size()), pvec.data()};
 	/* Resolve named property IDs */
 	const PROPERTY_NAME pn_buf[] = {
 		{MNID_ID, PSETID_Appointment, PidLidExceptionReplaceTime},
@@ -4449,6 +4554,257 @@ void context::updateAttendees(const std::string &dir,
 	if (!exmdb.flush_instance(dir.c_str(),
 	    inst->instanceId, &err) || err != ecSuccess)
 		throw mb_error::ItemSave(E3355);
+}
+
+/**
+ * Replace the attendees of one exception of a series
+ *
+ * @dir:      Store directory
+ * @parent:   Parent folder of the series
+ * @mid:      Message ID of the series
+ * @basedate: Basedate of the occurrence
+ * @shape:    Shape containing the attendee lists
+ * @send:     Whether to tell the attendees that left
+ * @saveCopy: Whether to keep a copy in Sent Items
+ *
+ * The exception must exist. updateOccurrence() makes it. The kinds referenced
+ * by the update will be replaced. The others and the organizer's row stay. An
+ * attendee that stays keeps the response. Attendees who departed get a
+ * cancellation for the occurrence.
+ */
+void context::updateExceptionAttendees(const std::string &dir,
+    const sFolderSpec &parent, uint64_t mid, uint32_t basedate,
+    const sShape &shape, bool send, bool saveCopy) const
+{
+	auto &exmdb = m_be.exmdb;
+	auto upd = shape.updates();
+	if (upd == nullptr)
+		return;
+	auto &lists = upd->attendees;
+	auto xrt_tag = PROP_TAG(PT_SYSTIME, getNamedPropId(dir,
+	               NtExceptionReplaceTime, true));
+	auto series = loadSeriesTimes(dir, mid);
+	/* updateOccurrence wrote the series, a cached instance is older */
+	m_be.unloadMessageInstance(dir, mid);
+	auto mInst = m_be.loadMessageInstance(dir, parent.folderId, mid);
+	std::vector<uint32_t> nums;
+	if (!attachment_nums(m_be, dir, mInst->instanceId, nums))
+		throw mb_error::ItemSave(E3656);
+
+	std::shared_ptr<backend::ExmdbInstance> aInst, eInst;
+	for (auto num : nums) {
+		auto a = m_be.loadAttachmentInstance(dir, parent.folderId, mid, num);
+		std::shared_ptr<backend::ExmdbInstance> e;
+		try {
+			e = m_be.loadEmbeddedInstance(dir, a);
+		} catch (const DispatchError &) {
+			continue;
+		}
+		const proptag_t etags[] = {xrt_tag};
+		TPROPVAL_ARRAY eprops{};
+		if (!exmdb.get_instance_properties(dir.c_str(), 0,
+		    e->instanceId, proptag_cspan{etags}, &eprops))
+			continue;
+		auto xrt = eprops.get<const uint64_t>(xrt_tag);
+		if (xrt == nullptr || !series.replaces(basedate, *xrt))
+			continue;
+		aInst = std::move(a);
+		eInst = std::move(e);
+		break;
+	}
+	if (eInst == nullptr)
+		throw mb_error::ItemSave(E3655);
+
+	uint16_t count = 0;
+	tarray_set old{};
+	if (!exmdb.get_message_instance_rcpts_num(dir.c_str(),
+	    eInst->instanceId, &count) ||
+	    (count > 0 && !exmdb.get_message_instance_rcpts(dir.c_str(),
+	    eInst->instanceId, 0, count, &old)))
+		throw mb_error::ItemSave(E3656);
+
+	/* An exception without recipients has the recipients of the series */
+	if (old.count == 0 && !exmdb.get_message_rcpts(dir.c_str(), mid, &old))
+		throw mb_error::ItemSave(E3656);
+	auto organizes = [](const TPROPVAL_ARRAY &row) STATIC_IN_CXX23 {
+		auto flags = row.get<const uint32_t>(PR_RECIPIENT_FLAGS);
+		return flags != nullptr && *flags & recipOrganizer;
+	};
+	static constexpr uint32_t types[] = {MAPI_TO, MAPI_CC, MAPI_BCC};
+	auto replaced = [&](const TPROPVAL_ARRAY &row) {
+		auto type = row.get<const uint32_t>(PR_RECIPIENT_TYPE);
+		if (type == nullptr)
+			return true;
+		for (size_t k = 0; k < std::size(types); ++k)
+			if ((*type & 0xf) == types[k])
+				return static_cast<bool>(lists[k]);
+		return true;
+	};
+	std::vector<std::string> oldAddrs;
+	for (const auto &row : old)
+		oldAddrs.emplace_back(rcptAddress(row));
+	tarray_set_ptr set(tarray_set_init()), gone(tarray_set_init());
+	if (set == nullptr || gone == nullptr)
+		throw mb_error::NotEnoughMemory(E3657);
+
+	uint32_t row_id = 0;
+	for (const auto &row : old) {
+		if (!organizes(row) && replaced(row))
+			continue;
+		tpropval_array_ptr dup(row.dup());
+		if (dup == nullptr ||
+		    dup->set(PR_ROWID, &row_id) != ecSuccess ||
+		    set->append_move(std::move(dup)) != ecSuccess)
+			throw mb_error::NotEnoughMemory(E3657);
+		++row_id;
+	}
+	static constexpr uint32_t sendable = recipSendable;
+	for (size_t k = 0; k < std::size(types); ++k) {
+		if (!lists[k])
+			continue;
+		for (const auto &att : *lists[k].value) {
+			if (att.Mailbox.empty())
+				continue;
+			auto rcpt = set->emplace();
+			att.Mailbox.mkRecipient(rcpt, types[k]);
+			if (rcpt->set(PR_ROWID, &row_id) != ecSuccess ||
+			    rcpt->set(PR_RECIPIENT_FLAGS, &sendable) != ecSuccess)
+				throw mb_error::NotEnoughMemory(E3657);
+			++row_id;
+			auto addr = rcptAddress(*rcpt);
+			auto it = addr.empty() ? oldAddrs.cend() :
+			          std::find_if(oldAddrs.cbegin(), oldAddrs.cend(),
+			          [&](const std::string &o) { return strcasecmp(o.c_str(), addr.c_str()) == 0; });
+			if (it == oldAddrs.cend())
+				continue;
+			auto &before = *old.pparray[it - oldAddrs.cbegin()];
+			for (auto tag : {PR_RECIPIENT_TRACKSTATUS, PR_RECIPIENT_TRACKSTATUS_TIME}) {
+				auto v = before.getval(tag);
+				if (v != nullptr && rcpt->set(tag, v) != ecSuccess)
+					throw mb_error::NotEnoughMemory(E3657);
+			}
+		}
+		/* A malformed entry ends the list */
+		lists[k].raise();
+	}
+
+	std::vector<std::string> newAddrs;
+	bool meeting = false;
+	for (const auto &row : *set) {
+		newAddrs.emplace_back(rcptAddress(row));
+		meeting |= !organizes(row) && addressable(row);
+	}
+	for (size_t i = 0; i < old.count; ++i) {
+		auto &row = *old.pparray[i];
+		if (organizes(row) || oldAddrs[i].empty() ||
+		    std::any_of(newAddrs.cbegin(), newAddrs.cend(),
+		    [&](const std::string &n) { return strcasecmp(n.c_str(), oldAddrs[i].c_str()) == 0; }))
+			continue;
+		tpropval_array_ptr dup(row.dup());
+		if (dup == nullptr || gone->append_move(std::move(dup)) != ecSuccess)
+			throw mb_error::NotEnoughMemory(E3657);
+	}
+	if (set->count == 0) {
+		/* No row at all would read as the attendees of the series */
+		static constexpr uint32_t org = recipSendable | recipOrganizer;
+		tEmailAddressType owner;
+		owner.EmailAddress = storeOwner(dir);
+		owner.RoutingType = "SMTP";
+		auto rcpt = set->emplace();
+		owner.mkRecipient(rcpt, MAPI_TO);
+		if (rcpt->set(PR_ROWID, &row_id) != ecSuccess ||
+		    rcpt->set(PR_RECIPIENT_FLAGS, &org) != ecSuccess)
+			throw mb_error::NotEnoughMemory(E3657);
+	}
+	if (!exmdb.empty_message_instance_rcpts(dir.c_str(), eInst->instanceId) ||
+	    !exmdb.update_message_instance_rcpts(dir.c_str(),
+	    eInst->instanceId, set.get()))
+		throw mb_error::ItemSave(E3656);
+
+	if (meeting && isOrganizer(dir, mid)) {
+		/* MS-OXOCAL v22.1 §2.2.1.9/10/11 */
+		auto props = meetingIdentity(dir);
+		const PROPERTY_NAME pn[] = {NtMeetingType,
+			NtAppointmentStateFlags, NtResponseStatus};
+		auto ids = getNamedPropIds(dir, pn, true);
+		if (ids.size() != std::size(pn) ||
+		    std::find(ids.cbegin(), ids.cend(), 0) != ids.cend())
+			throw mb_error::ItemSave(E3656);
+		props.emplace_back(PROP_TAG(PT_LONG, ids[0]), construct<uint32_t>(mtgRequest));
+		props.emplace_back(PROP_TAG(PT_LONG, ids[1]), construct<uint32_t>(asfMeeting));
+		props.emplace_back(PROP_TAG(PT_LONG, ids[2]), construct<uint32_t>(respOrganized));
+		const TPROPVAL_ARRAY list = {static_cast<uint16_t>(props.size()), props.data()};
+		PROBLEM_ARRAY problems;
+		if (!exmdb.set_instance_properties(dir.c_str(),
+		    eInst->instanceId, &list, &problems))
+			throw mb_error::ItemSave(E3656);
+	}
+	stampInstance(dir, mid, mInst->instanceId);
+
+	ec_error_t err = ecSuccess;
+	if (!exmdb.flush_instance(dir.c_str(), eInst->instanceId, &err) ||
+	    err != ecSuccess ||
+	    !exmdb.flush_instance(dir.c_str(), aInst->instanceId, &err) ||
+	    err != ecSuccess ||
+	    !exmdb.flush_instance(dir.c_str(), mInst->instanceId, &err) ||
+	    err != ecSuccess)
+		throw mb_error::ItemSave(E3656);
+	eInst.reset();
+	aInst.reset();
+	mInst.reset();
+	m_be.unloadMessageInstance(dir, mid);
+	if (!send || gone->count == 0)
+		return;
+
+	message_content *cur = nullptr;
+	if (!exmdb.read_message(dir.c_str(), effectiveUser(parent), CP_ACP,
+	    mid, &cur) || cur == nullptr)
+		throw mb_error::ItemNotFound(E3537);
+	/* read_message hands out its own structure, the rows are copied */
+	cur->children.prcpts = gone.get();
+	if (has_rcpt_address(*cur))
+		sendInstance(dir, parent, mid, *cur, basedate,
+			"IPM.Schedule.Meeting.Canceled", saveCopy);
+}
+
+/**
+ * Find the recipients that an exception of a series has of its own
+ *
+ * @dir:      Store directory
+ * @msg:      Content of the series master
+ * @basedate: Basedate of the occurrence
+ *
+ * Returns the rows of the exception message, or nullptr if it has none.
+ */
+const tarray_set *context::exceptionRcpts(const std::string &dir,
+    const message_content &msg, uint32_t basedate) const
+{
+	if (msg.children.pattachments == nullptr)
+		return nullptr;
+	const PROPERTY_NAME pn[] = {NtAppointmentRecur,
+		NtAppointmentTimeZoneDefinitionRecur, NtExceptionReplaceTime};
+	auto ids = getNamedPropIds(dir, pn, true);
+	if (ids.size() != std::size(pn))
+		return nullptr;
+
+	sOccurrenceSeries s;
+	s.parse(msg.proplist.get<const BINARY>(PROP_TAG(PT_BINARY, ids[0])),
+		msg.proplist.get<const uint64_t>(PR_START_DATE),
+		msg.proplist.get<const BINARY>(PROP_TAG(PT_BINARY, ids[1])));
+	if (!s.aprValid)
+		return nullptr;
+
+	for (const auto &at : *msg.children.pattachments) {
+		if (at.pembedded == nullptr)
+			continue;
+		auto xrt = at.pembedded->proplist.get<const mapitime_t>(
+		           PROP_TAG(PT_SYSTIME, ids[2]));
+		if (xrt == nullptr || !s.replaces(basedate, *xrt))
+			continue;
+		auto rows = at.pembedded->children.prcpts;
+		return rows != nullptr && rows->count > 0 ? rows : nullptr;
+	}
+	return nullptr;
 }
 
 /**

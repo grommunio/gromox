@@ -720,6 +720,9 @@ E(3649, "failed to list the folders to search");
 E(3650, "MaxPreviewLength must not be negative");
 inline std::string E3651(const char *m) { return fmt::format("E-3651: invalid query string: {}", m); }
 E(3652, "failed to mark the contact as having a picture");
+E(3655, "the exception of the series was not found");
+E(3656, "failed to write the attendees of an exception");
+E(3657, "out of memory writing the attendees of an exception");
 E(3680, "failed to reset the next occurrence of a recurring task");
 E(3681, "failed to write the next occurrence of a recurring task");
 E(3682, "failed to mark the completed occurrence of a recurring task");
