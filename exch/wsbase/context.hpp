@@ -97,9 +97,14 @@ class GX_EXPORT context {
 	TARRAY_SET loadPermissions(const std::string&, uint64_t, bool freebusy = false) const;
 	Structures::sItem loadOccurrence(const std::string&, uint64_t, uint64_t, uint32_t, Structures::sShape&) const;
 	std::vector<Structures::sItem> expandOccurrences(const std::string &, uint64_t, uint64_t, time_t, time_t, Structures::sShape &) const;
+	std::vector<std::pair<uint32_t, mapitime_t>> occurrenceStarts(const std::string &, uint64_t, time_t, time_t, const Structures::sShape &, bool strict = false) const;
+	std::vector<Structures::sItem> loadOccurrences(const std::string &, uint64_t, uint64_t, const std::vector<uint32_t> &, Structures::sShape &) const;
 	uint32_t resolveOccurrenceIndex(const std::string &, uint64_t, uint32_t) const;
 	std::pair<uint64_t, uint64_t> occurrenceTimes(const std::string &, uint64_t, uint32_t) const;
+	std::pair<mapitime_t, mapitime_t> occurrenceBounds(const std::string &, uint64_t, uint32_t) const;
+	uint64_t occurrenceAfter(const std::string &, uint64_t, uint64_t) const;
 	std::pair<std::optional<TZDEF>, std::optional<TZDEF>> occurrenceZones(const std::string &, uint64_t, uint64_t, uint32_t) const;
+	std::vector<TAGGED_PROPVAL> occurrenceProps(const std::string &, uint64_t, uint64_t, uint32_t, proptag_cspan) const;
 	void checkOccurrence(const std::string &, uint64_t, uint32_t) const;
 	void deleteOccurrence(const std::string &, uint64_t, uint64_t, uint32_t) const;
 	void updateOccurrence(const std::string &, uint64_t, uint64_t, uint32_t, const TPROPVAL_ARRAY &, const proptag_cspan &) const;

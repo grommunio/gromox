@@ -689,12 +689,13 @@ uint32_t lastOccurrenceDate(const APPOINTMENT_RECUR_PAT &apr)
  *                        used without tz
  * @param      start      Window start (UTC)
  * @param      end        Window end (UTC)
+ * @param      strict     Leave out what ends at @start
  *
  * @return     Basedates in rtime format, chronologically ordered
  */
 static std::vector<uint32_t>
 occurrenceDatesInRange(const APPOINTMENT_RECUR_PAT &apr, const TZDEF *tz,
-    std::chrono::seconds tz_offset, time_t start, time_t end)
+    std::chrono::seconds tz_offset, time_t start, time_t end, bool strict)
 {
 	std::vector<uint32_t> out;
 	auto toUtc = [&](uint32_t rtime) -> time_t {
@@ -730,8 +731,10 @@ occurrenceDatesInRange(const APPOINTMENT_RECUR_PAT &apr, const TZDEF *tz,
 			occ_start = toUtc(date + apr.starttimeoffset);
 			occ_end   = toUtc(date + apr.endtimeoffset);
 		}
-		/* Overlap, same rule as tCalendarView::restriction */
-		if (occ_end >= start &&
+		/* Overlap, same rule as tCalendarView::window */
+		if (strict ? occ_start < end &&
+		    (occ_end > start || occ_start >= start) :
+		    occ_end >= start &&
 		    (occ_start < end || (start == end && occ_start == end)))
 			out.emplace_back(date);
 		return false;
@@ -2912,6 +2915,88 @@ std::pair<uint64_t, uint64_t> context::occurrenceTimes(const std::string &dir,
 }
 
 /**
+ * Find what an occurrence must stay between (NT time)
+ *
+ * End of the occurrence before @basedate and start of the one after it.
+ * Deleted occurrences are passed over, exceptions count with their own
+ * times. 0 where the series has no such occurrence.
+ */
+std::pair<mapitime_t, mapitime_t> context::occurrenceBounds(const std::string &dir,
+    uint64_t mid, uint32_t basedate) const
+{
+	auto s = loadSeriesTimes(dir, mid);
+	if (!s.aprValid)
+		return {};
+	
+	/* XXX: Duplicated from occurrenceDatesInRange() */
+	static constexpr size_t walk_cap = 65536;
+	size_t visited = 0;
+	uint32_t prev = 0, next = 0;
+	bool hasPrev = false, hasNext = false;
+
+	walkOccurrenceDates(s.apr, [&](uint32_t date) {
+		if (++visited > walk_cap)
+			return true;
+		if (date / 1440 == basedate / 1440)
+			return false;
+		if (date < basedate) {
+			prev = date;
+			hasPrev = true;
+			return false;
+		}
+		next = date;
+		hasNext = true;
+		return true;
+	});
+	auto nt = [](clock::time_point t) {
+		return rop_util_unix_to_nttime(clock::to_time_t(t));
+	};
+	return {hasPrev ? nt(s.occurrenceTimes(prev).end) : 0,
+	        hasNext ? nt(s.occurrenceTimes(next).start) : 0};
+}
+
+/**
+ * Find the start of the first occurrence that starts after a time
+ *
+ * @dir:   Store directory
+ * @mid:   Message ID of the recurring master
+ * @after: Time the occurrence must start after (NT time)
+ *
+ * However far away that occurrence is, the pattern is walked, no window
+ * is expanded. Deleted occurrences are passed over, exceptions count with
+ * their own start.
+ */
+mapitime_t context::occurrenceAfter(const std::string &dir, uint64_t mid,
+    mapitime_t after) const
+{
+	auto s = loadSeriesTimes(dir, mid);
+	if (!s.aprValid)
+		throw mb_error::ItemCorrupt(E3306);
+
+	/* XXX: Duplicated from occurrenceDatesInRange() */
+	static constexpr size_t walk_cap = 65536;
+	size_t visited = 0;
+	uint32_t last_exc = 0;
+	for (const auto &ei : s.apr.pexceptioninfo)
+		last_exc = std::max(last_exc, ei.originalstartdate / 1440 * 1440);
+	uint64_t best = 0;
+
+	walkOccurrenceDates(s.apr, [&](uint32_t date) {
+		if (++visited > walk_cap)
+			return true;
+		auto start = rop_util_unix_to_nttime(clock::to_time_t(
+		             s.occurrenceTimes(date).start));
+		if (start <= after)
+			return false;
+		if (best == 0 || start < best)
+			best = start;
+		/* An exception may have been moved ahead of this one */
+		return date / 1440 * 1440 > last_exc;
+	});
+	return best;
+}
+
+/**
  * @brief      Zones of an occurrence, those of its exception if it has any
  */
 std::pair<std::optional<TZDEF>, std::optional<TZDEF>>
@@ -2953,6 +3038,65 @@ context::occurrenceZones(const std::string &dir, uint64_t fid, uint64_t mid,
 		        binary_to_tzdef(eprops.get<const BINARY>(etags[2]))};
 	}
 	return {};
+}
+
+/**
+ * Read the current values of properties of an occurrence
+ *
+ * @tags: Properties to read
+ *
+ * Those of its exception, and those of the series for what the
+ * exception lacks or if there is none. The times of a series are not
+ * those of its occurrences, see occurrenceTimes().
+ *
+ * Returns the values that exist, in no particular order.
+ */
+std::vector<TAGGED_PROPVAL> context::occurrenceProps(const std::string &dir,
+    uint64_t fid, uint64_t mid, uint32_t basedate, proptag_cspan tags) const
+{
+	auto master = getItemProps(dir, mid, tags);
+	std::vector<TAGGED_PROPVAL> out(master.begin(), master.end());
+	auto &exmdb = m_be.exmdb;
+	const proptag_t rtag = PROP_TAG(PT_SYSTIME, getNamedPropId(dir,
+	                       NtExceptionReplaceTime));
+	if (PROP_ID(rtag) == 0)
+		return out;
+
+	auto series = loadSeriesTimes(dir, mid);
+	auto mInst = m_be.loadMessageInstance(dir, fid, mid);
+	std::vector<uint32_t> nums;
+	if (!attachment_nums(m_be, dir, mInst->instanceId, nums))
+		return out;
+
+	for (auto num : nums) {
+		auto aInst = m_be.loadAttachmentInstance(dir, fid, mid, num);
+		std::shared_ptr<backend::ExmdbInstance> eInst;
+		try {
+			eInst = m_be.loadEmbeddedInstance(dir, aInst);
+		} catch (const DispatchError &) {
+			continue;
+		}
+
+		TPROPVAL_ARRAY eprops{};
+		if (!exmdb.get_instance_properties(dir.c_str(), 0, eInst->instanceId,
+		    proptag_cspan{&rtag, 1}, &eprops))
+			continue;
+		auto extime = eprops.get<const uint64_t>(rtag);
+		if (extime == nullptr || !series.replaces(basedate, *extime))
+			continue;
+		if (!exmdb.get_instance_properties(dir.c_str(), 0, eInst->instanceId,
+		    tags, &eprops))
+			throw DispatchError(E3335);
+
+		for (const auto &prop : eprops) {
+			std::erase_if(out, [&](const TAGGED_PROPVAL &p) {
+				return p.proptag == prop.proptag;
+			});
+			out.emplace_back(prop);
+		}
+		break;
+	}
+	return out;
 }
 
 /**
@@ -3261,11 +3405,96 @@ std::vector<sItem> context::expandOccurrences(const std::string &dir,
 		throw mb_error::ItemCorrupt(bin == nullptr || bin->cb == 0 ? E3305 : E3306);
 	}
 	auto dates = occurrenceDatesInRange(s.apr, s.tzdef ? &*s.tzdef : nullptr,
-	             s.tzOffset, start, end);
+	             s.tzOffset, start, end, false);
 	if (dates.empty())
 		return {};
 	loadOccurrenceInstances(dir, s, shape);
 	std::vector<sItem> items;
+	items.reserve(dates.size());
+	for (auto date : dates)
+		items.emplace_back(materializeOccurrence(dir, s, date, shape));
+	return items;
+}
+
+/**
+ * List the basedates and starts of the occurrences within a window
+ *
+ * @dir:    Store directory
+ * @mid:    Message ID of the recurring master
+ * @start:  Window start (UTC)
+ * @end:    Window end (UTC)
+ * @shape:  Shape holding the properties of the master
+ * @strict: Leave out what ends at @start
+ *
+ * Returns the set of occurrences expandOccurrences() would return, or fewer
+ * with @strict, without building them. Expects the properties of the master in
+ * @shape. Those of a table row are sufficient, because the recurrence is read
+ * again where the row clamped it.
+ *
+ * Returns the basedate (rtime) and start (NT time), ordered by basedate.
+ */
+std::vector<std::pair<uint32_t, mapitime_t>>
+context::occurrenceStarts(const std::string &dir, uint64_t mid, time_t start,
+    time_t end, const sShape &shape, bool strict) const
+{
+	/* What loadOccurrenceSeries() takes the times from */
+	auto first = shape.get<const uint64_t>(PR_START_DATE);
+	if (first == nullptr)
+		first = shape.get<uint64_t>(NtCommonStart);
+	auto recur = shape.get<const BINARY>(NtAppointmentRecur);
+	const BINARY *tz = shape.get<BINARY>(NtAppointmentTimeZoneDefinitionRecur,
+	                   sShape::FL_ANY);
+	static constexpr uint32_t row_clamp = 510;
+
+	if ((recur != nullptr && recur->cb == row_clamp) ||
+	    (tz != nullptr && tz->cb == row_clamp)) {
+		const proptag_t tags[] = {shape.tag(NtAppointmentRecur),
+			shape.tag(NtAppointmentTimeZoneDefinitionRecur)};
+		auto props = getItemProps(dir, mid, tags);
+		if (recur != nullptr)
+			recur = props.get<const BINARY>(tags[0]);
+		if (tz != nullptr)
+			tz = props.get<const BINARY>(tags[1]);
+	}
+
+	sOccurrenceSeries s;
+	s.mid = mid;
+	s.parse(recur, first, tz);
+	if (!s.aprValid)
+		throw mb_error::ItemCorrupt(recur == nullptr || recur->cb == 0 ?
+		      E3305 : E3306);
+
+	std::vector<std::pair<uint32_t, mapitime_t>> out;
+	for (auto date : occurrenceDatesInRange(s.apr, s.tzdef ? &*s.tzdef :
+	     nullptr, s.tzOffset, start, end, strict))
+		out.emplace_back(date, sTimePoint(s.occurrenceTimes(date).start).toNT());
+	return out;
+}
+
+/**
+ * Build chosen occurrences of a recurring series
+ *
+ * @dir:   Store directory
+ * @fid:   Folder ID
+ * @mid:   Message ID of the recurring master
+ * @dates: Basedates, as returned by occurrenceStarts()
+ * @shape: Shape to load the occurrences with
+ *
+ * Returns one item per basedate, in the order given.
+ */
+std::vector<sItem> context::loadOccurrences(const std::string &dir,
+    uint64_t fid, uint64_t mid, const std::vector<uint32_t> &dates,
+    sShape &shape) const
+{
+	auto s = loadOccurrenceSeries(dir, fid, mid, shape);
+	if (!s.aprValid) {
+		auto bin = shape.get<const BINARY>(NtAppointmentRecur);
+		throw mb_error::ItemCorrupt(bin == nullptr || bin->cb == 0 ? E3305 : E3306);
+	}
+	std::vector<sItem> items;
+	if (dates.empty())
+		return items;
+	loadOccurrenceInstances(dir, s, shape);
 	items.reserve(dates.size());
 	for (auto date : dates)
 		items.emplace_back(materializeOccurrence(dir, s, date, shape));
@@ -7915,6 +8144,11 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 	int32_t startOffset = 0, endOffset = 0;
 	time_t startTime = 0, endTime = 0;
 	bool calcStartOffset = false, calcEndOffset = false;
+
+	if (item.Recurrence && item.Start)
+		item.Start->time = std::chrono::floor<std::chrono::minutes>(item.Start->time);
+	if (item.Recurrence && item.End)
+		item.End->time = std::chrono::floor<std::chrono::minutes>(item.End->time);
 	if (item.Start) {
 		startTime = clock::to_time_t(item.Start.value().time);
 		startOffset = std::chrono::duration_cast<std::chrono::minutes>(item.Start.value().offset).count();

@@ -2440,7 +2440,7 @@ struct GX_EXPORT tCalendarView final : public tBasePagingType {
 	RESTRICTION* restriction(const sGetNameId&) const override;
 
 	static RESTRICTION *datefilter(const sTimePoint &, enum relop, const sGetNameId &);
-	static RESTRICTION *window(const sTimePoint *, const sTimePoint *, const sGetNameId &);
+	static SRestriction *window(const sTimePoint *, const sTimePoint *, const sGetNameId &, bool strict = false);
 
 	private:
 	static RESTRICTION *recurfilter(const sTimePoint *, const sTimePoint *, const sGetNameId &);

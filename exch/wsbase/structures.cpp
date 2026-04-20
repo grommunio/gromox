@@ -2926,7 +2926,9 @@ tCalendarEvent::tCalendarEvent(const freebusy_event& fb_event,
  *
  * @param      time      Timestamp to filter by
  * @param      op        relop::ge for the beginning of the time range,
- *                       relop::lt or relop::le for its end
+ *                       relop::lt or relop::le for its end. relop::gt for
+ *                       a beginning that leaves out what ends there; an
+ *                       event without duration that starts there stays.
  * @param      getId     Function to retrieve named property IDs
  *
  * @return     Pointer to restriction or nullptr if no condition is set
@@ -2938,14 +2940,25 @@ RESTRICTION* tCalendarView::datefilter(const sTimePoint& time, enum relop op, co
 		endName   = {MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole};
 	// Counterintuitive: the window start is tested against the end of
 	// the event and vice versa
-	const PROPERTY_NAME &tagName = op == relop::ge ? endName : startName;
+	const PROPERTY_NAME &tagName = op == relop::ge || op == relop::gt ?
+	                               endName : startName;
 	RESTRICTION *res = context::construct<RESTRICTION>();
 	res->rt = mapi_rtype::property;
 	res->prop = context::construct<RESTRICTION_PROPERTY>();
 	res->prop->relop = op;
 	res->prop->proptag = res->prop->propval.proptag = PROP_TAG(PT_SYSTIME, getId(tagName));
 	res->prop->propval.pvalue = context::construct<uint64_t>(time.toNT());
-	return res;
+	if (op != relop::gt)
+		return res;
+
+	auto within = context::construct<SRestriction>();
+	within->rt = mapi_rtype::property;
+	within->prop = context::construct<SPropertyRestriction>();
+	within->prop->relop = relop::ge;
+	within->prop->proptag = within->prop->propval.proptag =
+		PROP_TAG(PT_SYSTIME, getId(startName));
+	within->prop->propval.pvalue = context::construct<mapitime_t>(time.toNT());
+	return tRestriction::any(res, within);
 }
 
 /**
@@ -3056,17 +3069,21 @@ RESTRICTION *tCalendarView::recurfilter(const sTimePoint *StartDate,
  * @start:   Start of the window or nullptr
  * @end:     End of the window or nullptr
  * @getId:   Function to retrieve named property IDs
+ * @strict:  Leave out what ends at @start, and make no exception
+ *           for a window without length. An item without duration that
+ *           starts at @start stays.
  *
  * Returns a restriction, or nullptr if no window is set.
  */
 RESTRICTION *tCalendarView::window(const sTimePoint *start,
-    const sTimePoint *end, const sGetNameId &getId)
+    const sTimePoint *end, const sGetNameId &getId, bool strict)
 {
+	auto start_op = strict ? relop::gt : relop::ge;
 	/* EndDate is exclusive, except in a zero-length view */
 	auto end_op = relop::lt;
-	if (start && end && start->toNT() == end->toNT())
+	if (!strict && start && end && start->toNT() == end->toNT())
 		end_op = relop::le;
-	auto startRes = start ? datefilter(*start, relop::ge, getId) : nullptr;
+	auto startRes = start ? datefilter(*start, start_op, getId) : nullptr;
 	auto endRes   = end   ? datefilter(*end, end_op, getId) : nullptr;
 	return tRestriction::any(tRestriction::all(startRes, endRes),
 	       recurfilter(start, end, getId));
