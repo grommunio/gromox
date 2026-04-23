@@ -24,7 +24,6 @@
 #include <gromox/mapitags.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/mysql_adaptor.hpp>
-#include <gromox/namedtags.hpp>
 #include <gromox/propval.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/usercvt.hpp>
@@ -2029,88 +2028,14 @@ void process(mUnsubscribeRequest &&request, XMLElement *response, const EWSConte
 	data.serialize(response);
 }
 
-/**
- * @brief      Keep task status, percentage and completion in step
- *
- * Like Exchange, each change of one of them adjusts the others, in the
- * order of the updates. The state starts from the stored item.
- *
- * @param      ctx    Request context
- * @param      dir    Store directory
- * @param      mid    Message ID of the task
- * @param      set    Field just written to the shape
- * @param      shape  Shape holding the written value
- * @param      task   Task state, loaded on first use
- */
-static void upd_task_state(const EWSContext &ctx, const std::string &dir,
+/* Update the task state for a field of a SetItemField that may change it */
+static void upd_task_state(const wsbase::context &ctx, const std::string &dir,
     uint64_t mid, const tSetItemField &set, const sShape &shape,
     std::optional<sTaskState> &task)
 {
 	auto uri = std::get_if<tFieldURI>(&set.fieldURI.asVariant());
-	if (uri == nullptr)
-		return;
-	const auto &f = uri->FieldURI;
-	if (f != "task:PercentComplete" && f != "task:Status" &&
-	    f != "task:CompleteDate")
-		return;
-	auto stTag = shape.tag(NtTaskStatus);
-	auto pcTag = shape.tag(NtPercentComplete);
-	auto dcTag = shape.tag(NtTaskDateCompleted);
-	if (!task) {
-		const proptag_t tags[] = {stTag, pcTag, dcTag};
-		auto props = ctx.getItemProps(dir, mid, tags);
-		task.emplace();
-		if (auto v = props.get<const uint32_t>(stTag))
-			task->status = *v;
-		if (auto v = props.get<const double>(pcTag))
-			task->percent = *v;
-		if (auto v = props.get<const uint64_t>(dcTag))
-			task->completed = *v;
-	}
-	const TAGGED_PROPVAL *p;
-	if (f == "task:PercentComplete") {
-		if ((p = shape.writes(pcTag)) != nullptr)
-			task->setPercent(*static_cast<double *>(p->pvalue));
-	} else if (f == "task:Status") {
-		if ((p = shape.writes(stTag)) != nullptr)
-			task->setStatus(*static_cast<uint32_t *>(p->pvalue));
-	} else if ((p = shape.writes(dcTag)) != nullptr) {
-		task->setCompleteDate(*static_cast<uint64_t *>(p->pvalue));
-	}
-}
-
-/**
- * @brief      Write the follow-up flag of an update
- *
- * The to-do flags depend on whether the item was sent, and the to-do
- * title on the subject.
- *
- * @param      ctx    Request context
- * @param      dir    Store directory
- * @param      mid    Message ID of the item
- * @param      shape  Shape of the update
- */
-static void upd_flag(const EWSContext &ctx, const std::string &dir,
-    uint64_t mid, sShape &shape)
-{
-	auto reqTag = shape.tag(NtFlagRequest);
-	const proptag_t tags[] = {PR_MESSAGE_CLASS, PR_MESSAGE_FLAGS,
-		PR_SUBJECT, reqTag};
-	auto props = ctx.getItemProps(dir, mid, tags);
-	auto cls = props.get<const char>(PR_MESSAGE_CLASS);
-	/* Exchange cannot flag these */
-	if (cls != nullptr && (class_match_prefix(cls, "IPM.Task") == 0 ||
-	    class_match_prefix(cls, "IPM.Appointment") == 0))
-		throw EWSError::InternalServerError(E3626);
-	auto flags = props.get<const uint32_t>(PR_MESSAGE_FLAGS);
-	auto subject = props.get<const char>(PR_SUBJECT);
-	if (auto w = shape.writes(PR_SUBJECT))
-		subject = static_cast<const char *>(w->pvalue);
-	const auto &flag = shape.upd().flag;
-	flag.raise();
-	EWSContext::writeFlag(*flag.value, shape, subject,
-		flags != nullptr && *flags & MSGFLAG_UNSENT,
-		reqTag != 0 && props.has(reqTag));
+	if (uri != nullptr)
+		task_state_touch(ctx, dir, mid, uri->FieldURI, shape, task);
 }
 
 /**
@@ -2180,275 +2105,29 @@ static bool read_flag_only(const tItemChange &change)
 	return !change.Updates.empty();
 }
 
-/* What an update of one occurrence needs to know about it */
-struct occ_info {
-	std::optional<std::pair<uint64_t, uint64_t>> times;
-	std::optional<TZDEF> start_zone, end_zone;
-};
-
-/* Local time of @utc, rechecked with the bias at that local time */
-static bool utc_to_local(const TZDEF &zone, time_t utc, time_t &local)
+/*
+ * Declare and apply the tItemChange in arg, as the item_patch callbacks
+ * of UpdateItem.
+ */
+static void upditem_declare(void *arg, sShape &shape, patch_traits &traits)
 {
-	int32_t bias = 0;
-	if (!tz_to_offset(zone, utc, bias))
-		return false;
-	local = utc - bias * 60;
-	if (!tz_to_offset(zone, local, bias))
-		return false;
-	local = utc - bias * 60;
-	return true;
+	auto &change = *static_cast<const tItemChange *>(arg);
+	shape.add(change);
+	traits.read_flag_only = read_flag_only(change);
+	traits.attendees_only = attendees_only(change);
 }
 
-/**
- * @brief      Read the times of an update in the zones Exchange uses
- *
- * setDatetimeFields converts the times left without offset with the new
- * zone of their side.
- *
- * @param      occ   Times and zones when the update is for one occurrence
- *
- * @return     The sides whose time was taken from the stored item
- */
-static uint8_t upd_zone_times(const EWSContext &ctx, const std::string &dir,
-    uint64_t mid, sShape &shape, const occ_info &occ)
+static void upditem_apply(void *arg, const wsbase::context &ctx,
+    const std::string &dir, uint64_t mid, sShape &shape,
+    std::optional<sTaskState> &task)
 {
-	const proptag_t tags[] = {
-		shape.tag(NtCommonStart), shape.tag(NtCommonEnd),
-		shape.tag(NtAppointmentTimeZoneDefinitionStartDisplay),
-		shape.tag(NtAppointmentTimeZoneDefinitionEndDisplay),
-	};
-	auto &naive = shape.offsetProps;
-	bool any = shape.tzWrite != 0;
-	for (auto t : {tags[0], tags[1]})
-		any |= t != 0 && ct_contains(naive, t);
-	if (!any)
-		return 0;
-	for (const auto &name : {shape.tzStartName, shape.tzEndName})
-		if (!name.empty() && !lookup_tz_get_tzdef(name.c_str()))
-			throw EWSError::TimeZone(E3623);
-	auto props = ctx.getItemProps(dir, mid, proptag_cspan{tags});
-	uint64_t stored[2]{};
-	bool have[2]{};
-	if (occ.times) {
-		stored[0] = occ.times->first, stored[1] = occ.times->second;
-		have[0] = have[1] = true;
-	} else {
-		for (int k = 0; k < 2; ++k) {
-			auto v = props.get<const uint64_t>(tags[k]);
-			if (v != nullptr)
-				stored[k] = *v, have[k] = true;
+	auto &change = *static_cast<const tItemChange *>(arg);
+	for (const auto &update : change.Updates) {
+		if (auto set = std::get_if<tSetItemField>(&update)) {
+			set->put(shape);
+			upd_task_state(ctx, dir, mid, *set, shape, task);
 		}
-	}
-	uint8_t derived = 0;
-	auto side = [&](int k, uint8_t bit) {
-		auto ttag = tags[k];
-		if (ttag == 0)
-			return;
-		auto zone = k == 0 ? occ.start_zone : occ.end_zone;
-		if (!zone)
-			zone = binary_to_tzdef(props.get<const BINARY>(tags[k + 2]));
-		if (!zone)
-			return;
-		auto w = shape.writes(ttag);
-		bool given = w != nullptr, local = given && ct_contains(naive, ttag);
-		if (shape.tzWrite & bit) {
-			if (local)
-				return;
-			if (!given && !have[k])
-				return;
-			auto t = given ? *static_cast<const uint64_t *>(w->pvalue) : stored[k];
-			time_t wall;
-			if (!utc_to_local(*zone, rop_util_nttime_to_unix(t), wall))
-				return;
-			shape.write(TAGGED_PROPVAL{ttag, EWSContext::construct<uint64_t>(
-				rop_util_unix_to_nttime(wall))});
-			naive.emplace_back(ttag);
-			if (!given)
-				derived |= bit;
-			return;
-		}
-		if (!local)
-			return;
-		auto wall = rop_util_nttime_to_unix(*static_cast<const uint64_t *>(w->pvalue));
-		int32_t bias = 0;
-		if (!tz_to_offset(*zone, wall, bias))
-			return;
-		shape.write(TAGGED_PROPVAL{ttag, EWSContext::construct<uint64_t>(
-			rop_util_unix_to_nttime(wall + bias * 60))});
-		std::erase(naive, ttag);
-	};
-	side(0, sShape::TZ_START);
-	side(1, sShape::TZ_END);
-	return derived;
-}
-
-/**
- * @brief      Refuse an update that leaves the end before the start
- *
- * Exchange answers a zone change that causes it differently from times
- * given that way.
- */
-static void upd_check_order(const EWSContext &ctx, const std::string &dir,
-    uint64_t mid, const sShape &shape, const occ_info &occ, uint8_t derived)
-{
-	const proptag_t tags[] = {shape.tag(NtCommonStart), shape.tag(NtCommonEnd)};
-	auto ws = shape.writes(tags[0]), we = shape.writes(tags[1]);
-	if (ws == nullptr && we == nullptr)
-		return;
-	uint64_t start = 0, end = 0;
-	if (occ.times) {
-		std::tie(start, end) = *occ.times;
-	} else {
-		auto props = ctx.getItemProps(dir, mid, proptag_cspan{tags});
-		auto s = props.get<const uint64_t>(tags[0]);
-		auto e = props.get<const uint64_t>(tags[1]);
-		if (s != nullptr)
-			start = *s;
-		if (e != nullptr)
-			end = *e;
-	}
-	if (ws != nullptr)
-		start = *static_cast<const uint64_t *>(ws->pvalue);
-	if (we != nullptr)
-		end = *static_cast<const uint64_t *>(we->pvalue);
-	if (start == 0 || end == 0 || end >= start)
-		return;
-	if (derived != 0)
-		throw EWSError::ItemSavePropertyError(E3621);
-	throw EWSError::CalendarEndDateIsEarlierThanStartDate(E3622);
-}
-
-/**
- * @brief      Refuse a write without the current change key
- *
- * Like Exchange, only AlwaysOverwrite writes without it. A key that
- * cannot be an XID is not compared, as in Exchange.
- */
-static void upd_check_change_key(const EWSContext &ctx, const std::string &dir,
-    uint64_t mid, const std::optional<sBase64Binary> &key)
-{
-	if (!key || key->empty())
-		throw EWSError::ChangeKeyRequiredForWriteOperations(E3619);
-	/* A GUID and a counter of 1 to 8 bytes */
-	if (key->size() < 17 || key->size() > 24)
-		return;
-	static constexpr proptag_t tags[] = {PR_CHANGE_KEY};
-	auto props = ctx.getItemProps(dir, mid, proptag_cspan{tags});
-	auto cur = props.get<const BINARY>(PR_CHANGE_KEY);
-	if (cur != nullptr && (cur->cb != key->size() ||
-	    memcmp(cur->pb, key->data(), cur->cb) != 0))
-		throw EWSError::IrresolvableConflict(E3620);
-}
-
-/**
- * @brief      Refuse an UpdateItem whose send would fail
- *
- * Exchange rejects the whole request, the update included, when a
- * recipient of the message to send is not resolved.
- */
-static void upd_check_resolved(const EWSContext &ctx, const std::string &dir,
-    uint64_t mid, const sShape &shape)
-{
-	void *cls = nullptr;
-	if (!ctx.plugin().exmdb.get_message_property(dir.c_str(), nullptr,
-	    CP_ACP, mid, PR_MESSAGE_CLASS, &cls) || cls == nullptr ||
-	    class_match_prefix(static_cast<const char *>(cls), "IPM.Note") != 0)
-		return;
-	static const sShapeUpdate noUpdate;
-	auto upd = shape.updates();
-	/* To, Cc and Bcc recipients */
-	auto &given = (upd != nullptr ? *upd : noUpdate).recipients;
-	for (const auto &list : given) {
-		if (!list)
-			continue;
-		for (const auto &addr : *list.value)
-			if (!addr.empty() && !addr.addressable())
-				throw EWSError::InvalidRecipients(E3618(*addr.Name));
-		/* A malformed entry ends the list */
-		list.raise();
-	}
-	TARRAY_SET rows{};
-	if (!ctx.plugin().exmdb.get_message_rcpts(dir.c_str(), mid, &rows))
-		throw EWSError::ItemNotFound(E3494);
-	for (const auto &row : rows) {
-		auto type = row.get<const uint32_t>(PR_RECIPIENT_TYPE);
-		auto flags = row.get<const uint32_t>(PR_RECIPIENT_FLAGS);
-		/* Same rows as EWSContext::send() checks */
-		if ((type != nullptr && *type >= MAPI_TO && *type <= MAPI_BCC &&
-		    given[*type - MAPI_TO]) ||
-		    (flags != nullptr && (*flags & recipOrganizer ||
-		    !(*flags & recipSendable))) || ctx.addressable(row))
-			continue;
-		auto name = row.get<const char>(PR_DISPLAY_NAME);
-		throw EWSError::InvalidRecipients(E3618(znul(name)));
-	}
-}
-
-static void process_upditem_2(mUpdateItemRequest &request, const EWSContext &ctx,
-    const std::string &dir, const char *username, sMessageEntryId &mid)
-{
-	MESSAGE_CONTENT *sendcontent = nullptr;
-	if (!ctx.plugin().exmdb.read_message(dir.c_str(),
-	    username, CP_ACP, mid.messageId(), &sendcontent) ||
-	    sendcontent == nullptr)
-		throw EWSError::ItemNotFound(E3464);
-	auto cls = sendcontent->proplist.get<const char>(PR_MESSAGE_CLASS);
-	if (cls == nullptr || class_match_prefix(cls, "IPM.Note") != 0)
-		return;
-
-	std::vector<TAGGED_PROPVAL> sprops;
-	auto now = EWSContext::construct<uint64_t>(rop_util_current_nttime());
-	sprops.emplace_back(PR_CLIENT_SUBMIT_TIME, now);
-	sprops.emplace_back(PR_MESSAGE_DELIVERY_TIME, now);
-	auto flags = sendcontent->proplist.get<const uint32_t>(PR_MESSAGE_FLAGS);
-	if (flags != nullptr && *flags & MSGFLAG_UNSENT)
-		sprops.emplace_back(PR_MESSAGE_FLAGS,
-			EWSContext::construct<uint32_t>(*flags & ~MSGFLAG_UNSENT));
-
-	std::vector<proptag_t> drop;
-	auto ident = ctx.submitIdentity(dir, sendcontent->proplist, drop);
-	sprops.insert(sprops.end(), ident.begin(), ident.end());
-
-	/* Stamp the draft only after it was sent */
-	message_content_ptr content(sendcontent->dup());
-	if (content == nullptr)
-		throw EWSError::NotEnoughMemory(E3532);
-	for (const auto &prop : sprops)
-		if (content->proplist.set(prop) != ecSuccess)
-			throw EWSError::NotEnoughMemory(E3530);
-	for (auto tag : drop)
-		content->proplist.erase(tag);
-	ctx.validate_sendas_perms(*content);
-	ctx.send(dir, mid.messageId().gcv(), *content);
-
-	const TPROPVAL_ARRAY proplist = {static_cast<uint16_t>(sprops.size()), sprops.data()};
-	PROBLEM_ARRAY problems;
-	if (!ctx.plugin().exmdb.set_message_properties(dir.c_str(),
-	    username, CP_ACP, mid.messageId(), &proplist, &problems))
-		throw EWSError::ItemSave(E3465);
-	if (!drop.empty() && !ctx.plugin().exmdb.remove_message_properties(
-	    dir.c_str(), CP_ACP, mid.messageId(), drop))
-		throw EWSError::ItemSave(E3531);
-
-	if (*request.MessageDisposition == Enum::SendAndSaveCopy) {
-		sFolderSpec sentitems = ctx.resolveFolder(tDistinguishedFolderId(Enum::sentitems));
-		uint64_t newMid = 0;
-		if (!ctx.plugin().exmdb.allocate_message_id(dir.c_str(),
-		    sentitems.folderId, &newMid))
-			throw EWSError::MoveCopyFailed(E3467);
-		BOOL result = false;
-		if (!ctx.plugin().exmdb.movecopy_message(dir.c_str(),
-		    CP_ACP, mid.messageId(), sentitems.folderId,
-		    newMid, TRUE, &result) || !result)
-			throw EWSError::MoveCopyFailed(E3468);
-	} else {
-		auto eid = mid.messageId();
-		auto fid = mid.folderId();
-		BOOL partial = false;
-		if (!ctx.plugin().exmdb.delete_messages(dir.c_str(),
-		    CP_ACP, username, fid, {&eid, 1}, false, &partial) ||
-		    partial)
-			throw EWSError::CannotDeleteObject(E3469);
+		delete_attendees(update, shape);
 	}
 }
 
@@ -2461,111 +2140,6 @@ static void process_upditem_2(mUpdateItemRequest &request, const EWSContext &ctx
  *
  * @todo check whether instances should rathe be used
  */
-/**
- * @brief      Whether the item is the organizer's copy of a meeting
- */
-static bool upd_is_organizer_copy(const EWSContext &ctx,
-    const std::string &dir, uint64_t mid)
-{
-	void *cls = nullptr;
-	if (!ctx.plugin().exmdb.get_message_property(dir.c_str(), nullptr,
-	    CP_ACP, mid, PR_MESSAGE_CLASS, &cls) || cls == nullptr)
-		return false;
-	return class_match_prefix(static_cast<const char *>(cls),
-	       "IPM.Appointment") == 0 && ctx.isOrganizer(dir, mid);
-}
-
-/* Properties PidLidChangeHighlight looks at, in BIT_CH order */
-static std::vector<proptag_t> upd_highlight_tags(const EWSContext &ctx,
-    const std::string &dir)
-{
-	const PROPERTY_NAME pn[] = {
-		NtAppointmentStartWhole, NtAppointmentEndWhole,
-		NtAppointmentRecur, NtLocation,
-	};
-	auto ids = ctx.getNamedPropIds(dir, pn, true);
-	if (ids.size() != std::size(pn) ||
-	    std::find(ids.cbegin(), ids.cend(), 0) != ids.cend())
-		throw EWSError::ItemSave(E3541);
-	return {PROP_TAG(PT_SYSTIME, ids[0]), PROP_TAG(PT_SYSTIME, ids[1]),
-	        PROP_TAG(PT_BINARY, ids[2]), PROP_TAG(PT_UNICODE, ids[3]),
-	        PR_SUBJECT, PR_BODY};
-}
-
-static std::vector<std::string> upd_attendees(const EWSContext &ctx,
-    const TARRAY_SET &rows, uint32_t type)
-{
-	std::vector<std::string> out;
-	for (const auto &row : rows) {
-		auto rtype = row.get<const uint32_t>(PR_RECIPIENT_TYPE);
-		auto flags = row.get<const uint32_t>(PR_RECIPIENT_FLAGS);
-		if (rtype == nullptr || (*rtype & 0xf) != type ||
-		    (flags != nullptr && *flags & recipOrganizer))
-			continue;
-		auto a = ctx.rcptAddress(row);
-		HX_strlower(a.data());
-		out.emplace_back(std::move(a));
-	}
-	std::sort(out.begin(), out.end());
-	return out;
-}
-
-/**
- * @brief      Work out what an update changed in the item properties
- *
- * MS-OXOCAL v22.1 §2.2.6.2
- *
- * @param      before    Values of @tags before the update
- *
- * @return     PidLidChangeHighlight bits
- */
-static uint32_t upd_highlight(const EWSContext &ctx, const std::string &dir,
-    uint64_t mid, const std::vector<proptag_t> &tags,
-    const TPROPVAL_ARRAY &before)
-{
-	static constexpr uint32_t bits[] = {
-		BIT_CH_START, BIT_CH_END, BIT_CH_RECUR, BIT_CH_LOCATION,
-		BIT_CH_SUBJECT, BIT_CH_BODY,
-	};
-	if (tags.empty())
-		return 0;
-	if (tags.size() != std::size(bits))
-		throw EWSError::ItemSave(E3541);
-	auto after = ctx.getItemProps(dir, mid, tags);
-	uint32_t ch = 0;
-	for (size_t i = 0; i < tags.size(); ++i)
-		if (!propval_compare_relop_nullok(RELOP_EQ, PROP_TYPE(tags[i]),
-		    before.getval(tags[i]), after.getval(tags[i])))
-			ch |= bits[i];
-	return ch;
-}
-
-/**
- * @brief      Work out which attendee kinds an update added to
- *
- * MS-OXOCAL v22.1 §2.2.6.2: BIT_CH_REQATT and BIT_CH_OPTATT stand for
- * added attendees, removed ones set no bit.
- *
- * @param      oldRcpts  Recipients before the update
- *
- * @return     PidLidChangeHighlight bits
- */
-static uint32_t upd_added_attendees(const EWSContext &ctx,
-    const std::string &dir, uint64_t mid, const TARRAY_SET &oldRcpts)
-{
-	TARRAY_SET rcpts{};
-	if (!ctx.plugin().exmdb.get_message_rcpts(dir.c_str(), mid, &rcpts))
-		throw EWSError::ItemNotFound(E3494);
-	uint32_t ch = 0;
-	for (auto [type, bit] : {std::pair{MAPI_TO, BIT_CH_REQATT}, std::pair{MAPI_CC, BIT_CH_OPTATT}}) {
-		auto o = upd_attendees(ctx, oldRcpts, type);
-		auto n = upd_attendees(ctx, rcpts, type);
-		if (!std::includes(o.cbegin(), o.cend(), n.cbegin(), n.cend()))
-			ch |= bit;
-	}
-	return ch;
-}
-
 void process(mUpdateItemRequest &&request, XMLElement *response, const EWSContext &ctx)
 {
 	response->SetName("m:UpdateItemResponse");
@@ -2573,271 +2147,22 @@ void process(mUpdateItemRequest &&request, XMLElement *response, const EWSContex
 	mUpdateItemResponse data;
 	data.ResponseMessages.reserve(request.ItemChanges.size());
 
-	sShape idOnly;
-	idOnly.add(PR_ENTRYID, sShape::FL_FIELD).add(PR_CHANGE_KEY, sShape::FL_FIELD).add(PR_MESSAGE_CLASS);
-	idOnly.add(PR_START_DATE, sShape::FL_FIELD);
-	idOnly.add(NtAppointmentRecur, PT_BINARY, sShape::FL_FIELD);
-	idOnly.add(NtRecurring, PT_BOOLEAN, sShape::FL_FIELD);
-	idOnly.add(NtExceptionReplaceTime, PT_SYSTIME, sShape::FL_FIELD);
-	idOnly.add(NtAppointmentTimeZoneDefinitionRecur, PT_BINARY);
+	update_opts opts;
+	if (request.MessageDisposition)
+		opts.disposition = *request.MessageDisposition;
+	if (request.SendMeetingInvitationsOrCancellations)
+		opts.meeting = *request.SendMeetingInvitationsOrCancellations;
+	opts.suppress_read_receipts = request.SuppressReadReceipts.value_or(false);
+	bool overwrite = request.ConflictResolution.value_or("") == "AlwaysOverwrite";
 	for (const auto &change : request.ItemChanges) try {
-		tItemId itemId = change.ItemId.itemId();
-		sMessageEntryId mid(itemId.Id.data(), itemId.Id.size());
-		sFolderSpec parentFolder = ctx.resolveFolder(mid);
-		std::string dir = ctx.getDir(parentFolder);
-		ctx.validate(dir, mid);
-		auto rights = ctx.permissions(dir, parentFolder.folderId);
-		if (!(rights & frightsEditAny))
-			throw EWSError::AccessDenied(E3445);
-		ctx.assertCanReadPrivate(dir, parentFolder, rights, mid.messageId());
-		/* The update goes out in the owner's name, check before writing */
-		bool orgCopy = request.SendMeetingInvitationsOrCancellations &&
-		    *request.SendMeetingInvitationsOrCancellations != Enum::SendToNone &&
-		    upd_is_organizer_copy(ctx, dir, mid.messageId());
-		if (orgCopy)
-			ctx.validate_sendas_perms(ctx.storeOwner(dir));
-		if (!ctx.plugin().lenient_change_keys &&
-		    request.ConflictResolution.value_or("") != "AlwaysOverwrite")
-			upd_check_change_key(ctx, dir, mid.messageId(), itemId.ChangeKey);
-		std::vector<proptag_t> hlTags;
-		TPROPVAL_ARRAY hlBefore{};
-		if (orgCopy && !change.ItemId.isOccurrence()) {
-			hlTags = upd_highlight_tags(ctx, dir);
-			hlBefore = ctx.getItemProps(dir, mid.messageId(), hlTags);
-		}
-		sShape shape(change);
-		/*
-		 * Pre-register timezone properties that setDatetimeFields may
-		 * write, so they are included in the named property
-		 * resolution.
-		 */
-		shape.add(NtAppointmentTimeZoneDefinitionStartDisplay, PT_BINARY);
-		shape.add(NtAppointmentTimeZoneDefinitionEndDisplay, PT_BINARY);
-		shape.add(NtAppointmentTimeZoneDefinitionRecur, PT_BINARY);
-		shape.add(NtTimeZoneStruct, PT_BINARY);
-		/* Written by upd_zone_times and setDatetimeFields */
-		shape.add(NtCommonStart, PT_SYSTIME);
-		shape.add(NtCommonEnd, PT_SYSTIME);
-		shape.add(NtAppointmentStartWhole, PT_SYSTIME);
-		shape.add(NtAppointmentEndWhole, PT_SYSTIME);
-		shape.add(NtPrivate, PT_BOOLEAN);
-		shape.add(NtReminderSet, PT_BOOLEAN);
-		shape.add(NtReminderDelta, PT_LONG);
-		shape.add(NtReminderTime, PT_SYSTIME);
-		shape.add(NtReminderSignalTime, PT_SYSTIME);
-		shape.add(NtRecurring, PT_BOOLEAN);
-		/* Written by applyRecurrence and moveRecurrence */
-		shape.add(NtAppointmentRecur, PT_BINARY);
-		shape.add(NtRecurrenceType, PT_LONG);
-		shape.add(NtClipStart, PT_SYSTIME);
-		shape.add(NtClipEnd, PT_SYSTIME);
-		/* Written by sTaskState::write and upd_flag */
-		shape.add(NtTaskStatus, PT_LONG);
-		shape.add(NtPercentComplete, PT_DOUBLE);
-		shape.add(NtTaskComplete, PT_BOOLEAN);
-		shape.add(NtTaskDateCompleted, PT_SYSTIME);
-		/* Written by upd_flag */
-		shape.add(NtFlagRequest, PT_UNICODE);
-		shape.add(NtToDoTitle, PT_UNICODE);
-		shape.add(NtTaskStartDate, PT_SYSTIME);
-		shape.add(NtTaskDueDate, PT_SYSTIME);
-		ctx.getNamedTags(dir, shape, true);
-		std::optional<sTaskState> task;
-		for (const auto &update : change.Updates) {
-			if (auto set = std::get_if<tSetItemField>(&update)) {
-				set->put(shape);
-				upd_task_state(ctx, dir, mid.messageId(),
-					*set, shape, task);
-			}
-			delete_attendees(update, shape);
-		}
-		if (task)
-			task->write(shape);
-		tContact::genFields(shape);
-		std::optional<uint32_t> occBase;
-		if (change.ItemId.holds_alternative<tOccurrenceItemId>()) {
-			const auto &o = std::get<tOccurrenceItemId>(change.ItemId.asVariant());
-			occBase = ctx.resolveOccurrenceIndex(dir, mid.messageId(),
-			          o.InstanceIndex);
-		} else if (itemId.type == tItemId::ID_OCCURRENCE) {
-			occBase = sOccurrenceId(itemId.Id.data(), itemId.Id.size()).basedate;
-		}
-		occ_info occ;
-		if (occBase && (shape.tzWrite != 0 ||
-		    shape.writes(shape.tag(NtCommonStart)) != nullptr ||
-		    shape.writes(shape.tag(NtCommonEnd)) != nullptr)) {
-			occ.times = ctx.occurrenceTimes(dir, mid.messageId(), *occBase);
-			std::tie(occ.start_zone, occ.end_zone) = ctx.occurrenceZones(dir,
-				parentFolder.folderId, mid.messageId(), *occBase);
-		}
-		auto derived = upd_zone_times(ctx, dir, mid.messageId(), shape, occ);
-		tCalendarItem::setDatetimeFields(shape);
-		upd_check_order(ctx, dir, mid.messageId(), shape, occ, derived);
-		if (!change.ItemId.isOccurrence() && request.MessageDisposition &&
-		    (*request.MessageDisposition == Enum::SendOnly ||
-		    *request.MessageDisposition == Enum::SendAndSaveCopy))
-			upd_check_resolved(ctx, dir, mid.messageId(), shape);
-		const auto &upd = shape.upd();
-		if (upd.recurrence && change.ItemId.isOccurrence())
-			throw EWSError::InvalidPropertySet(E3484);
-		if (upd.recurrence) {
-			upd.recurrence.raise();
-			ctx.applyRecurrence(dir, mid.messageId(), *upd.recurrence.value, shape);
-		} else if (!change.ItemId.isOccurrence()) {
-			ctx.moveRecurrence(dir, mid.messageId(), shape);
-		}
-		if (upd.flag)
-			upd_flag(ctx, dir, mid.messageId(), shape);
-		const char* username = ctx.effectiveUser(parentFolder);
+		opts.change_key.reset();
+		if (!overwrite)
+			opts.change_key = change.ItemId.itemId().ChangeKey.value_or(sBase64Binary());
+		const item_patch patch{upditem_declare, upditem_apply, deconst(&change)};
 		mUpdateItemResponseMessage msg;
-		uint32_t occ_basedate = 0;
-		Enum::CalendarItemUpdateOperationType mode =
-			request.SendMeetingInvitationsOrCancellations.value_or(
-			Enum::SendToNone);
-		std::optional<TARRAY_SET> oldRcpts;
-		bool organizer = false;
-		if (change.ItemId.holds_alternative<tOccurrenceItemId>()) {
-			const auto& occurrence  = std::get<tOccurrenceItemId>(change.ItemId.asVariant());
-			occ_basedate = ctx.resolveOccurrenceIndex(dir,
-			               mid.messageId(), occurrence.InstanceIndex);
-			TPROPVAL_ARRAY props = shape.write();
-			const auto &tagsRm = shape.remove_vec();
-			ctx.updateOccurrence(dir, parentFolder.folderId,
-				mid.messageId(), occ_basedate, props, tagsRm);
-		} else if (itemId.type == tItemId::ID_OCCURRENCE) {
-			sOccurrenceId oid(itemId.Id.data(), itemId.Id.size());
-			occ_basedate = oid.basedate;
-			TPROPVAL_ARRAY props = shape.write();
-			const auto &tagsRm = shape.remove_vec();
-			ctx.updateOccurrence(dir, parentFolder.folderId,
-				mid.messageId(), occ_basedate, props, tagsRm);
-		} else if (shape.mimeContent) {
-			ctx.updated(dir, mid, shape);
-			auto content = ctx.toContent(dir, *shape.mimeContent);
-			for (auto tag : shape.remove())
-				content->proplist.erase(tag);
-			for (const auto &prop : shape.write()) {
-				auto ret = content->proplist.set(prop);
-				if (ret == ecServerOOM)
-					throw EWSError::ItemSave(E3035);
-			}
-			auto error = content->proplist.set(PidTagMid, EWSContext::construct<uint64_t>(rop_util_make_eid(1, mid.message_gc)));
-			if (error == ecServerOOM)
-				throw EWSError::ItemSave(E3449);
-			if (!content->proplist.has(PidTagChangeNumber))
-				throw EWSError::ItemSave(E3255);
-			uint64_t outmid = 0, outcn = 0;
-			if (!ctx.plugin().exmdb.write_message(dir.c_str(),
-			    CP_ACP, parentFolder.folderId, content.get(), {},
-			    &outmid, &outcn, &error) || error != ecSuccess)
-				throw EWSError::ItemSave(E3446);
-		} else {
-			ctx.updateReminder(dir, mid.messageId(), shape);
-			if (!read_flag_only(change))
-				ctx.updated(dir, mid, shape);
-			TPROPVAL_ARRAY props = shape.write();
-			const auto &tagsRm = shape.remove_vec();
-			PROBLEM_ARRAY problems;
-			if (!ctx.plugin().exmdb.remove_message_properties(dir.c_str(),
-			    CP_ACP, mid.messageId(), tagsRm))
-				throw EWSError::ItemSave(E3093);
-			auto readprop = props.find(PR_READ);
-			if (readprop != nullptr) {
-				uint8_t mark_as_read = *static_cast<uint8_t *>(readprop->pvalue);
-				uint64_t read_cn;
-				if (!ctx.plugin().exmdb.set_message_read_state(dir.c_str(),
-				    username, mid.messageId(), mark_as_read, &read_cn))
-					throw EWSError::ItemSave(E3417);
-				/*
-				 * props is a shallow view onto ndr_stack-alloc-backed data, so
-				 * props.erase() must not be used.
-				 */
-				readprop->proptag = PR_NULL;
-				if (mark_as_read != 0 &&
-				    !request.SuppressReadReceipts.value_or(false))
-					ctx.notifyReadReceipt(dir, mid.messageId());
-			}
-			/* Filter out e.g. neutralized PR_READ entries */
-			props.count = std::remove_if(props.ppropval, props.ppropval + props.count,
-			              [](const TAGGED_PROPVAL &v) STATIC_IN_CXX23 {
-			              	return PROP_TYPE(v.proptag) == PT_NULL;
-			              }) - props.ppropval;
-			if (props.count > 0 &&
-			    !ctx.plugin().exmdb.set_message_properties(dir.c_str(),
-			    username, CP_ACP, mid.messageId(), &props, &problems))
-				throw EWSError::ItemSave(E3418);
-			msg.ConflictResults.Count = problems.size();
-			ctx.plugin().unloadMessageInstance(dir, mid.messageId());
-			if (upd.attendees[0] || upd.attendees[1] ||
-			    upd.attendees[2]) {
-				oldRcpts.emplace();
-				if (!ctx.plugin().exmdb.get_message_rcpts(
-				    dir.c_str(), mid.messageId(), &*oldRcpts))
-					throw EWSError::ItemNotFound(E3494);
-				/* updateAttendees marks it as organized */
-				organizer = ctx.isOrganizer(dir,
-				            mid.messageId());
-				/*
-				 * MS-OXOCAL v22.1 §3.1.4.7.3.2: responses stay
-				 * unless the update is a significant change
-				 */
-				auto ch = upd_highlight(ctx, dir,
-				          mid.messageId(), hlTags, hlBefore);
-				ctx.updateAttendees(dir, parentFolder,
-				    mid.messageId(), shape, *oldRcpts,
-				    !(ch & (BIT_CH_START | BIT_CH_END | BIT_CH_RECUR)));
-			}
-			if (upd.recipients[0] || upd.recipients[1] ||
-			    upd.recipients[2])
-				ctx.updateMessageRecipients(dir, parentFolder,
-				    mid.messageId(), shape);
-		}
-		/* An attendee's copy sends nothing, like in Exchange */
-		if (orgCopy && occ_basedate != 0) {
-			ctx.sendOccurrenceUpdate(dir, mid, parentFolder,
-				mode == Enum::SendToAllAndSaveCopy ||
-				mode == Enum::SendToChangedAndSaveCopy, occ_basedate);
-		} else if (orgCopy) {
-			/*
-			 * A change other than to the attendee lists affects
-			 * every attendee, so it goes to all of them.
-			 */
-			bool addedOnly = oldRcpts && attendees_only(change) &&
-			                 (mode == Enum::SendOnlyToChanged ||
-			                 mode == Enum::SendToChangedAndSaveCopy);
-			/*
-			 * MS-OXOCAL v22.1 §2.2.6.5, §3.1.4.7.3.1: a new start,
-			 * end or recurrence, or added attendees, make a full
-			 * update, everything else an informational one.
-			 */
-			auto hl = upd_highlight(ctx, dir, mid.messageId(),
-			          hlTags, hlBefore);
-			if (oldRcpts)
-				hl |= upd_added_attendees(ctx, dir,
-				      mid.messageId(), *oldRcpts);
-			bool full = hl & (BIT_CH_START | BIT_CH_END |
-			            BIT_CH_RECUR | BIT_CH_REQATT | BIT_CH_OPTATT);
-			ctx.sendMeetingUpdate(dir, parentFolder,
-			    mid.messageId(), addedOnly ? &*oldRcpts : nullptr,
-			    mode == Enum::SendToAllAndSaveCopy ||
-			    mode == Enum::SendToChangedAndSaveCopy, hl,
-			    full || addedOnly);
-		}
-		if (orgCopy && oldRcpts && organizer)
-			/* MS-OXWSMTGS v14.0 §2.2.5.3 */
-			ctx.cancelRemovedAttendees(dir, parentFolder,
-			    mid.messageId(), *oldRcpts,
-			    mode == Enum::SendToAllAndSaveCopy ||
-			    mode == Enum::SendToChangedAndSaveCopy);
-		/* The sends write to the meeting, so load it after them */
-		if (occ_basedate != 0)
-			msg.Items.emplace_back(ctx.loadOccurrence(dir, parentFolder.folderId, mid.messageId(), occ_basedate, idOnly));
-		else
-			msg.Items.emplace_back(ctx.loadItem(dir, mid.folderId(), mid.messageId(), idOnly));
-		if (occ_basedate == 0 && request.MessageDisposition &&
-		    (*request.MessageDisposition == Enum::SendOnly ||
-		    *request.MessageDisposition == Enum::SendAndSaveCopy))
-			process_upditem_2(request, ctx, dir, username, mid);
+		uint32_t conflicts = 0;
+		msg.Items.emplace_back(update_item(ctx, change.ItemId, patch, opts, &conflicts));
+		msg.ConflictResults.Count = conflicts;
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
 	} catch (const EWSError &err) {

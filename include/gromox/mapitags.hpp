@@ -1140,6 +1140,7 @@ enum {
 	PidLidPercentComplete = 0x8102,
 	PidLidTaskStartDate = 0x8104,
 	PidLidTaskDueDate = 0x8105,
+	PidLidTaskDeadOccurrence = 0x8109,
 	PidLidTaskDateCompleted = 0x810F,
 	PidLidTaskActualEffort = 0x8110,
 	PidLidTaskEstimatedEffort = 0x8111,

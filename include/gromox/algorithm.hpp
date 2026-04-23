@@ -62,7 +62,7 @@ template<typename F> decltype(auto) ct_find_if(auto &&cont, F &&pred)
 
 template<typename T> bool ct_contains(auto &&cont, T &&val)
 {
-	return std::find(cont.begin(), cont.end(), std::forward<T>(val)) != cont.end();
+	return std::find(std::begin(cont), std::end(cont), std::forward<T>(val)) != std::end(cont);
 }
 
 /**

@@ -105,6 +105,7 @@ class GX_EXPORT mb_error : public DispatchError {
 	ERR(NameResolutionNoResults) ///< Name resolution failed / no results
 	ERR(NoFreeBusyAccess) ///< Caller has no free/busy rights on the mailbox
 	ERR(NotEnoughMemory) ///< Out of memory
+	ERR(OccurrenceCrossingBoundary) ///< Occurrence meets or passes another
 	ERR(OutlookRuleBlobExists) ///< Outlook rule blob present and not to be removed
 	ERR(RulesOverQuota) ///< Rule limit of the folder reached
 	ERR(SchemaValidation) ///< XML value is does not confirm to schema
@@ -726,6 +727,7 @@ E(3657, "out of memory writing the attendees of an exception");
 E(3680, "failed to reset the next occurrence of a recurring task");
 E(3681, "failed to write the next occurrence of a recurring task");
 E(3682, "failed to mark the completed occurrence of a recurring task");
+E(3695, "the occurrence would cross or overlap the one beside it");
 
 #undef E
 }

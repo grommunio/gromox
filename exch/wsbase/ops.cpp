@@ -11,6 +11,7 @@
 #include <limits>
 #include <list>
 #include <mutex>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -4228,6 +4229,1250 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 	results.SearchResultsCount = results.Items.size();
 	data.success();
 	return data;
+}
+
+/**
+ * @brief      Keep task status, percentage and completion in step
+ *
+ * This is for item_patch::apply. Like EXC, a write of task:PercentComplete,
+ * task:Status or task:CompleteDate adjusts the other two, in the order of
+ * the updates. The state starts from the stored item.
+ *
+ * @param      ctx    Request context
+ * @param      dir    Store directory
+ * @param      mid    Message ID of the task
+ * @param      f      URI of the field just written to the shape
+ * @param      shape  Shape holding the written value
+ * @param      task   Task state, loaded on first use
+ */
+void task_state_touch(const context &ctx, const std::string &dir,
+    uint64_t mid, std::string_view f, const sShape &shape,
+    std::optional<sTaskState> &task)
+{
+	if (f != "task:PercentComplete" && f != "task:Status" &&
+	    f != "task:CompleteDate")
+		return;
+	auto stTag = shape.tag(NtTaskStatus);
+	auto pcTag = shape.tag(NtPercentComplete);
+	auto dcTag = shape.tag(NtTaskDateCompleted);
+	if (!task) {
+		const proptag_t tags[] = {stTag, pcTag, dcTag};
+		auto props = ctx.getItemProps(dir, mid, tags);
+		task.emplace();
+		if (auto v = props.get<const uint32_t>(stTag))
+			task->status = *v;
+		if (auto v = props.get<const double>(pcTag))
+			task->percent = *v;
+		if (auto v = props.get<const uint64_t>(dcTag))
+			task->completed = *v;
+	}
+	const TAGGED_PROPVAL *p;
+	if (f == "task:PercentComplete") {
+		if ((p = shape.writes(pcTag)) != nullptr)
+			task->setPercent(*static_cast<double *>(p->pvalue));
+	} else if (f == "task:Status") {
+		if ((p = shape.writes(stTag)) != nullptr)
+			task->setStatus(*static_cast<uint32_t *>(p->pvalue));
+	} else if ((p = shape.writes(dcTag)) != nullptr) {
+		task->setCompleteDate(*static_cast<uint64_t *>(p->pvalue));
+	}
+}
+
+/**
+ * @brief      Write the follow-up flag of an update
+ *
+ * The to-do flags depend on whether the item was sent, and the to-do
+ * title on the subject.
+ *
+ * @param      ctx    Request context
+ * @param      dir    Store directory
+ * @param      mid    Message ID of the item
+ * @param      shape  Shape of the update
+ */
+static void upd_flag(const context &ctx, const std::string &dir,
+    uint64_t mid, sShape &shape)
+{
+	auto reqTag = shape.tag(NtFlagRequest);
+	const proptag_t tags[] = {PR_MESSAGE_CLASS, PR_MESSAGE_FLAGS,
+		PR_SUBJECT, reqTag};
+	auto props = ctx.getItemProps(dir, mid, tags);
+	auto cls = props.get<const char>(PR_MESSAGE_CLASS);
+	/* Exchange cannot flag these */
+	if (cls != nullptr && (class_match_prefix(cls, "IPM.Task") == 0 ||
+	    class_match_prefix(cls, "IPM.Appointment") == 0))
+		throw mb_error::InternalServerError(E3626);
+	auto flags = props.get<const uint32_t>(PR_MESSAGE_FLAGS);
+	auto subject = props.get<const char>(PR_SUBJECT);
+	if (auto w = shape.writes(PR_SUBJECT))
+		subject = static_cast<const char *>(w->pvalue);
+	const auto &flag = shape.upd().flag;
+	flag.raise();
+	context::writeFlag(*flag.value, shape, subject,
+		flags != nullptr && *flags & MSGFLAG_UNSENT,
+		reqTag != 0 && props.has(reqTag));
+}
+
+/* What an update of one occurrence needs to know about it */
+struct occ_info {
+	std::optional<std::pair<uint64_t, uint64_t>> times;
+	std::optional<TZDEF> start_zone, end_zone;
+};
+
+static bool utc_to_local(const TZDEF &zone, time_t utc, time_t &local)
+{
+	int32_t bias = 0;
+	if (!tz_utc_to_offset(zone, utc, bias))
+		return false;
+	local = utc - bias * 60;
+	return true;
+}
+
+/**
+ * @brief      Read the times of an update in the zones Exchange uses
+ *
+ * setDatetimeFields converts the times left without offset with the new
+ * zone of their side.
+ *
+ * @param      occ   Times and zones when the update is for one occurrence
+ *
+ * @return     The sides whose time was taken from the stored item
+ */
+static uint8_t upd_zone_times(const context &ctx, const std::string &dir,
+    uint64_t mid, sShape &shape, const occ_info &occ)
+{
+	const proptag_t tags[] = {
+		shape.tag(NtCommonStart), shape.tag(NtCommonEnd),
+		shape.tag(NtAppointmentTimeZoneDefinitionStartDisplay),
+		shape.tag(NtAppointmentTimeZoneDefinitionEndDisplay),
+	};
+	auto &naive = shape.offsetProps;
+	bool any = shape.tzWrite != 0;
+	for (auto t : {tags[0], tags[1]})
+		any |= t != 0 && ct_contains(naive, t);
+	if (!any)
+		return 0;
+	for (const auto &name : {shape.tzStartName, shape.tzEndName})
+		if (!name.empty() && !lookup_tz_get_tzdef(name.c_str()))
+			throw mb_error::TimeZone(E3623);
+	auto props = ctx.getItemProps(dir, mid, proptag_cspan{tags});
+	uint64_t stored[2]{};
+	bool have[2]{};
+	if (occ.times) {
+		stored[0] = occ.times->first, stored[1] = occ.times->second;
+		have[0] = have[1] = true;
+	} else {
+		for (int k = 0; k < 2; ++k) {
+			auto v = props.get<const uint64_t>(tags[k]);
+			if (v != nullptr)
+				stored[k] = *v, have[k] = true;
+		}
+	}
+	uint8_t derived = 0;
+	auto side = [&](int k, uint8_t bit) {
+		auto ttag = tags[k];
+		if (ttag == 0)
+			return;
+		auto zone = k == 0 ? occ.start_zone : occ.end_zone;
+		if (!zone)
+			zone = binary_to_tzdef(props.get<const BINARY>(tags[k + 2]));
+		if (!zone)
+			return;
+		auto w = shape.writes(ttag);
+		bool given = w != nullptr, local = given && ct_contains(naive, ttag);
+		if (shape.tzWrite & bit) {
+			if (local)
+				return;
+			if (!given && !have[k])
+				return;
+			auto t = given ? *static_cast<const uint64_t *>(w->pvalue) : stored[k];
+			time_t wall;
+			if (!utc_to_local(*zone, rop_util_nttime_to_unix(t), wall))
+				return;
+			shape.write(TAGGED_PROPVAL{ttag, context::construct<mapitime_t>(
+				rop_util_unix_to_nttime(wall))});
+			naive.emplace_back(ttag);
+			if (!given)
+				derived |= bit;
+			return;
+		}
+		if (!local)
+			return;
+		auto wall = rop_util_nttime_to_unix(*static_cast<const uint64_t *>(w->pvalue));
+		int32_t bias = 0;
+		if (!tz_to_offset(*zone, wall, bias))
+			return;
+		shape.write(TAGGED_PROPVAL{ttag, context::construct<mapitime_t>(
+			rop_util_unix_to_nttime(wall + bias * 60))});
+		std::erase(naive, ttag);
+	};
+	side(0, sShape::TZ_START);
+	side(1, sShape::TZ_END);
+	return derived;
+}
+
+/**
+ * @brief      Refuse an update that leaves the end before the start
+ *
+ * Exchange answers a zone change that causes it differently from times
+ * given that way.
+ */
+static void upd_check_order(const context &ctx, const std::string &dir,
+    uint64_t mid, const sShape &shape, const occ_info &occ, uint8_t derived)
+{
+	const proptag_t tags[] = {shape.tag(NtCommonStart), shape.tag(NtCommonEnd)};
+	auto ws = shape.writes(tags[0]), we = shape.writes(tags[1]);
+	if (ws == nullptr && we == nullptr)
+		return;
+	uint64_t start = 0, end = 0;
+	if (occ.times) {
+		std::tie(start, end) = *occ.times;
+	} else {
+		auto props = ctx.getItemProps(dir, mid, proptag_cspan{tags});
+		auto s = props.get<const uint64_t>(tags[0]);
+		auto e = props.get<const uint64_t>(tags[1]);
+		if (s != nullptr)
+			start = *s;
+		if (e != nullptr)
+			end = *e;
+	}
+	if (ws != nullptr)
+		start = *static_cast<const uint64_t *>(ws->pvalue);
+	if (we != nullptr)
+		end = *static_cast<const uint64_t *>(we->pvalue);
+	if (start == 0 || end == 0 || end >= start)
+		return;
+	if (derived != 0)
+		throw mb_error::ItemSavePropertyError(E3621);
+	throw mb_error::CalendarEndDateIsEarlierThanStartDate(E3622);
+}
+
+/**
+ * Refuse to move an occurrence past or onto a neighbour
+ *
+ * As in EXC, an occurrence stays between the end of the one before
+ * and the start of the one after it. Times that touch are accepted.
+ */
+static void upd_check_bounds(const context &ctx, const std::string &dir,
+    uint64_t mid, const sShape &shape, const occ_info &occ, uint32_t basedate)
+{
+	auto ws = shape.writes(shape.tag(NtCommonStart));
+	auto we = shape.writes(shape.tag(NtCommonEnd));
+	if (!occ.times || (ws == nullptr && we == nullptr))
+		return;
+	auto [start, end] = *occ.times;
+	if (ws != nullptr)
+		start = *static_cast<const uint64_t *>(ws->pvalue);
+	if (we != nullptr)
+		end = *static_cast<const uint64_t *>(we->pvalue);
+	/* A client may send back the times it read */
+	if (std::pair(start, end) == *occ.times)
+		return;
+	auto [after, before] = ctx.occurrenceBounds(dir, mid, basedate);
+	if ((after != 0 && start < after) || (before != 0 && end > before))
+		throw mb_error::OccurrenceCrossingBoundary(E3695);
+}
+
+/**
+ * @brief      Refuse a write without the current change key
+ *
+ * Like Exchange, only AlwaysOverwrite writes without it. A key that
+ * cannot be an XID is not compared, as in Exchange.
+ */
+static void upd_check_change_key(const context &ctx, const std::string &dir,
+    uint64_t mid, const std::string &key)
+{
+	if (key.empty())
+		throw mb_error::ChangeKeyRequiredForWriteOperations(E3619);
+	/* A GUID and a counter of 1 to 8 bytes */
+	if (key.size() < 17 || key.size() > 24)
+		return;
+	static constexpr proptag_t tags[] = {PR_CHANGE_KEY};
+	auto props = ctx.getItemProps(dir, mid, proptag_cspan{tags});
+	auto cur = props.get<const BINARY>(PR_CHANGE_KEY);
+	if (cur != nullptr && (cur->cb != key.size() ||
+	    memcmp(cur->pb, key.data(), cur->cb) != 0))
+		throw mb_error::IrresolvableConflict(E3620);
+}
+
+/**
+ * Check whether the update takes the pattern of a series away
+ *
+ * @shape: Shape with the pending writes and removals
+ */
+static bool upd_drops_pattern(const sShape &shape)
+{
+	const proptag_t tag = shape.tag(NtAppointmentRecur);
+	const auto &rm = shape.remove_vec();
+	return tag != 0 && shape.writes(tag) == nullptr &&
+	       std::find(rm.begin(), rm.end(), tag) != rm.end();
+}
+
+/**
+ * Cut the times of a series master to whole minutes
+ *
+ * @ctx:   Request context
+ * @dir:   Store directory
+ * @mid:   Message ID of the item
+ * @shape: Shape with the pending writes
+ *
+ * The pattern of a series counts in minutes, so every occurrence starts
+ * and ends on one. A master with seconds would differ from all of them.
+ * Runs before the pattern is written and the reminder is computed.
+ */
+static void upd_series_minutes(const context &ctx, const std::string &dir,
+    uint64_t mid, sShape &shape)
+{
+	struct side {
+		const PROPERTY_NAME &common, &whole;
+		proptag_t plain;
+	};
+	const side sides[] = {
+		{NtCommonStart, NtAppointmentStartWhole, PR_START_DATE},
+		{NtCommonEnd, NtAppointmentEndWhole, PR_END_DATE},
+	};
+	bool series = static_cast<bool>(shape.upd().recurrence), odd = false;
+	for (const auto &s : sides) {
+		auto w = shape.writes(s.common);
+		odd |= w != nullptr &&
+		       *static_cast<const mapitime_t *>(w->pvalue) % RTIME_FACTOR != 0;
+	}
+	if (!series && !odd)
+		return;
+	const proptag_t tags[] = {shape.tag(NtCommonStart),
+		shape.tag(NtCommonEnd), shape.tag(NtRecurring)};
+	auto props = ctx.getItemProps(dir, mid, tags);
+	auto recurring = props.get<const uint8_t>(tags[2]);
+	if (!series && (recurring == nullptr || *recurring == 0))
+		return;
+	for (size_t i = 0; i < std::size(sides); ++i) {
+		auto w = shape.writes(sides[i].common);
+		auto cur = w != nullptr ? static_cast<const mapitime_t *>(w->pvalue) :
+		           props.get<const mapitime_t>(tags[i]);
+		if (cur == nullptr || *cur % RTIME_FACTOR == 0)
+			continue;
+		auto cut = context::construct<mapitime_t>(*cur - *cur % RTIME_FACTOR);
+		shape.write(sides[i].common, TAGGED_PROPVAL{PT_SYSTIME, cut});
+		shape.write(sides[i].whole, TAGGED_PROPVAL{PT_SYSTIME, cut});
+		shape.write(TAGGED_PROPVAL{sides[i].plain, cut});
+	}
+}
+
+/**
+ * @brief      Refuse an UpdateItem whose send would fail
+ *
+ * Exchange rejects the whole request, the update included, when a
+ * recipient of the message to send is not resolved.
+ */
+static void upd_check_resolved(const context &ctx, const std::string &dir,
+    uint64_t mid, const sShape &shape)
+{
+	void *cls = nullptr;
+	if (!ctx.be().exmdb.get_message_property(dir.c_str(), nullptr,
+	    CP_ACP, mid, PR_MESSAGE_CLASS, &cls) || cls == nullptr ||
+	    class_match_prefix(static_cast<const char *>(cls), "IPM.Note") != 0)
+		return;
+	static const sShapeUpdate noUpdate;
+	auto upd = shape.updates();
+	/* To, Cc and Bcc recipients */
+	auto &given = (upd != nullptr ? *upd : noUpdate).recipients;
+	for (const auto &list : given) {
+		if (!list)
+			continue;
+		for (const auto &addr : *list.value)
+			if (!addr.empty() && !addr.addressable())
+				throw mb_error::InvalidRecipients(E3618(*addr.Name));
+		/* A malformed entry ends the list */
+		list.raise();
+	}
+	TARRAY_SET rows{};
+	if (!ctx.be().exmdb.get_message_rcpts(dir.c_str(), mid, &rows))
+		throw mb_error::ItemNotFound(E3494);
+	for (const auto &row : rows) {
+		auto type = row.get<const uint32_t>(PR_RECIPIENT_TYPE);
+		auto flags = row.get<const uint32_t>(PR_RECIPIENT_FLAGS);
+		/* Same rows as context::send() checks */
+		if ((type != nullptr && *type >= MAPI_TO && *type <= MAPI_BCC &&
+		    given[*type - MAPI_TO]) ||
+		    (flags != nullptr && (*flags & recipOrganizer ||
+		    !(*flags & recipSendable))) || ctx.addressable(row))
+			continue;
+		auto name = row.get<const char>(PR_DISPLAY_NAME);
+		throw mb_error::InvalidRecipients(E3618(znul(name)));
+	}
+}
+
+static void process_upditem_2(const Enum::MessageDispositionType &disposition,
+    const context &ctx, const std::string &dir, const char *username,
+    sMessageEntryId &mid)
+{
+	MESSAGE_CONTENT *sendcontent = nullptr;
+	if (!ctx.be().exmdb.read_message(dir.c_str(),
+	    username, CP_ACP, mid.messageId(), &sendcontent) ||
+	    sendcontent == nullptr)
+		throw mb_error::ItemNotFound(E3464);
+	auto cls = sendcontent->proplist.get<const char>(PR_MESSAGE_CLASS);
+	if (cls == nullptr || class_match_prefix(cls, "IPM.Note") != 0)
+		return;
+
+	std::vector<TAGGED_PROPVAL> sprops;
+	auto now = context::construct<mapitime_t>(rop_util_current_nttime());
+	sprops.emplace_back(PR_CLIENT_SUBMIT_TIME, now);
+	sprops.emplace_back(PR_MESSAGE_DELIVERY_TIME, now);
+	auto flags = sendcontent->proplist.get<const uint32_t>(PR_MESSAGE_FLAGS);
+	if (flags != nullptr && *flags & MSGFLAG_UNSENT)
+		sprops.emplace_back(PR_MESSAGE_FLAGS,
+			context::construct<uint32_t>(*flags & ~MSGFLAG_UNSENT));
+
+	std::vector<proptag_t> drop;
+	auto ident = ctx.submitIdentity(dir, sendcontent->proplist, drop);
+	sprops.insert(sprops.end(), ident.begin(), ident.end());
+	auto msgid = context::submitMessageId(sendcontent->proplist);
+	if (msgid != nullptr)
+		sprops.emplace_back(PR_INTERNET_MESSAGE_ID, deconst(msgid));
+
+	/* Stamp the draft only after it was sent */
+	message_content_ptr content(sendcontent->dup());
+	if (content == nullptr)
+		throw mb_error::NotEnoughMemory(E3532);
+	for (const auto &prop : sprops)
+		if (content->proplist.set(prop) != ecSuccess)
+			throw mb_error::NotEnoughMemory(E3530);
+	for (auto tag : drop)
+		content->proplist.erase(tag);
+	ctx.validate_sendas_perms(*content);
+	ctx.send(dir, mid.messageId().gcv(), *content);
+
+	const TPROPVAL_ARRAY proplist = {static_cast<uint16_t>(sprops.size()), sprops.data()};
+	PROBLEM_ARRAY problems;
+	if (!ctx.be().exmdb.set_message_properties(dir.c_str(),
+	    username, CP_ACP, mid.messageId(), &proplist, &problems))
+		throw mb_error::ItemSave(E3465);
+	if (!drop.empty() && !ctx.be().exmdb.remove_message_properties(
+	    dir.c_str(), CP_ACP, mid.messageId(), drop))
+		throw mb_error::ItemSave(E3531);
+
+	if (disposition == Enum::SendAndSaveCopy) {
+		sFolderSpec sentitems = ctx.resolveFolder(tDistinguishedFolderId(Enum::sentitems));
+		uint64_t newMid = 0;
+		if (!ctx.be().exmdb.allocate_message_id(dir.c_str(),
+		    sentitems.folderId, &newMid))
+			throw mb_error::MoveCopyFailed(E3467);
+		BOOL result = false;
+		if (!ctx.be().exmdb.movecopy_message(dir.c_str(),
+		    CP_ACP, mid.messageId(), sentitems.folderId,
+		    newMid, TRUE, &result) || !result)
+			throw mb_error::MoveCopyFailed(E3468);
+	} else {
+		auto eid = mid.messageId();
+		auto fid = mid.folderId();
+		BOOL partial = false;
+		if (!ctx.be().exmdb.delete_messages(dir.c_str(),
+		    CP_ACP, username, fid, {&eid, 1}, false, &partial) ||
+		    partial)
+			throw mb_error::CannotDeleteObject(E3469);
+	}
+}
+
+/**
+ * @brief      Whether the item is the organizer's copy of a meeting
+ */
+static bool upd_is_organizer_copy(const context &ctx,
+    const std::string &dir, uint64_t mid)
+{
+	void *cls = nullptr;
+	if (!ctx.be().exmdb.get_message_property(dir.c_str(), nullptr,
+	    CP_ACP, mid, PR_MESSAGE_CLASS, &cls) || cls == nullptr)
+		return false;
+	return class_match_prefix(static_cast<const char *>(cls),
+	       "IPM.Appointment") == 0 && ctx.isOrganizer(dir, mid);
+}
+
+/* Properties PidLidChangeHighlight looks at, in BIT_CH order */
+static std::vector<proptag_t> upd_highlight_tags(const context &ctx,
+    const std::string &dir)
+{
+	const PROPERTY_NAME pn[] = {
+		NtAppointmentStartWhole, NtAppointmentEndWhole,
+		NtAppointmentRecur, NtLocation,
+	};
+	auto ids = ctx.getNamedPropIds(dir, pn, true);
+	if (ids.size() != std::size(pn) ||
+	    std::find(ids.cbegin(), ids.cend(), 0) != ids.cend())
+		throw mb_error::ItemSave(E3541);
+	return {PROP_TAG(PT_SYSTIME, ids[0]), PROP_TAG(PT_SYSTIME, ids[1]),
+	        PROP_TAG(PT_BINARY, ids[2]), PROP_TAG(PT_UNICODE, ids[3]),
+	        PR_SUBJECT, PR_BODY};
+}
+
+static std::vector<std::string> upd_attendees(const context &ctx,
+    const TARRAY_SET &rows, uint32_t type)
+{
+	std::vector<std::string> out;
+	for (const auto &row : rows) {
+		auto rtype = row.get<const uint32_t>(PR_RECIPIENT_TYPE);
+		auto flags = row.get<const uint32_t>(PR_RECIPIENT_FLAGS);
+		if (rtype == nullptr || (*rtype & 0xf) != type ||
+		    (flags != nullptr && *flags & recipOrganizer))
+			continue;
+		auto a = ctx.rcptAddress(row);
+		HX_strlower(a.data());
+		out.emplace_back(std::move(a));
+	}
+	std::sort(out.begin(), out.end());
+	return out;
+}
+
+/**
+ * @brief      Work out what an update changed in the item properties
+ *
+ * MS-OXOCAL v22.1 §2.2.6.2
+ *
+ * @param      before    Values of @tags before the update
+ *
+ * @return     PidLidChangeHighlight bits
+ */
+static uint32_t upd_highlight(const context &ctx, const std::string &dir,
+    uint64_t mid, const std::vector<proptag_t> &tags,
+    const TPROPVAL_ARRAY &before)
+{
+	static constexpr uint32_t bits[] = {
+		BIT_CH_START, BIT_CH_END, BIT_CH_RECUR, BIT_CH_LOCATION,
+		BIT_CH_SUBJECT, BIT_CH_BODY,
+	};
+	if (tags.empty())
+		return 0;
+	if (tags.size() != std::size(bits))
+		throw mb_error::ItemSave(E3541);
+	auto after = ctx.getItemProps(dir, mid, tags);
+	uint32_t ch = 0;
+	for (size_t i = 0; i < tags.size(); ++i)
+		if (!propval_compare_relop_nullok(RELOP_EQ, PROP_TYPE(tags[i]),
+		    before.getval(tags[i]), after.getval(tags[i])))
+			ch |= bits[i];
+	return ch;
+}
+
+/**
+ * @brief      Work out which attendee kinds an update added to
+ *
+ * MS-OXOCAL v22.1 §2.2.6.2: BIT_CH_REQATT and BIT_CH_OPTATT stand for
+ * added attendees, removed ones set no bit.
+ *
+ * @param      oldRcpts  Recipients before the update
+ *
+ * @return     PidLidChangeHighlight bits
+ */
+static uint32_t upd_added_attendees(const context &ctx,
+    const std::string &dir, uint64_t mid, const TARRAY_SET &oldRcpts)
+{
+	TARRAY_SET rcpts{};
+	if (!ctx.be().exmdb.get_message_rcpts(dir.c_str(), mid, &rcpts))
+		throw mb_error::ItemNotFound(E3494);
+	uint32_t ch = 0;
+	for (auto [type, bit] : {std::pair{MAPI_TO, BIT_CH_REQATT}, std::pair{MAPI_CC, BIT_CH_OPTATT}}) {
+		auto o = upd_attendees(ctx, oldRcpts, type);
+		auto n = upd_attendees(ctx, rcpts, type);
+		if (!std::includes(o.cbegin(), o.cend(), n.cbegin(), n.cend()))
+			ch |= bit;
+	}
+	return ch;
+}
+
+/**
+ * Tell whether an update kept the HTML body and the attendees
+ *
+ * @htmlBefore: PR_HTML before the update
+ * @oldRcpts:   Recipients before the update, if it wrote any
+ *
+ * Complements upd_highlight(), which compares the plain body only and
+ * knows of added attendees only.
+ */
+static bool upd_same_html_rcpts(const context &ctx, const std::string &dir,
+    uint64_t mid, const TPROPVAL_ARRAY &htmlBefore, const TARRAY_SET *oldRcpts)
+{
+	static constexpr proptag_t tags[] = {PR_HTML};
+	auto after = ctx.getItemProps(dir, mid, tags);
+	if (!propval_compare_relop_nullok(RELOP_EQ, PT_BINARY,
+	    htmlBefore.getval(PR_HTML), after.getval(PR_HTML)))
+		return false;
+	if (oldRcpts == nullptr)
+		return true;
+	tarray_set rcpts{};
+	if (!ctx.be().exmdb.get_message_rcpts(dir.c_str(), mid, &rcpts))
+		throw mb_error::ItemNotFound(E3494);
+	for (auto type : {MAPI_TO, MAPI_CC, MAPI_BCC})
+		if (upd_attendees(ctx, *oldRcpts, type) !=
+		    upd_attendees(ctx, rcpts, type))
+			return false;
+	return true;
+}
+
+static bool uoc_same(proptype_t type, const void *a, const void *b)
+{
+	switch (type) {
+	case PT_BOOLEAN:
+		a = a != nullptr ? a : &byte_value_zero;
+		break;
+	case PT_SHORT:
+		a = a != nullptr ? a : &ushort_value_zero;
+		break;
+	case PT_LONG:
+		a = a != nullptr ? a : &uint_value_zero;
+		break;
+	case PT_SYSTIME:
+	case PT_BINARY:
+		break;
+	case PT_UNICODE:
+	case PT_STRING8:
+		return a != nullptr && strcmp(static_cast<const char *>(a),
+		       static_cast<const char *>(b)) == 0;
+	default:
+		return false;
+	}
+	return propval_compare_relop_nullok(RELOP_EQ, type, a, b);
+};
+
+/**
+ * Compare an update of one occurrence with what it has
+ *
+ * The attendee lists are not looked at. A value of a type that is not
+ * compared here counts as new.
+ *
+ * Returns whether the update changes any value.
+ */
+static bool upd_occurrence_changes(const context &ctx, const std::string &dir,
+    uint64_t fid, uint64_t mid, uint32_t basedate, const sShape &shape,
+    bool &visible)
+{
+	const proptag_t starts[] = {PR_START_DATE, shape.tag(NtCommonStart),
+		shape.tag(NtAppointmentStartWhole)};
+	const proptag_t ends[] = {PR_END_DATE, shape.tag(NtCommonEnd),
+		shape.tag(NtAppointmentEndWhole)};
+	const proptag_t seen[] = {PR_SUBJECT, PR_BODY, PR_HTML,
+		shape.tag(NtLocation), shape.tag(NtAppointmentSubType)};
+	const TPROPVAL_ARRAY writes = shape.write();
+	const auto &removes = shape.remove_vec();
+	std::vector<proptag_t> tags(removes);
+
+	for (const auto &w : writes)
+		tags.emplace_back(w.proptag);
+
+	auto cur = ctx.occurrenceProps(dir, fid, mid, basedate, tags);
+	const TPROPVAL_ARRAY have = {static_cast<uint16_t>(cur.size()), cur.data()};
+	auto times = ctx.occurrenceTimes(dir, mid, basedate);
+	/* An absent number or flag is as good as zero */
+	bool changed = false;
+	visible = false;
+	for (const auto &w : writes) {
+		bool start = ct_contains(starts, w.proptag);
+		bool end   = ct_contains(ends, w.proptag);
+		const void *old = start ? &times.first : end ? &times.second :
+		                  have.getval(w.proptag);
+		if (uoc_same(PROP_TYPE(w.proptag), old, w.pvalue))
+			continue;
+		changed = true;
+		visible = visible || start || end || ct_contains(seen, w.proptag);
+	}
+	for (auto tag : removes) {
+		if (!have.has(tag))
+			continue;
+		changed = true;
+		visible = visible || ct_contains(starts, tag) ||
+		          ct_contains(ends, tag) || ct_contains(seen, tag);
+	}
+	return changed;
+}
+
+/**
+ * Apply the attendee lists of an update of one occurrence. Only a front
+ * end that asks for it gives an exception attendees of its own.
+ */
+static void upd_exception_attendees(const context &ctx, const std::string &dir,
+    const sFolderSpec &parent, uint64_t mid, uint32_t basedate,
+    const sShape &shape, bool orgCopy,
+    const Enum::CalendarItemUpdateOperationType &mode)
+{
+	auto upd = shape.updates();
+	if (!ctx.exceptionAttendees() || upd == nullptr || (!upd->attendees[0] &&
+	    !upd->attendees[1] && !upd->attendees[2]))
+		return;
+	ctx.updateExceptionAttendees(dir, parent, mid, basedate, shape, orgCopy,
+		mode == Enum::SendToAllAndSaveCopy ||
+		mode == Enum::SendToChangedAndSaveCopy);
+}
+
+/* PidLidTaskDeadOccurrence: a past occurrence of a recurring task */
+static const PROPERTY_NAME NtTaskDeadOccurrence = {MNID_ID, PSETID_Task, PidLidTaskDeadOccurrence};
+
+/**
+ * Continue the series of a recurring task that was completed
+ *
+ * @ctx:    Request context
+ * @dir:    Store directory
+ * @folder: Folder of the task
+ * @mid:    Completed task
+ * @made:   Receives the message id of the copy, or nullptr
+ *
+ * The completed task stays behind as a past occurrence. A copy of it,
+ * open again, takes over the series from the next occurrence on. Its
+ * dates move by the distance between the two occurrences. Nothing
+ * happens when the task does not recur or no occurrence is left.
+ */
+static void task_regenerate(const context &ctx, const std::string &dir,
+    const sFolderSpec &folder, const sMessageEntryId &mid, uint64_t *made)
+{
+	sShape next;
+	next.add(NtTaskFRecurring, PT_BOOLEAN);
+	next.add(NtTaskRecurrence, PT_BINARY);
+	next.add(NtTaskDeadOccurrence, PT_BOOLEAN);
+	next.add(NtTaskStartDate, PT_SYSTIME);
+	next.add(NtTaskDueDate, PT_SYSTIME);
+	next.add(NtReminderTime, PT_SYSTIME);
+	next.add(NtReminderSignalTime, PT_SYSTIME);
+	next.add(NtTaskStatus, PT_LONG);
+	next.add(NtPercentComplete, PT_DOUBLE);
+	next.add(NtTaskComplete, PT_BOOLEAN);
+	next.add(NtTaskDateCompleted, PT_SYSTIME);
+	ctx.getNamedTags(dir, next, true);
+
+	const proptag_t recTag  = next.tag(NtTaskFRecurring);
+	const proptag_t patTag  = next.tag(NtTaskRecurrence);
+	const proptag_t deadTag = next.tag(NtTaskDeadOccurrence);
+	const proptag_t times[] = {next.tag(NtTaskStartDate),
+		next.tag(NtTaskDueDate), next.tag(NtReminderTime),
+		next.tag(NtReminderSignalTime)};
+	const proptag_t tags[] = {recTag, patTag, times[0], times[1],
+		times[2], times[3]};
+	if (ct_contains(tags, 0) || deadTag == 0)
+		return;
+
+	auto props = ctx.getItemProps(dir, mid.messageId(), tags);
+	auto rec = props.get<const uint8_t>(recTag);
+	auto pat = props.get<const BINARY>(patTag);
+	if (rec == nullptr || *rec == 0 || pat == nullptr)
+		return;
+
+	uint32_t minutes = 0;
+	auto blob = context::taskRecurrenceNext(*pat, minutes);
+	if (blob == nullptr)
+		return;
+	uint64_t copy = ctx.moveCopyItem(dir, mid, folder.folderId, true);
+	sTaskState().write(next);
+	next.write(NtTaskRecurrence, TAGGED_PROPVAL{PT_BINARY, blob});
+
+	for (auto tag : times)
+		if (auto t = props.get<const mapitime_t>(tag))
+			next.write(TAGGED_PROPVAL{tag, context::construct<mapitime_t>(
+				*t + minutes * RTIME_FACTOR)});
+	ctx.updated(dir, copy, next);
+
+	const char *user = ctx.effectiveUser(folder);
+	auto &exmdb = ctx.be().exmdb;
+	if (!exmdb.remove_message_properties(dir.c_str(), CP_ACP, copy,
+	    next.remove_vec()))
+		throw mb_error::ItemSave(E3680);
+
+	TPROPVAL_ARRAY writes = next.write();
+	PROBLEM_ARRAY problems;
+	if (!exmdb.set_message_properties(dir.c_str(), user, CP_ACP, copy,
+	    &writes, &problems))
+		throw mb_error::ItemSave(E3681);
+
+	TAGGED_PROPVAL dead[] = {{recTag, deconst(&byte_value_zero)}, {deadTag, deconst(&byte_value_one)}};
+	if (!exmdb.remove_message_properties(dir.c_str(), CP_ACP,
+	    mid.messageId(), {&patTag, 1}) ||
+	    !ctx.setItemProps(dir, user, mid.messageId(),
+	    TPROPVAL_ARRAY{std::size(dead), dead}))
+		throw mb_error::ItemSave(E3682);
+	if (made != nullptr)
+		*made = copy;
+}
+
+namespace {
+
+/**
+ * One run of update_item, with what its steps hand to each other
+ *
+ * @rights:     Rights of the caller on the folder
+ * @orgCopy:    The attendees of the organizer's meeting get an update
+ * @wasOpen:    The task was not completed before
+ * @organizer:  The item was a meeting before its attendees were written
+ * @occChanged: The occurrence gets a new value
+ * @occVisible: An attendee sees the new value
+ * @hlTags:     Properties compared for PidLidChangeHighlight
+ * @hlBefore:   Their values before the update
+ * @htmlBefore: PR_HTML before the update
+ * @occBase:    Basedate if the update is for one occurrence
+ * @goneExc:    Exceptions without a place in the new series, dropped once
+ *              it is stored
+ * @oldRcpts:   Recipients before the update, if it writes attendees
+ */
+struct item_update {
+	item_update(const context &, const sBaseItemId &, const update_opts &);
+	void check_access();
+	void keep_old_values();
+	void fill(const item_patch &);
+	void resolve_occurrence();
+	void convert_times();
+	void check_recipients() const;
+	void write_recurrence();
+	void store(uint32_t *conflicts);
+	void notify_attendees();
+	sItem result();
+
+	private:
+	bool sends_item() const { return opts.disposition == Enum::SendOnly || opts.disposition == Enum::SendAndSaveCopy; }
+	bool saves_copy() const { return opts.meeting == Enum::SendToAllAndSaveCopy || opts.meeting == Enum::SendToChangedAndSaveCopy; }
+	bool has_attendees() const;
+	void store_occurrence();
+	void store_mime();
+	void store_props(uint32_t *conflicts);
+	void store_read_state(TPROPVAL_ARRAY &);
+	void store_recipients();
+	void send_series_update();
+
+	const context &ctx;
+	const sBaseItemId &id;
+	const update_opts &opts;
+	tItemId itemId;
+	sMessageEntryId mid;
+	sFolderSpec parent;
+	std::string dir;
+	uint32_t rights = 0;
+	bool orgCopy = false, wasOpen = false, organizer = false;
+	bool occChanged = true, occVisible = true;
+	std::vector<proptag_t> hlTags;
+	TPROPVAL_ARRAY hlBefore{}, htmlBefore{};
+	sShape shape;
+	patch_traits traits;
+	std::optional<sTaskState> task;
+	std::optional<uint32_t> occBase;
+	std::vector<mapitime_t> goneExc;
+	std::optional<tarray_set> oldRcpts;
+};
+
+item_update::item_update(const context &c, const sBaseItemId &i,
+    const update_opts &o) :
+	ctx(c), id(i), opts(o), itemId(i.itemId()),
+	mid(itemId.Id.data(), itemId.Id.size()),
+	parent(c.resolveFolder(mid)), dir(c.getDir(parent))
+{}
+
+/**
+ * Refuse the update before anything is written
+ */
+void item_update::check_access()
+{
+	ctx.validate(dir, mid);
+	rights = ctx.permissions(dir, parent.folderId);
+	if (!(rights & frightsEditAny))
+		throw mb_error::AccessDenied(E3445);
+	ctx.assertCanReadPrivate(dir, parent, rights, mid.messageId());
+
+	/* A deleted day is not brought back as an exception */
+	if (itemId.type == tItemId::ID_OCCURRENCE)
+		ctx.checkOccurrence(dir, mid.messageId(), sOccurrenceId(
+			itemId.Id.data(), itemId.Id.size()).basedate);
+
+	/* The update goes out in the owner's name */
+	orgCopy = opts.meeting != Enum::SendToNone &&
+	          upd_is_organizer_copy(ctx, dir, mid.messageId());
+	if (orgCopy)
+		ctx.validate_sendas_perms(ctx.storeOwner(dir));
+	if (!ctx.be().lenient_change_keys && opts.change_key)
+		upd_check_change_key(ctx, dir, mid.messageId(), *opts.change_key);
+}
+
+/**
+ * Read what the update to the attendees is compared with later
+ */
+void item_update::keep_old_values()
+{
+	if (!orgCopy || id.isOccurrence())
+		return;
+	hlTags   = upd_highlight_tags(ctx, dir);
+	hlBefore = ctx.getItemProps(dir, mid.messageId(), hlTags);
+	if (!opts.skip_unchanged)
+		return;
+	static constexpr proptag_t htmlTags[] = {PR_HTML};
+	htmlBefore = ctx.getItemProps(dir, mid.messageId(), htmlTags);
+}
+
+/**
+ * Add the tags that update_item writes on its own
+ *
+ * They have to be known before the named properties are resolved.
+ */
+void upd_declare(sShape &shape)
+{
+	/* Written by setDatetimeFields */
+	shape.add(NtAppointmentTimeZoneDefinitionStartDisplay, PT_BINARY);
+	shape.add(NtAppointmentTimeZoneDefinitionEndDisplay, PT_BINARY);
+	shape.add(NtAppointmentTimeZoneDefinitionRecur, PT_BINARY);
+	shape.add(NtTimeZoneStruct, PT_BINARY);
+	/* Written by upd_zone_times and setDatetimeFields */
+	shape.add(NtCommonStart, PT_SYSTIME);
+	shape.add(NtCommonEnd, PT_SYSTIME);
+	shape.add(NtAppointmentStartWhole, PT_SYSTIME);
+	shape.add(NtAppointmentEndWhole, PT_SYSTIME);
+	shape.add(NtPrivate, PT_BOOLEAN);
+	shape.add(NtReminderSet, PT_BOOLEAN);
+	shape.add(NtReminderDelta, PT_LONG);
+	shape.add(NtReminderTime, PT_SYSTIME);
+	shape.add(NtReminderSignalTime, PT_SYSTIME);
+	shape.add(NtRecurring, PT_BOOLEAN);
+	/* Written by applyRecurrence and moveRecurrence */
+	shape.add(NtAppointmentRecur, PT_BINARY);
+	shape.add(NtRecurrenceType, PT_LONG);
+	shape.add(NtClipStart, PT_SYSTIME);
+	shape.add(NtClipEnd, PT_SYSTIME);
+	/* Written by sTaskState::write and upd_flag */
+	shape.add(NtTaskStatus, PT_LONG);
+	shape.add(NtPercentComplete, PT_DOUBLE);
+	shape.add(NtTaskComplete, PT_BOOLEAN);
+	shape.add(NtTaskDateCompleted, PT_SYSTIME);
+	/* Written by upd_flag */
+	shape.add(NtFlagRequest, PT_UNICODE);
+	shape.add(NtToDoTitle, PT_UNICODE);
+	shape.add(NtTaskStartDate, PT_SYSTIME);
+	shape.add(NtTaskDueDate, PT_SYSTIME);
+	tContact::declareEmailBook(shape);
+}
+
+/**
+ * Fill the shape from the patch, with the properties derived from it
+ */
+void item_update::fill(const item_patch &patch)
+{
+	patch.declare(patch.arg, shape, traits);
+	upd_declare(shape);
+	ctx.getNamedTags(dir, shape, true);
+	/* Only the step to completed makes the next task of a series */
+	if (opts.task_regenerate && !id.isOccurrence() &&
+	    (rights & frightsCreate)) {
+		const proptag_t st = shape.tag(NtTaskStatus);
+		auto was = ctx.getItemProps(dir, mid.messageId(),
+		           {&st, 1}).get<const uint32_t>(st);
+		wasOpen = was == nullptr || *was != tsvComplete;
+	}
+
+	patch.apply(patch.arg, ctx, dir, mid.messageId(), shape, task);
+	if (task)
+		task->write(shape);
+	tContact::genFields(shape);
+	if (auto bookTags = tContact::emailBookTags(shape); !bookTags.empty())
+		tContact::genEmailBook(shape, ctx.getItemProps(dir,
+			mid.messageId(), bookTags));
+}
+
+void item_update::resolve_occurrence()
+{
+	if (id.holds_alternative<tOccurrenceItemId>()) {
+		const auto &o = std::get<tOccurrenceItemId>(id.asVariant());
+		occBase = ctx.resolveOccurrenceIndex(dir, mid.messageId(),
+		          o.InstanceIndex);
+	} else if (itemId.type == tItemId::ID_OCCURRENCE) {
+		occBase = sOccurrenceId(itemId.Id.data(), itemId.Id.size()).basedate;
+	}
+}
+
+/**
+ * Convert the times of the update to UTC and check their order
+ */
+void item_update::convert_times()
+{
+	occ_info occ;
+	if (occBase && (shape.tzWrite != 0 ||
+	    shape.writes(shape.tag(NtCommonStart)) != nullptr ||
+	    shape.writes(shape.tag(NtCommonEnd)) != nullptr)) {
+		occ.times = ctx.occurrenceTimes(dir, mid.messageId(), *occBase);
+		std::tie(occ.start_zone, occ.end_zone) = ctx.occurrenceZones(dir,
+			parent.folderId, mid.messageId(), *occBase);
+	}
+	auto derived = upd_zone_times(ctx, dir, mid.messageId(), shape, occ);
+	tCalendarItem::setDatetimeFields(shape);
+	upd_check_order(ctx, dir, mid.messageId(), shape, occ, derived);
+	if (occBase)
+		upd_check_bounds(ctx, dir, mid.messageId(), shape, occ, *occBase);
+}
+
+void item_update::check_recipients() const
+{
+	if (!id.isOccurrence() && sends_item())
+		upd_check_resolved(ctx, dir, mid.messageId(), shape);
+}
+
+/**
+ * Bring the pattern of a series in line with the update
+ */
+void item_update::write_recurrence()
+{
+	const auto &upd = shape.upd();
+	if (id.isOccurrence()) {
+		if (upd.recurrence)
+			throw mb_error::InvalidPropertySet(E3484);
+		return;
+	}
+	upd_series_minutes(ctx, dir, mid.messageId(), shape);
+	if (upd.recurrence) {
+		upd.recurrence.raise();
+		goneExc = ctx.applyRecurrence(dir, mid.messageId(),
+		          *upd.recurrence.value, shape);
+	} else if (upd_drops_pattern(shape)) {
+		/* A single appointment is left, with no exception and no clip */
+		goneExc = ctx.exceptionReplaceTimes(dir, mid.messageId());
+		shape.remove(shape.tag(NtClipStart));
+		shape.remove(shape.tag(NtClipEnd));
+	} else {
+		goneExc = ctx.moveRecurrence(dir, mid.messageId(), shape);
+	}
+}
+
+bool item_update::has_attendees() const
+{
+	auto upd = shape.updates();
+	return upd != nullptr && (upd->attendees[0] || upd->attendees[1] ||
+	       upd->attendees[2]);
+}
+
+/**
+ * Write the shape to the item, or to the exception of an occurrence
+ *
+ * @conflicts: Receives the number of properties not written
+ */
+void item_update::store(uint32_t *conflicts)
+{
+	if (shape.upd().flag)
+		upd_flag(ctx, dir, mid.messageId(), shape);
+	if (occBase)
+		store_occurrence();
+	else if (shape.mimeContent)
+		store_mime();
+	else
+		store_props(conflicts);
+}
+
+void item_update::store_occurrence()
+{
+	/*
+	 * An occurrence that is given the values it has stays what it is:
+	 * no exception is made of it and its attendees get no mail.
+	 */
+	if (opts.skip_unchanged && !has_attendees())
+		occChanged = upd_occurrence_changes(ctx, dir, parent.folderId,
+		             mid.messageId(), *occBase, shape, occVisible);
+	if (occChanged)
+		ctx.updateOccurrence(dir, parent.folderId, mid.messageId(),
+			*occBase, shape.write(), shape.remove_vec());
+	upd_exception_attendees(ctx, dir, parent, mid.messageId(), *occBase,
+		shape, orgCopy, opts.meeting);
+}
+
+/**
+ * Replace the message by the MIME content of the update
+ */
+void item_update::store_mime()
+{
+	ctx.updated(dir, mid, shape);
+	auto content = ctx.toContent(dir, *shape.mimeContent);
+	for (auto tag : shape.remove())
+		content->proplist.erase(tag);
+	for (const auto &prop : shape.write())
+		if (content->proplist.set(prop) == ecServerOOM)
+			throw mb_error::ItemSave(E3035);
+	auto error = content->proplist.set(PidTagMid,
+	             context::construct<uint64_t>(rop_util_make_eid(1, mid.message_gc)));
+	if (error == ecServerOOM)
+		throw mb_error::ItemSave(E3449);
+	if (!content->proplist.has(PidTagChangeNumber))
+		throw mb_error::ItemSave(E3255);
+
+	uint64_t outmid = 0, outcn = 0;
+	if (!ctx.be().exmdb.write_message(dir.c_str(), CP_ACP, parent.folderId,
+	    content.get(), {}, &outmid, &outcn, &error) || error != ecSuccess)
+		throw mb_error::ItemSave(E3446);
+}
+
+static bool is_null_proptype(const TAGGED_PROPVAL &v)
+{
+	return PROP_TYPE(v.proptag) == PT_NULL;
+}
+
+/**
+ * Write PR_READ, which is not a plain property, and take it out of the list
+ */
+void item_update::store_read_state(TPROPVAL_ARRAY &props)
+{
+	auto readprop = props.find(PR_READ);
+	if (readprop != nullptr) {
+		uint8_t mark_as_read = *static_cast<uint8_t *>(readprop->pvalue);
+		uint64_t read_cn;
+		if (!ctx.be().exmdb.set_message_read_state(dir.c_str(),
+		    ctx.effectiveUser(parent), mid.messageId(), mark_as_read,
+		    &read_cn))
+			throw mb_error::ItemSave(E3417);
+		/*
+		 * props is a shallow view onto ndr_stack-alloc-backed data, so
+		 * props.erase() must not be used.
+		 */
+		readprop->proptag = PR_NULL;
+		if (mark_as_read != 0 && !opts.suppress_read_receipts)
+			ctx.notifyReadReceipt(dir, mid.messageId());
+	}
+	/* Filter out e.g. neutralized PR_READ entries */
+	props.count = std::remove_if(props.ppropval, props.ppropval + props.count,
+	              is_null_proptype) - props.ppropval;
+}
+
+void item_update::store_props(uint32_t *conflicts)
+{
+	auto &exmdb = ctx.be().exmdb;
+	ctx.updateReminder(dir, mid.messageId(), shape);
+	if (!traits.read_flag_only)
+		ctx.updated(dir, mid, shape);
+
+	TPROPVAL_ARRAY props = shape.write();
+	PROBLEM_ARRAY problems;
+	if (!exmdb.remove_message_properties(dir.c_str(), CP_ACP,
+	    mid.messageId(), shape.remove_vec()))
+		throw mb_error::ItemSave(E3093);
+	store_read_state(props);
+	if (props.count > 0 && !exmdb.set_message_properties(dir.c_str(),
+	    ctx.effectiveUser(parent), CP_ACP, mid.messageId(), &props, &problems))
+		throw mb_error::ItemSave(E3418);
+	if (conflicts != nullptr)
+		*conflicts = problems.size();
+
+	ctx.deleteExceptionAttachments(dir, parent.folderId, mid.messageId(),
+		goneExc);
+	ctx.be().unloadMessageInstance(dir, mid.messageId());
+	if (wasOpen && task && task->status == tsvComplete)
+		task_regenerate(ctx, dir, parent, mid, opts.next_task);
+	store_recipients();
+}
+
+void item_update::store_recipients()
+{
+	if (has_attendees()) {
+		oldRcpts.emplace();
+		if (!ctx.be().exmdb.get_message_rcpts(dir.c_str(),
+		    mid.messageId(), &*oldRcpts))
+			throw mb_error::ItemNotFound(E3494);
+		/* updateAttendees marks it as organized */
+		organizer = ctx.isOrganizer(dir, mid.messageId());
+		/*
+		 * Responses stay unless the update is a significant change
+		 * (MS-OXOCAL v22.1 §3.1.4.7.3.2).
+		 */
+		auto ch = upd_highlight(ctx, dir, mid.messageId(), hlTags, hlBefore);
+		ctx.updateAttendees(dir, parent, mid.messageId(), shape,
+			*oldRcpts, !(ch & (BIT_CH_START | BIT_CH_END | BIT_CH_RECUR)));
+	}
+	const auto &rcpts = shape.upd().recipients;
+	if (rcpts[0] || rcpts[1] || rcpts[2])
+		ctx.updateMessageRecipients(dir, parent, mid.messageId(), shape);
+}
+
+/**
+ * Send the meeting mail of the update
+ *
+ * An attendee's copy sends nothing, like in Exchange.
+ */
+void item_update::notify_attendees()
+{
+	if (!orgCopy)
+		return;
+	if (!occBase)
+		send_series_update();
+	else if (occVisible)
+		ctx.sendOccurrenceUpdate(dir, mid, parent, saves_copy(), *occBase);
+	if (oldRcpts && organizer)
+		/* MS-OXWSMTGS v14.0 §2.2.5.3 */
+		ctx.cancelRemovedAttendees(dir, parent, mid.messageId(),
+			*oldRcpts, saves_copy());
+}
+
+void item_update::send_series_update()
+{
+	/*
+	 * A change other than to the attendee lists affects every attendee,
+	 * so it goes to all of them.
+	 */
+	bool addedOnly = oldRcpts && traits.attendees_only &&
+	                 (opts.meeting == Enum::SendOnlyToChanged ||
+	                 opts.meeting == Enum::SendToChangedAndSaveCopy);
+	/*
+	 * For a new start, end or recurrence, or added attendees, make a full
+	 * update. Everything else an informational one. (MS-OXOCAL v22.1
+	 * §2.2.6.5, §3.1.4.7.3.1)
+	 */
+	auto hl = upd_highlight(ctx, dir, mid.messageId(), hlTags, hlBefore);
+	if (oldRcpts)
+		hl |= upd_added_attendees(ctx, dir, mid.messageId(), *oldRcpts);
+	bool full = hl & (BIT_CH_START | BIT_CH_END | BIT_CH_RECUR |
+	            BIT_CH_REQATT | BIT_CH_OPTATT);
+
+	/* Nothing that an attendee sees is new */
+	if (opts.skip_unchanged && hl == 0 &&
+	    upd_same_html_rcpts(ctx, dir, mid.messageId(), htmlBefore,
+	    oldRcpts ? &*oldRcpts : nullptr))
+		return;
+	ctx.sendMeetingUpdate(dir, parent, mid.messageId(),
+		addedOnly ? &*oldRcpts : nullptr, saves_copy(), hl,
+		full || addedOnly);
+}
+
+/**
+ * Load the ids of the updated item and send a draft
+ */
+sItem item_update::result()
+{
+	sShape idOnly;
+	idOnly.add(PR_ENTRYID, sShape::FL_FIELD).add(PR_CHANGE_KEY, sShape::FL_FIELD).add(PR_MESSAGE_CLASS);
+	idOnly.add(PR_START_DATE, sShape::FL_FIELD);
+	idOnly.add(NtAppointmentRecur, PT_BINARY, sShape::FL_FIELD);
+	idOnly.add(NtRecurring, PT_BOOLEAN, sShape::FL_FIELD);
+	idOnly.add(NtExceptionReplaceTime, PT_SYSTIME, sShape::FL_FIELD);
+	idOnly.add(NtAppointmentTimeZoneDefinitionRecur, PT_BINARY);
+	if (occBase)
+		return ctx.loadOccurrence(dir, parent.folderId,
+		       mid.messageId(), *occBase, idOnly);
+	auto item = ctx.loadItem(dir, mid.folderId(), mid.messageId(), idOnly);
+	if (sends_item())
+		process_upditem_2(opts.disposition, ctx, dir,
+			ctx.effectiveUser(parent), mid);
+	return item;
+}
+
+}
+
+/**
+ * Update one item
+ *
+ * @ctx:       Request context
+ * @id:        Item or occurrence to update
+ * @patch:     Source of the changes
+ * @opts:      Change key, disposition and meeting mail mode
+ * @conflicts: Receives the number of properties not written
+ *
+ * Returns the item with its id and the new change key only. Callers read it
+ * again for a body.
+ */
+sItem update_item(const context &ctx, const sBaseItemId &id,
+    const item_patch &patch, const update_opts &opts, uint32_t *conflicts)
+{
+	item_update u(ctx, id, opts);
+	u.check_access();
+	u.keep_old_values();
+	u.fill(patch);
+	u.resolve_occurrence();
+	u.convert_times();
+	u.check_recipients();
+	u.write_recurrence();
+	u.store(conflicts);
+	u.notify_attendees();
+	/* The sends write to the meeting, so load it after them */
+	return u.result();
 }
 
 namespace {

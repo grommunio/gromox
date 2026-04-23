@@ -458,6 +458,7 @@ class GX_EXPORT sShape {
 	sShape &add(proptag_t, uint8_t = 0);
 	sShape &add(const PROPERTY_NAME &, proptype_t, uint8_t = 0);
 	void add(const tFolderChange &);
+	void add(const tItemChange &);
 
 	void write(const TAGGED_PROPVAL&);
 	void write(const PROPERTY_NAME&, const TAGGED_PROPVAL&);

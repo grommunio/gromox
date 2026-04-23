@@ -96,6 +96,47 @@ struct GX_EXPORT sync_page {
 };
 
 /**
+ * @read_flag_only: No last-modified stamp
+ * @attendees_only: A meeting update may go to the added attendees only
+ */
+struct GX_EXPORT patch_traits {
+	bool read_flag_only = false, attendees_only = false;
+};
+
+/**
+ * @declare: Add the tags the patch writes, before named ids are resolved,
+ *           and describe the patch.
+ * @apply:   Fill writes, removes and upd(). May touch the task state.
+ */
+struct GX_EXPORT item_patch {
+	void (*declare)(void *arg, Structures::sShape &, patch_traits &) = nullptr;
+	void (*apply)(void *arg, const context &, const std::string &dir, uint64_t mid, Structures::sShape &, std::optional<Structures::sTaskState> &) = nullptr;
+	void *arg = nullptr;
+};
+
+/**
+ * @change_key: Change key the caller holds, as stored in PR_CHANGE_KEY. An
+ *              empty one is refused. nullopt overwrites.
+ * @skip_unchanged: No update to the attendees of a meeting unless its time,
+ *                  recurrence, location, subject, body or attendees changed.
+ *                  One occurrence that is given the values it has is not
+ *                  written either, so it does not become an exception.
+ * @task_regenerate: Completing a recurring task leaves it behind as a past
+ *                   occurrence and creates the task of the next occurrence, if
+ *                   there is one.
+ * @next_task: Receives the message id of that next task, a copy of the
+ *             completed one in its folder. Left alone if none is made.
+ */
+struct GX_EXPORT update_opts {
+	std::optional<std::string> change_key;
+	Structures::Enum::MessageDispositionType disposition{Structures::Enum::SaveOnly};
+	Structures::Enum::CalendarItemUpdateOperationType meeting{Structures::Enum::SendToNone};
+	bool suppress_read_receipts = false, skip_unchanged = false;
+	bool task_regenerate = false;
+	uint64_t *next_task = nullptr;
+};
+
+/**
  * What a caller [SyncFolderItems] may want beyond a sync page
  *
  * @fai:      Sync the associated items as well
@@ -157,5 +198,7 @@ static constexpr uint32_t itemReadRights = frightsReadAny | fbRights;
 extern GX_EXPORT bool isCalendar(const context &, const std::string &dir, uint64_t fid);
 extern GX_EXPORT uint32_t itemRights(const context &, const std::string &dir, uint64_t fid);
 extern GX_EXPORT void findpeople_search_recipient_history(const context &, const std::string &query, std::vector<Structures::tPersona> &out);
+extern GX_EXPORT Structures::sItem update_item(const context &, const Structures::sBaseItemId &, const item_patch &, const update_opts &, uint32_t *conflicts = nullptr);
+extern GX_EXPORT void task_state_touch(const context &, const std::string &dir, uint64_t mid, std::string_view field_uri, const Structures::sShape &, std::optional<Structures::sTaskState> &);
 
 }
