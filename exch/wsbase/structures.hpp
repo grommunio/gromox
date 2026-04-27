@@ -2904,18 +2904,32 @@ struct GX_EXPORT tMeetingRequestMessage :
 };
 
 /**
+ * Appointment members of a meeting response or cancellation
+ *
+ * These are read from the same properties as those of a meeting request. They
+ * are for callers of the typed model and are not serialized.
+ */
+struct GX_EXPORT sMeetingReplyCommon {
+	void update(const sShape &);
+
+	std::optional<sTimePoint> Start, End;
+	std::optional<std::string> Location;
+	std::optional<bool> IsAllDayEvent;
+	std::optional<Enum::CalendarItemTypeType> CalendarItemType;
+};
+
+/**
  * Types.xsd:5142
  */
-struct GX_EXPORT tMeetingResponseMessage : public tMeetingMessage {
+struct GX_EXPORT tMeetingResponseMessage : public tMeetingMessage, public sMeetingReplyCommon {
 	static constexpr char NAME[] = "MeetingResponse";
 
 	using tMeetingMessage::tMeetingMessage;
 
-	// <xs:element name="Start" type="xs:dateTime" minOccurs="0" />
-	// <xs:element name="End" type="xs:dateTime" minOccurs="0" />
-	// <xs:element name="Location" type="xs:string" minOccurs="0" />
+	tMeetingResponseMessage() = default;
+	explicit tMeetingResponseMessage(const sShape &);
+
 	// <xs:element name="Recurrence" type="t:RecurrenceType" minOccurs="0" />
-	// <xs:element name="CalendarItemType" type="xs:string" minOccurs="0" />
 	// <xs:element name="ProposedStart" type="xs:dateTime" minOccurs="0" />
 	// <xs:element name="ProposedEnd" type="xs:dateTime" minOccurs="0" />
 	// <xs:element name="EnhancedLocation" type="t:EnhancedLocationType" minOccurs="0" />
@@ -2924,16 +2938,15 @@ struct GX_EXPORT tMeetingResponseMessage : public tMeetingMessage {
 /**
  * Types.xsd:5159
  */
-struct GX_EXPORT tMeetingCancellationMessage : public tMeetingMessage {
+struct GX_EXPORT tMeetingCancellationMessage : public tMeetingMessage, public sMeetingReplyCommon {
 	static constexpr char NAME[] = "MeetingCancellation";
 
 	using tMeetingMessage::tMeetingMessage;
 
-	// <xs:element name="Start" type="xs:dateTime" minOccurs="0" />
-	// <xs:element name="End" type="xs:dateTime" minOccurs="0" />
-	// <xs:element name="Location" type="xs:string" minOccurs="0" />
+	tMeetingCancellationMessage() = default;
+	explicit tMeetingCancellationMessage(const sShape &);
+
 	// <xs:element name="Recurrence" type="t:RecurrenceType" minOccurs="0" />
-	// <xs:element name="CalendarItemType" type="xs:string" minOccurs="0" />
 	// <xs:element name="EnhancedLocation" type="t:EnhancedLocationType" minOccurs="0" />
 	// <xs:element name="DoNotForwardMeeting" type="xs:boolean" minOccurs="0"/>
 };

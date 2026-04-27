@@ -636,8 +636,8 @@ static void updateOccRef(const context &ctx, const tItemId &refId,
 		return;
 	}
 	uint64_t now = rop_util_current_nttime();
-	uint32_t busy = resp == respAccepted ? olBusy :
-	                resp == respTentative ? olTentative : olFree;
+	/* An occurrence has no intended status of its own. Take it from the series. */
+	uint32_t busy = ctx.busyForResponse(rdir, oid.messageId(), resp);
 	auto pid = [&](const PROPERTY_NAME &name) {
 		return ctx.getNamedPropId(rdir, name, true);
 	};
@@ -728,8 +728,7 @@ static void updateRef(const context &ctx, const tItemId &refId,
 	auto rstat = context::construct<uint32_t>(resp);
 	uint32_t state = asfMeeting | asfReceived;
 	auto astat = context::construct<uint32_t>(state);
-	uint32_t busyValue = resp == respAccepted ? olBusy :
-	                     resp == respTentative ? olTentative : olFree;
+	uint32_t busyValue = ctx.busyForResponse(rdir, mid.messageId(), resp);
 	auto bstat     = context::construct<uint32_t>(busyValue);
 	auto processed = context::construct<uint8_t>(1);
 	auto pidResp  = ctx.getNamedPropId(rdir, NtResponseStatus, true);

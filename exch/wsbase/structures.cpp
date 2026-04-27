@@ -5339,6 +5339,53 @@ void tMeetingMessage::update(const sShape& shape)
 
 ///////////////////////////////////////////////////////////////////////////////
 
+void sMeetingReplyCommon::update(const sShape &shape)
+{
+	fromProp(shape.get(NtLocation), Location);
+	fromProp(shape.get(NtAppointmentSubType), IsAllDayEvent);
+	if (!IsAllDayEvent && shape.requested(shape.tag(NtAppointmentSubType)))
+		IsAllDayEvent.emplace(false);
+
+	/* Handle this like a request. Messages without the common times have the "…whole" property. */
+	const uint64_t *u64;
+	if ((u64 = shape.get<uint64_t>(NtCommonStart)) ||
+	    (u64 = shape.get<uint64_t>(NtAppointmentStartWhole)))
+		Start.emplace(rop_util_nttime_to_unix2(*u64));
+	if ((u64 = shape.get<uint64_t>(NtCommonEnd)) ||
+	    (u64 = shape.get<uint64_t>(NtAppointmentEndWhole)))
+		End.emplace(rop_util_nttime_to_unix2(*u64));
+
+	auto recur = shape.get<BINARY>(NtAppointmentRecur);
+	auto flag = shape.get(NtRecurring);
+	bool member = flag != nullptr && (PROP_TYPE(flag->proptag) == PT_BOOLEAN ?
+	              *static_cast<const uint8_t *>(flag->pvalue) != 0 :
+	              PROP_TYPE(flag->proptag) == PT_LONG &&
+	              *static_cast<const uint32_t *>(flag->pvalue) != 0);
+	Enum::CalendarItemTypeType type = Enum::Single;
+
+	if (recur != nullptr)
+		type = Enum::RecurringMaster;
+	else if (shape.get(NtExceptionReplaceTime) != nullptr)
+		type = Enum::Exception;
+	else if (member)
+		type = Enum::Occurrence;
+	CalendarItemType.emplace(type);
+}
+
+tMeetingResponseMessage::tMeetingResponseMessage(const sShape &shape) :
+	tMeetingMessage(shape)
+{
+	sMeetingReplyCommon::update(shape);
+}
+
+tMeetingCancellationMessage::tMeetingCancellationMessage(const sShape &shape) :
+	tMeetingMessage(shape)
+{
+	sMeetingReplyCommon::update(shape);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
 tMeetingRequestMessage::tMeetingRequestMessage(const sShape& shape) :
 	tMeetingMessage(shape)
 {

@@ -1359,6 +1359,81 @@ uint32_t context::occurrenceSequence(const std::string &dir, uint64_t mid,
 	return seq;
 }
 
+static bool bfr_known(const uint32_t *v)
+{
+	return v != nullptr && *v <= olWorkingElsewhere;
+}
+
+/**
+ * Compute the busy status of a meeting that the attendee has answered
+ *
+ * @resp:     Response type
+ * @intended: PidLidIntendedBusyStatus, if any
+ * @current:  PidLidBusyStatus, if any
+ * @answered: PidLidResponseStatus so far, if any
+ *
+ * An accepted meeting is shown as the organizer intended it (MS-OXOCAL
+ * v22.1 §2.2.1.2 and §3.1.4.8.1), so that a meeting sent as free stays
+ * free. Without PidLidIntendedBusyStatus, the value of the copy counts,
+ * unless it is the tentative of an unanswered request or the free of an
+ * earlier decline. Returns the value for PidLidBusyStatus.
+ */
+uint32_t context::busyForResponse(uint32_t resp, const uint32_t *intended,
+    const uint32_t *current, const uint32_t *answered)
+{
+	if (resp != respAccepted && resp != respTentative)
+		return olFree;
+	uint32_t want = olBusy;
+	if (bfr_known(intended))
+		want = *intended;
+	else if (bfr_known(current) && *current != olTentative &&
+	    (answered == nullptr || *answered != respDeclined))
+		want = *current;
+	if (resp == respTentative)
+		return want == olFree ? olFree : olTentative;
+	return want;
+}
+
+/**
+ * Compute the busy status of an answered meeting, from its properties
+ *
+ * @dir:   Store whose named IDs @props has
+ * @props: Properties of the request or of the calendar copy
+ * @resp:  Response type
+ */
+uint32_t context::busyForResponse(const std::string &dir,
+    const TPROPVAL_ARRAY &props, uint32_t resp) const
+{
+	auto val = [&](const property_name &name) {
+		auto id = getNamedPropId(dir, name);
+		return id != 0 ? props.get<const uint32_t>(PROP_TAG(PT_LONG, id)) : nullptr;
+	};
+	return busyForResponse(resp, val(NtIntendedBusyStatus),
+	       val(NtBusyStatus), val(NtResponseStatus));
+}
+
+/**
+ * Compute the busy status of an answered meeting, from the stored message
+ *
+ * @dir:  Store directory
+ * @mid:  Request or calendar copy
+ * @resp: Response type
+ */
+uint32_t context::busyForResponse(const std::string &dir, uint64_t mid,
+    uint32_t resp) const
+{
+	std::vector<proptag_t> tags;
+	for (const auto &name : {NtIntendedBusyStatus, NtBusyStatus,
+	     NtResponseStatus}) {
+		auto id = getNamedPropId(dir, name);
+		if (id != 0)
+			tags.emplace_back(PROP_TAG(PT_LONG, id));
+	}
+	if (tags.empty())
+		return busyForResponse(resp, nullptr, nullptr, nullptr);
+	return busyForResponse(dir, getItemProps(dir, mid, tags), resp);
+}
+
 /**
  * @brief      Answer a request for one occurrence in the series
  *
@@ -1417,8 +1492,7 @@ std::optional<uint64_t> context::acceptOccurrence(const sFolderSpec &cal,
 	copy(loc, loc);
 	auto reply = tag(NtAppointmentReplyName, PT_UNICODE);
 	copy(reply, reply);
-	uint32_t busy = response == respAccepted ? olBusy :
-	                response == respTentative ? olTentative : olFree;
+	uint32_t busy = busyForResponse(calDir, req, response);
 	vals.emplace_back(tag(NtBusyStatus, PT_LONG), construct<uint32_t>(busy));
 	vals.emplace_back(tag(NtResponseStatus, PT_LONG), construct<uint32_t>(response));
 	vals.emplace_back(tag(NtAppointmentReplyTime, PT_SYSTIME),
@@ -1524,8 +1598,7 @@ std::optional<uint64_t> context::createCalendarItemFromMeetingRequest(const tIte
 	auto pidState = getNamedPropId(calendarDir, NtAppointmentStateFlags, true);
 	auto pidBusy  = getNamedPropId(calendarDir, NtBusyStatus, true);
 	uint32_t stateFlags = asfMeeting | asfReceived;
-	uint32_t busyValue  = response == respAccepted ? olBusy :
-	                      response == respTentative ? olTentative : olFree;
+	uint32_t busyValue  = busyForResponse(calendarDir, props, response);
 	if (props.set(PROP_TAG(PT_LONG, pidResp), construct<uint32_t>(response)) != ecSuccess ||
 	    props.set(PROP_TAG(PT_LONG, pidState), construct<uint32_t>(stateFlags)) != ecSuccess ||
 	    props.set(PROP_TAG(PT_LONG, pidBusy), construct<uint32_t>(busyValue)) != ecSuccess)
@@ -1618,6 +1691,7 @@ std::optional<uint64_t> context::findMeetingObject(const tItemId &refId,
 	auto cgoidTag = PROP_TAG(PT_BINARY, getNamedPropId(dir, NtCleanGlobalObjectId, true));
 	const proptag_t tags[] = {goidTag, cgoidTag};
 	TPROPVAL_ARRAY goids = getItemProps(dir, requestId.messageId(), tags);
+
 	/* An occurrence matches the series master through the clean goid */
 	if (goid_is_instance(goids.get<const BINARY>(goidTag)))
 		return std::nullopt;
@@ -1627,9 +1701,11 @@ std::optional<uint64_t> context::findMeetingObject(const tItemId &refId,
 		content.proplist = goids;
 		return findExistingByGoid(folder, dir, content);
 	}
+
 	/* The named property IDs differ between the two stores */
 	folder.location = sFolderSpec::PRIVATE;
 	folder.target   = *owner;
+
 	std::string calDir = getDir(folder);
 	auto calTag = [&](const PROPERTY_NAME &name) {
 		return PROP_TAG(PT_BINARY, getNamedPropId(calDir, name, true));
@@ -1640,9 +1716,58 @@ std::optional<uint64_t> context::findMeetingObject(const tItemId &refId,
 		vals[count++] = {calTag(NtGlobalObjectId), v};
 	if (auto v = goids.get<BINARY>(cgoidTag); v != nullptr)
 		vals[count++] = {calTag(NtCleanGlobalObjectId), v};
-	MESSAGE_CONTENT content{};
+
+	message_content content{};
 	content.proplist = {count, vals};
 	return findExistingByGoid(folder, calDir, content);
+}
+
+/**
+ * Find the Meeting object of a meeting message for one occurrence
+ *
+ * @refId: Meeting message
+ *
+ * The series is matched through the clean GlobalObjectId. An attendee
+ * who was invited to the occurrence alone has a single item instead.
+ * Returns the message ID in the calendar of the message's mailbox and the
+ * date of the occurrence in that series, 0 for a single item. Returns
+ * nothing if the message is not about one occurrence, or if the
+ * occurrence is not in the calendar.
+ */
+std::optional<std::pair<uint64_t, uint32_t>>
+context::findMeetingInstance(const tItemId &refId) const
+{
+	assertIdType(refId.type, tItemId::ID_ITEM);
+	sMessageEntryId requestId(refId.Id.data(), refId.Id.size());
+	sFolderSpec folder = resolveFolder(requestId);
+	std::string dir = getDir(folder);
+	auto goidTag  = PROP_TAG(PT_BINARY, getNamedPropId(dir, NtGlobalObjectId, true));
+	auto cgoidTag = PROP_TAG(PT_BINARY, getNamedPropId(dir, NtCleanGlobalObjectId, true));
+	const proptag_t tags[] = {goidTag, cgoidTag};
+	TPROPVAL_ARRAY goids = getItemProps(dir, requestId.messageId(), tags);
+	auto goid  = goids.get<BINARY>(goidTag);
+	auto cgoid = goids.get<BINARY>(cgoidTag);
+	auto basedate = goid_basedate(goid);
+	if (basedate == 0)
+		return std::nullopt;
+	folder.folderId = eid_t(1, PRIVATE_FID_CALENDAR);
+	MESSAGE_CONTENT match{};
+	/* The GlobalObjectId of a series has no date */
+	TAGGED_PROPVAL key = {goidTag, cgoid};
+	match.proplist = {1, &key};
+	auto series = cgoid != nullptr && cgoid->cb > 0 ?
+	              findExistingByGoid(folder, dir, match) : std::nullopt;
+	if (series) try {
+		checkOccurrence(dir, *series, basedate);
+		return std::pair(*series, basedate);
+	} catch (const mb_error &) {
+		/* No series, or the occurrence was deleted from it */
+	}
+	key.pvalue = goid;
+	auto single = findExistingByGoid(folder, dir, match);
+	if (!single)
+		return std::nullopt;
+	return std::pair(*single, uint32_t(0));
 }
 
 /**
