@@ -906,7 +906,8 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 			/* Response object, the cancellation is built from the meeting */
 			if (ccl->ReferenceItemId)
 				ctx.cancelCalendarItem(*ccl->ReferenceItemId,
-					request.MessageDisposition == Enum::SendAndSaveCopy);
+					request.MessageDisposition == Enum::SendAndSaveCopy,
+					ccl->Comment ? &*ccl->Comment : nullptr);
 			data.ResponseMessages.emplace_back().success();
 			continue;
 		}

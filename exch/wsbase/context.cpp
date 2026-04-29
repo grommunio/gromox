@@ -7160,7 +7160,7 @@ static bool stamp_exceptions(MESSAGE_CONTENT &msg,
 void context::sendMeetingCancellation(const std::string &dir,
     const sMessageEntryId &meid,
     const sFolderSpec &parent, bool saveCopy,
-    std::optional<uint32_t> basedate) const
+    std::optional<uint32_t> basedate, const std::string *comment) const
 {
 	auto &exmdb = m_be.exmdb;
 	const char *username = effectiveUser(parent);
@@ -7168,6 +7168,12 @@ void context::sendMeetingCancellation(const std::string &dir,
 	if (!exmdb.read_message(dir.c_str(), username, CP_ACP, meid.messageId(),
 	    &cancelcontent) || cancelcontent == nullptr)
 		throw mb_error::ItemNotFound(E3389);
+	auto own = basedate && m_exception_attendees ?
+	           exceptionRcpts(dir, *cancelcontent, *basedate) : nullptr;
+	if (own != nullptr)
+		cancelcontent->children.prcpts = deconst(own);
+	if (comment != nullptr && comment->empty())
+		comment = nullptr;
 	auto cls = cancelcontent->proplist.get<const char>(PR_MESSAGE_CLASS);
 	if (cls == nullptr ||
 	    class_match_prefix(cls, "IPM.Appointment") != 0 ||
@@ -7178,9 +7184,18 @@ void context::sendMeetingCancellation(const std::string &dir,
 		throw mb_error::AccessDenied(E3604);
 	/* Callers delete the item afterwards, so check before that */
 	validate_sendas_perms(storeOwner(dir));
+	/* The body of the cancellation when it has a comment */
+	message_content_ptr said;
+	if (comment != nullptr) {
+		said.reset(cancelcontent->dup());
+		if (!said)
+			throw mb_error::NotEnoughMemory(E3407);
+		commentBody(said->proplist, *comment);
+	}
 	if (basedate) {
-		sendInstance(dir, parent, meid.messageId(), *cancelcontent,
-			*basedate, "IPM.Schedule.Meeting.Canceled", saveCopy);
+		sendInstance(dir, parent, meid.messageId(),
+			said ? *said : *cancelcontent, *basedate,
+			"IPM.Schedule.Meeting.Canceled", saveCopy);
 		return;
 	}
 	/* The caller sends, the stored PR_SENDER may name someone else */
@@ -7221,9 +7236,14 @@ void context::sendMeetingCancellation(const std::string &dir,
 		std::string norm, full;
 		auto subj = cancel_subject(cancelcontent->proplist, culture(), norm, full);
 		sprops.insert(sprops.end(), subj.begin(), subj.end());
+		auto stale = staleKeys;
+		if (said) {
+			sprops.emplace_back(PR_BODY, said->proplist.getval(PR_BODY));
+			stale.insert(stale.end(), {PR_HTML, PR_RTF_COMPRESSED});
+		}
 		const TPROPVAL_ARRAY sproplist{static_cast<uint16_t>(sprops.size()), sprops.data()};
 		if (!exmdb.remove_message_properties(dir.c_str(), CP_ACP,
-		    newMid, staleKeys) ||
+		    newMid, stale) ||
 		    !setItemProps(dir, sentuser, newMid, sproplist))
 			throw mb_error::ItemSave(E3092);
 		MESSAGE_CONTENT *sentcontent = nullptr;
@@ -7236,7 +7256,7 @@ void context::sendMeetingCancellation(const std::string &dir,
 			throw mb_error::NotEnoughMemory(E3407);
 		send(dir, meid.messageId(), *outcontent);
 	} else {
-		message_content_ptr dupcontent(cancelcontent->dup());
+		message_content_ptr dupcontent((said ? said.get() : cancelcontent)->dup());
 		if (!dupcontent)
 			throw mb_error::NotEnoughMemory(E3407);
 		auto &props = dupcontent->proplist;
@@ -7693,6 +7713,11 @@ void context::sendOccurrenceUpdate(const std::string &dir,
 	if (!m_be.exmdb.read_message(dir.c_str(), effectiveUser(parent),
 	    CP_ACP, meid.messageId(), &content) || content == nullptr)
 		throw mb_error::ItemNotFound(E3537);
+	/* read_message hands out its own structure, the rows are copied */
+	auto own = m_exception_attendees ?
+	           exceptionRcpts(dir, *content, basedate) : nullptr;
+	if (own != nullptr)
+		content->children.prcpts = deconst(own);
 	auto cls = content->proplist.get<const char>(PR_MESSAGE_CLASS);
 	if (cls == nullptr ||
 	    class_match_prefix(cls, "IPM.Appointment") != 0 ||
@@ -7787,7 +7812,20 @@ bool context::sendMeetingResponse(const tItemId &responseRef,
 		else if (content->proplist.set(tag, str) != ecSuccess)
 			throw mb_error::NotEnoughMemory(E3288);
 	}
-	auto now = context::construct<uint64_t>(rop_util_current_nttime());
+
+	/* What the attendee wrote goes out in place of the invitation text */
+	static constexpr proptag_t bodyTags[] = {PR_BODY, PR_HTML,
+		PR_INTERNET_CPID, PR_RTF_COMPRESSED, PR_RTF_IN_SYNC};
+	if (respItem.proplist.has(PR_BODY) || respItem.proplist.has(PR_HTML))
+		for (auto tag : bodyTags) {
+			auto val = respItem.proplist.getval(tag);
+			if (val == nullptr)
+				content->proplist.erase(tag);
+			else if (content->proplist.set(tag, val) != ecSuccess)
+				throw mb_error::NotEnoughMemory(E3288);
+		}
+
+	auto now = context::construct<mapitime_t>(rop_util_current_nttime());
 	content->proplist.set(PR_CLIENT_SUBMIT_TIME, now);
 	content->proplist.set(PR_MESSAGE_DELIVERY_TIME, now);
 	/*
@@ -7815,7 +7853,6 @@ bool context::sendMeetingResponse(const tItemId &responseRef,
 	content->proplist.set(PR_SENT_REPRESENTING_ADDRTYPE, deconst("SMTP"));
 	content->proplist.erase(PR_SENT_REPRESENTING_ENTRYID);
 	content->proplist.erase(PR_SENT_REPRESENTING_SEARCH_KEY);
-
 	std::string respName, attName;
 	if (mysql_adaptor_get_user_displayname(respUser, respName) &&
 	    !respName.empty())
@@ -7958,12 +7995,166 @@ bool context::isOrganizer(const std::string &dir, uint64_t mid) const
 }
 
 /**
+ * Put a comment above the body of a meeting message
+ *
+ * @props:   Properties of the message, owned by the caller
+ * @comment: Text of the sender
+ *
+ * The text form is written and the other forms are dropped, so that
+ * every reader shows the comment.
+ */
+void context::commentBody(TPROPVAL_ARRAY &props, const std::string &comment)
+{
+	if (comment.empty())
+		return;
+	std::string text = comment, conv;
+	auto plain = props.get<const char>(PR_BODY);
+	auto html = props.get<const BINARY>(PR_HTML);
+	if (plain == nullptr && html != nullptr && html->pc != nullptr) {
+		auto cpid = props.get<const uint32_t>(PR_INTERNET_CPID);
+		if (html_to_plain(*html, cpid != nullptr ?
+		    static_cast<cpid_t>(*cpid) : CP_UTF8, conv) >= 0)
+			plain = conv.c_str();
+	}
+	if (plain != nullptr && *plain != '\0') {
+		text += "\r\n\r\n";
+		text += plain;
+	}
+	for (auto tag : {PR_HTML, PR_RTF_COMPRESSED, PR_RTF_IN_SYNC})
+		props.erase(tag);
+	if (props.set(PR_BODY, text.c_str()) != ecSuccess)
+		throw mb_error::NotEnoughMemory(E3407);
+}
+
+/**
+ * Forward a meeting as a meeting request
+ *
+ * @refId:    Meeting or occurrence to forward
+ * @to:       People to send the request to
+ * @comment:  Text above the body, may be empty
+ * @saveCopy: Whether to keep a copy in Sent Items
+ *
+ * Only the organizer's copy can go out as a request: the mail takes its
+ * author and the organizer of the meeting from the same properties. The
+ * meeting itself is not changed, the new people are no attendees until
+ * the organizer adds them. Returns false if the item is no meeting that
+ * the mailbox organizes.
+ */
+bool context::forwardMeeting(const tItemId &refId,
+    const std::vector<tEmailAddressType> &to, const std::string &comment,
+    bool saveCopy) const
+{
+	if (refId.type != tItemId::ID_OCCURRENCE)
+		assertIdType(refId.type, tItemId::ID_ITEM);
+	sMessageEntryId meid(refId.Id.data(), refId.Id.size());
+	sFolderSpec parent = resolveFolder(meid);
+	std::string dir = getDir(parent);
+	validate(dir, meid);
+	auto rights = permissions(dir, parent.folderId);
+	if (!(rights & (frightsOwner | frightsReadAny)))
+		throw mb_error::AccessDenied(E3515);
+	assertCanReadPrivate(dir, parent, rights, meid.messageId());
+
+	auto &exmdb = m_be.exmdb;
+	message_content *cur = nullptr;
+	if (!exmdb.read_message(dir.c_str(), effectiveUser(parent), CP_ACP,
+	    meid.messageId(), &cur) || cur == nullptr)
+		throw mb_error::ItemNotFound(E3516);
+
+	const property_name pn[] = {NtAppointmentStateFlags,
+	                           NtAppointmentSequence, NtOwnerCriticalChange};
+	auto ids = getNamedPropIds(dir, pn, true);
+	if (ids.size() != std::size(pn))
+		throw mb_error::ItemSave(E3541);
+
+	auto cls = cur->proplist.get<const char>(PR_MESSAGE_CLASS);
+	auto state = cur->proplist.get<const uint32_t>(PROP_TAG(PT_LONG, ids[0]));
+	if (cls == nullptr || class_match_prefix(cls, "IPM.Appointment") != 0 ||
+	    state == nullptr || !(*state & asfMeeting) || *state & asfReceived)
+		return false;
+
+	validate_sendas_perms(storeOwner(dir));
+	message_content_ptr req(cur->dup());
+	if (!req)
+		throw mb_error::NotEnoughMemory(E3660);
+	if (refId.type == tItemId::ID_OCCURRENCE) {
+		auto basedate = sOccurrenceId(refId.Id.data(), refId.Id.size()).basedate;
+		checkOccurrence(dir, meid.messageId(), basedate);
+		toInstance(dir, basedate, *req);
+	}
+	auto rcpts = tarray_set_init();
+	if (rcpts == nullptr)
+		throw mb_error::NotEnoughMemory(E3660);
+	req->set_rcpts_internal(rcpts);
+
+	static constexpr uint32_t sendable = recipSendable;
+	for (auto addr : to) {
+		normalize(addr);
+		auto row = rcpts->emplace();
+		addr.mkRecipient(row, MAPI_TO);
+		if (row->set(PR_RECIPIENT_FLAGS, &sendable) != ecSuccess)
+			throw mb_error::NotEnoughMemory(E3660);
+	}
+	auto &props = req->proplist;
+	auto topic = props.get<const char>(PR_NORMALIZED_SUBJECT);
+	if (topic == nullptr)
+		topic = props.get<const char>(PR_SUBJECT);
+
+	std::string norm = znul(topic), full = "FW: " + norm;
+	auto now = rop_util_current_nttime();
+	if (props.set(PR_MESSAGE_CLASS, "IPM.Schedule.Meeting.Request") != ecSuccess ||
+	    props.set(PR_RESPONSE_REQUESTED, &byte_value_one) != ecSuccess ||
+	    props.set(PR_CLIENT_SUBMIT_TIME, &now) != ecSuccess ||
+	    props.set(PR_MESSAGE_DELIVERY_TIME, &now) != ecSuccess ||
+	    props.set(PR_SUBJECT_PREFIX, "FW: ") != ecSuccess ||
+	    props.set(PR_NORMALIZED_SUBJECT, norm.c_str()) != ecSuccess ||
+	    props.set(PR_SUBJECT, full.c_str()) != ecSuccess)
+		throw mb_error::NotEnoughMemory(E3660);
+	commentBody(props, comment);
+
+	/* The owner organizes and the caller sends */
+	auto ident = meetingIdentity(dir);
+	for (const auto &prop : ident)
+		if (props.set(prop) != ecSuccess)
+			throw mb_error::NotEnoughMemory(E3660);
+	props.erase(PR_SENDER_SEARCH_KEY);
+	props.erase(PR_SENT_REPRESENTING_SEARCH_KEY);
+
+	/* Every VEVENT of the REQUEST needs these props. (RFC 5546 §3.2.2) */
+	for (auto tag : {PROP_TAG(PT_LONG, ids[1]), PROP_TAG(PT_SYSTIME, ids[2])}) {
+		auto v = props.getval(tag);
+		if (v != nullptr)
+			ident.emplace_back(tag, deconst(v));
+	}
+	if (!stamp_exceptions(*req, ident, true))
+		throw mb_error::NotEnoughMemory(E3660);
+	send(dir, meid.messageId(), *req);
+	if (!saveCopy)
+		return true;
+	static constexpr proptag_t rmProps[] = {
+		PidTagMid, PidTagChangeNumber, PR_CHANGE_KEY,
+		PR_PREDECESSOR_CHANGE_LIST, PR_ENTRYID, PR_SOURCE_KEY,
+	};
+	for (auto tag : rmProps)
+		props.erase(tag);
+	auto sentitems = resolveFolder(tDistinguishedFolderId(Enum::sentitems));
+	uint64_t newMid = 0, newCn = 0;
+	ec_error_t err = ecSuccess;
+	if (!exmdb.write_message(dir.c_str(), CP_ACP, sentitems.folderId,
+	    req.get(), {}, &newMid, &newCn, &err) || err != ecSuccess)
+		throw mb_error::ItemSave(E3661);
+	return true;
+}
+
+/**
  * @brief      Cancel a meeting and remove it from the organizer's calendar
  *
  * @param      refId     Calendar item or occurrence to cancel
  * @param      saveCopy  Whether to keep a copy in Sent Items
+ * @param      comment   Text above the body of the cancellation, if any
  */
-void context::cancelCalendarItem(const tItemId &refId, bool saveCopy) const
+void context::cancelCalendarItem(const tItemId &refId, bool saveCopy,
+    const std::string *comment) const
 {
 	if (refId.type != tItemId::ID_OCCURRENCE)
 		assertIdType(refId.type, tItemId::ID_ITEM);
@@ -7983,11 +8174,12 @@ void context::cancelCalendarItem(const tItemId &refId, bool saveCopy) const
 		auto basedate = sOccurrenceId(refId.Id.data(),
 		                refId.Id.size()).basedate;
 		checkOccurrence(dir, meid.messageId(), basedate);
-		sendMeetingCancellation(dir, meid, parent, saveCopy, basedate);
+		sendMeetingCancellation(dir, meid, parent, saveCopy, basedate,
+			comment);
 		deleteOccurrence(dir, parent.folderId, meid.messageId(), basedate);
 		return;
 	}
-	sendMeetingCancellation(dir, meid, parent, saveCopy);
+	sendMeetingCancellation(dir, meid, parent, saveCopy, std::nullopt, comment);
 
 	sFolderSpec deleted = resolveFolder(tDistinguishedFolderId(Enum::deleteditems));
 	uint64_t new_mid = 0;

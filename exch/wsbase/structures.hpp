@@ -3021,6 +3021,8 @@ struct GX_EXPORT tCancelCalendarItem : public tMessage {
 	void serialize(tinyxml2::XMLElement *) const;
 
 	std::optional<tItemId> ReferenceItemId;
+	/* Text above the body of the cancellation. No part of the XML form. */
+	std::optional<std::string> Comment;
 };
 
 /**

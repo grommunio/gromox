@@ -158,10 +158,14 @@ class GX_EXPORT context {
 	std::vector<TAGGED_PROPVAL> submitIdentity(const std::string &dir, const TPROPVAL_ARRAY &, std::vector<proptag_t> &) const;
 	void stampSubmitIdentity(const std::string &dir, MESSAGE_CONTENT &) const;
 	static const char *submitMessageId(const TPROPVAL_ARRAY &);
-	void sendMeetingCancellation(const std::string&, const Structures::sMessageEntryId&, const Structures::sFolderSpec&, bool, std::optional<uint32_t> = std::nullopt) const;
+	void sendMeetingCancellation(const std::string &, const Structures::sMessageEntryId &, const Structures::sFolderSpec &, bool, std::optional<uint32_t> = std::nullopt, const std::string * = nullptr) const;
 	void sendOccurrenceUpdate(const std::string &, const Structures::sMessageEntryId &, const Structures::sFolderSpec &, bool, uint32_t) const;
 	void suppressReadReceipt(const Structures::tItemId&) const;
-	void cancelCalendarItem(const Structures::tItemId&, bool) const;
+	void cancelCalendarItem(const Structures::tItemId &, bool, const std::string * = nullptr) const;
+	bool forwardMeeting(const Structures::tItemId &, const std::vector<Structures::tEmailAddressType> &, const std::string &, bool) const;
+	static void commentBody(TPROPVAL_ARRAY &, const std::string &);
+	std::vector<std::optional<bool>> delegateStates(const std::string &, const std::vector<std::string> &) const;
+	void setDelegate(const std::string &, const std::string &, std::optional<bool>) const;
 	void cancelRemovedAttendees(const std::string&, const Structures::sFolderSpec&, uint64_t, const TARRAY_SET&, bool) const;
 	void sendMeetingUpdate(const std::string&, const Structures::sFolderSpec&, uint64_t, const TARRAY_SET *, bool, uint32_t, bool) const;
 	static void setUnsendable(TPROPVAL_ARRAY &, proptag_t, const std::vector<TPROPVAL_ARRAY *> &);
