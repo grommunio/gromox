@@ -724,6 +724,8 @@ E(3652, "failed to mark the contact as having a picture");
 E(3655, "the exception of the series was not found");
 E(3656, "failed to write the attendees of an exception");
 E(3657, "out of memory writing the attendees of an exception");
+E(3658, "failed to read the delegates of the mailbox");
+E(3659, "failed to write the delegates of the mailbox");
 E(3660, "out of memory forwarding a meeting");
 E(3661, "failed to save the forwarded meeting");
 E(3680, "failed to reset the next occurrence of a recurring task");

@@ -10215,6 +10215,78 @@ void context::writeDelegateFlags(const std::string &dir,
 }
 
 /**
+ * Check whether users are delegates of a mailbox
+ *
+ * @dir:   Store of the delegator
+ * @users: Users to look up
+ *
+ * Returns one value per user, nothing for no delegate, else whether the
+ * delegate sees private items.
+ */
+std::vector<std::optional<bool>> context::delegateStates(const std::string &dir,
+    const std::vector<std::string> &users) const
+{
+	std::vector<std::optional<bool>> out(users.size());
+	static constexpr proptag_t fbTag[] = {PR_FREEBUSY_ENTRYIDS};
+	auto inboxProps = getFolderProps(dir, eid_t(1, PRIVATE_FID_INBOX), fbTag);
+	auto fbEids = inboxProps.get<const BINARY_ARRAY>(PR_FREEBUSY_ENTRYIDS);
+	std::optional<uint64_t> refMid;
+	if (fbEids != nullptr && fbEids->count > 1 && fbEids->pbin[1].cb > 0) try {
+		refMid = sMessageEntryId(fbEids->pbin[1].pv, fbEids->pbin[1].cb).messageId();
+	} catch (const mb_error &) {
+	}
+	auto mid = findDelegateMessage(dir, refMid);
+	if (!mid)
+		return out;
+	static constexpr std::array<proptag_t, 3> tags = {PR_SCHDINFO_DELEGATE_ENTRYIDS,
+		PR_SCHDINFO_DELEGATE_NAMES, PR_DELEGATE_FLAGS};
+	auto list = readDelegateList(getItemProps(dir, *mid, tags));
+	auto org = m_be.x500_org_name.c_str();
+	for (size_t i = 0; i < users.size(); ++i)
+		for (size_t k = 0; k < list.eids.size(); ++k) {
+			if (!delegate_eid_is(list.eids[k], org, users[i].c_str()))
+				continue;
+			out[i] = (list.flags[k] & DF_SHOWPRIVATE) != 0;
+			break;
+		}
+	return out;
+}
+
+/**
+ * Make a user a delegate (or no longer a delegate) of a mailbox
+ *
+ * @dir:         Store of the delegator
+ * @username:    Delegate
+ * @viewPrivate: Whether the delegate sees private items,
+ *               nothing to remove the delegate
+ *
+ * A delegate is listed in the LocalFreebusy message and may send on
+ * behalf of the mailbox. Folder rights are given separately.
+ */
+void context::setDelegate(const std::string &dir, const std::string &username,
+    std::optional<bool> viewPrivate) const
+{
+	std::vector<std::string> list;
+	if (!m_be.exmdb.read_delegates(dir.c_str(), 0, &list))
+		throw mb_error::InternalServerError(E3658);
+	auto it = std::find_if(list.begin(), list.end(), [&](const std::string &d) {
+	          	return strcasecmp(d.c_str(), username.c_str()) == 0;
+	          });
+	writeDelegateFlags(dir, username, viewPrivate, !viewPrivate);
+	if (viewPrivate.has_value() == (it != list.end()))
+		return;
+	if (viewPrivate)
+		list.emplace_back(username);
+	else
+		list.erase(it);
+	if (!m_be.exmdb.write_delegates(dir.c_str(), 0, list))
+		throw mb_error::InternalServerError(E3659);
+	mlog(LV_INFO, "[%s] %s %s delegate %s of mailbox %s", m_be.tag,
+		znul(m_actor), viewPrivate ? "added" : "removed",
+		username.c_str(), dir.c_str());
+}
+
+/**
  * @brief      Write permissions
  *
  * @param      dir     Store to write to
@@ -10233,6 +10305,24 @@ void context::writePermissions(const std::string &dir, uint64_t fid,
 		if (!exmdb.update_folder_permission(dir.c_str(), fid, false,
 		    static_cast<uint16_t>(memberCount), perms.data()))
 			throw mb_error::FolderSave(E3287);
+}
+
+/**
+ * Change one row of the permission table of a folder
+ *
+ * @dir: Store to write to
+ * @fid: Folder Id to set the permission on
+ * @row: ROW_ADD with the address of the member, ROW_MODIFY
+ *       or ROW_REMOVE with PR_MEMBER_ID
+ *
+ * A single call to the store: no other row is written, and a failure
+ * leaves the table as it was.
+ */
+void context::writePermission(const std::string &dir, uint64_t fid,
+    const PERMISSION_DATA &row) const
+{
+	if (!m_be.exmdb.update_folder_permission(dir.c_str(), fid, false, 1, &row))
+		throw mb_error::FolderSave(E3287);
 }
 
 /**

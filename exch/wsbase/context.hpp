@@ -194,6 +194,7 @@ class GX_EXPORT context {
 	bool writeDelegatePermissions(const std::string&, const std::string&, const Structures::tDelegatePermissions&) const;
 	void writeDelegateFlags(const std::string &, const std::string &, std::optional<bool>, bool) const;
 	void writePermissions(const std::string&, uint64_t, const std::vector<PERMISSION_DATA>&) const;
+	void writePermission(const std::string &, uint64_t, const PERMISSION_DATA &) const;
 
 	inline detail::ContextKey context_id() const { return m_ctx_id; }
 	inline const identity &auth_info() const { return m_auth_info; }
