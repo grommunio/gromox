@@ -9783,6 +9783,88 @@ template<typename T> static const T *currentValue(const sShape &shape,
 }
 
 /**
+ * Find the signal time of a series whose pattern is being written
+ *
+ * @dir:       Store directory
+ * @mid:       Message ID of the series
+ * @shape:     Shape with the pending writes
+ * @start:     New start of the series (UTC)
+ * @delta:     New reminder lead time in minutes
+ * @oldStart:  Stored start of the series (UTC), if any
+ * @oldDelta:  Stored reminder lead time in minutes
+ * @oldSignal: Stored signal time
+ * @now:       Current time
+ *
+ * The instances that lie ahead and are dismissed already stay so, by
+ * their place. Those that the stored signal has merely left behind in
+ * the past count for nothing: a series that is moved ahead signals at
+ * its first instance again. Returns the signal time of the next
+ * instance, 4501-01-01 if there is none, 0 if that is unknown.
+ */
+mapitime_t context::seriesSignalTime(const std::string &dir, uint64_t mid,
+    const sShape &shape, const mapitime_t *start, int32_t delta,
+    const mapitime_t *oldStart, int32_t oldDelta, mapitime_t oldSignal,
+    time_t now) const
+{
+	static constexpr size_t walk_cap = 65536;
+	auto recur = shape.writes(NtAppointmentRecur);
+	if (recur == nullptr)
+		return 0;
+	const proptag_t tags[] = {shape.tag(NtAppointmentRecur), PROP_TAG(PT_BINARY,
+		getNamedPropId(dir, NtAppointmentTimeZoneDefinitionRecur, true))};
+	auto props = getItemProps(dir, mid, tags);
+	auto oldtz = props.get<const BINARY>(tags[1]);
+	auto newtz = shape.writes(NtAppointmentTimeZoneDefinitionRecur);
+	sOccurrenceSeries was, s;
+	was.parse(props.get<const BINARY>(tags[0]), oldStart, oldtz);
+	s.parse(static_cast<const BINARY *>(recur->pvalue), start,
+		newtz != nullptr ? static_cast<const BINARY *>(newtz->pvalue) : oldtz);
+	if (!s.aprValid)
+		return 0;
+	/* The start need not be on the first day of the pattern */
+	for (auto p : {&was, &s})
+		if (p->tzOffset < std::chrono::hours(-14) ||
+		    p->tzOffset > std::chrono::hours(14))
+			p->tzOffset = {};
+	size_t visited = 0, held = 0;
+	if (was.aprValid)
+		walkOccurrenceDates(was.apr, [&](uint32_t date) {
+			if (++visited > walk_cap)
+				return true;
+			auto t = clock::to_time_t(was.occurrenceTimes(date).start);
+			if (t < now)
+				return false;
+			if (rop_util_unix_to_nttime(t - static_cast<time_t>(oldDelta) * 60) >=
+			    oldSignal)
+				return true;
+			++held;
+			return false;
+		});
+	if (visited > walk_cap)
+		return 0;
+	visited = 0;
+	std::optional<time_t> next;
+	walkOccurrenceDates(s.apr, [&](uint32_t date) {
+		if (++visited > walk_cap)
+			return true;
+		auto t = clock::to_time_t(s.occurrenceTimes(date).start);
+		if (t < now)
+			return false;
+		if (held > 0) {
+			--held;
+			return false;
+		}
+		next = t;
+		return true;
+	});
+	if (visited > walk_cap)
+		return 0;
+	if (!next)
+		return NTTIME_4501;
+	return rop_util_unix_to_nttime(*next - static_cast<time_t>(delta) * 60);
+}
+
+/**
  * @brief      Recompute the reminder signal time after an item change
  *
  * For appointments the reminder is due at the start time, otherwise at
@@ -9819,20 +9901,42 @@ void context::updateReminder(const std::string &dir, uint64_t mid, sShape &shape
 		/*
 		 * A series signals at the next instance, or at 4501-01-01
 		 * once no instance is left (see MS-OXORMDR v16 §3.1.4.6.2).
-		 * Keep it on that instance when only the delta changes.
+		 * Keep it on that instance when the delta changes.
 		 */
 		auto newDelta = shape.writes(NtReminderDelta);
 		auto oldDelta = props.get<const int32_t>(tagDelta);
+		auto newStart = shape.writes(NtCommonStart);
+		auto oldStart = props.get<const mapitime_t>(tagStart);
 		auto signal = props.get<const mapitime_t>(tagSignal);
-		if (newDelta == nullptr || oldDelta == nullptr ||
-		    signal == nullptr || *signal >= NTTIME_4501 ||
-		    shape.writes(NtCommonStart) ||
-		    shape.writes(NtReminderSignalTime))
+		if (signal == nullptr || shape.writes(NtReminderSignalTime))
 			return;
-		auto diff = static_cast<int64_t>(*oldDelta) -
-		            *static_cast<const int32_t *>(newDelta->pvalue);
+		if (newStart != nullptr && shape.writes(NtAppointmentRecur)) {
+			/*
+			 * The pattern moved or is a new one. The stored signal
+			 * is that of some later instance, so the distance of
+			 * the two starts says nothing about the new one.
+			 */
+			int32_t was = oldDelta != nullptr ? *oldDelta : 0;
+			auto next = seriesSignalTime(dir, mid, shape,
+			            static_cast<const uint64_t *>(newStart->pvalue),
+			            newDelta != nullptr ? *static_cast<const int32_t *>(
+			            newDelta->pvalue) : was, oldStart, was, *signal,
+			            time(nullptr));
+			if (next != 0 && next != *signal)
+				shape.write(NtReminderSignalTime, TAGGED_PROPVAL{
+					PT_SYSTIME, construct<uint64_t>(next)});
+			return;
+		}
+		if (*signal >= NTTIME_4501)
+			return;
+		int64_t diff = 0;
+		if (newDelta != nullptr && oldDelta != nullptr)
+			diff = (static_cast<mapitime_t>(*oldDelta) -
+			       *static_cast<const int32_t *>(newDelta->pvalue)) * RTIME_FACTOR;
+		if (diff == 0 || (diff < 0 && *signal < static_cast<mapitime_t>(-diff)))
+			return;
 		shape.write(NtReminderSignalTime, TAGGED_PROPVAL{PT_SYSTIME,
-			construct<mapitime_t>(*signal + diff * RTIME_FACTOR)});
+			construct<mapitime_t>(*signal + diff)});
 		return;
 	}
 	auto cls = props.get<const char>(PR_MESSAGE_CLASS);

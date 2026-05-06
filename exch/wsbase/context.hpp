@@ -190,6 +190,7 @@ class GX_EXPORT context {
 	bool setItemProps(const std::string &, const char *, uint64_t, const TPROPVAL_ARRAY &) const;
 	void stampInstance(const std::string &, uint64_t, uint32_t) const;
 	void updateReminder(const std::string &, uint64_t, Structures::sShape &) const;
+	mapitime_t seriesSignalTime(const std::string &, uint64_t, const Structures::sShape &, const mapitime_t *, int32_t, const mapitime_t *, int32_t, mapitime_t, time_t) const;
 	void validate(const std::string&, const Structures::sMessageEntryId&) const;
 	bool writeDelegatePermissions(const std::string&, const std::string&, const Structures::tDelegatePermissions&) const;
 	void writeDelegateFlags(const std::string &, const std::string &, std::optional<bool>, bool) const;
