@@ -44,7 +44,7 @@ struct GX_EXPORT attachment_data {
 
 struct GX_EXPORT find_query {
 	Structures::sFolderSpec folder;
-	/* 0, TABLE_FLAG_ASSOCIATED or TABLE_FLAG_CONVERSATIONMEMBERS */
+	/* Flags of load_content_table, 0 for the normal items of the folder */
 	uint8_t table_flags = 0;
 	res_builder restriction = nullptr;
 	sort_builder sort = nullptr;
@@ -52,15 +52,28 @@ struct GX_EXPORT find_query {
 	/* Start 0 or the maximum end leave that side open */
 	std::optional<std::pair<time_t, time_t>> calendar_view;
 	/*
+	 * Also leave out what ends at the start of the window, see
+	 * tCalendarView::window. With a paging view, only the expansion of
+	 * a series follows it.
+	 */
+	bool view_strict = false;
+	/*
 	 * With calendar_view, both members count occurrences. Otherwise, they
 	 * count table rows.
 	 */
 	uint32_t offset = 0, limit = 0;
+	/*
+	 * Budget for the body texts of a page, 0 for none. The page ends
+	 * with the item that passes it, so it holds one item at least.
+	 */
+	uint64_t max_bytes = 0;
 };
 
 struct GX_EXPORT find_result {
 	std::vector<Structures::sItem> items;
 	uint32_t total = 0;
+	/* What the page used up of the list, in the unit of the offset */
+	uint32_t rows = 0;
 	bool last = true;
 };
 
@@ -146,6 +159,8 @@ struct GX_EXPORT update_opts {
 struct GX_EXPORT sync_extra {
 	bool fai = false, reported = false;
 	std::vector<bool> updated;
+	/* Budget for the body texts of the changed items, see find_query */
+	uint64_t max_bytes = 0;
 };
 
 /*

@@ -1595,20 +1595,61 @@ folder_result find_folders(const context &ctx, const folder_query &q,
 }
 
 /**
- * @brief      Reload binary row values that exmdb clamped to 510 bytes
+ * Check whether exmdb may have cut a text of a table row
  *
- * @param      ctx    Request context
- * @param      dir    Store directory
- * @param      props  Table row
+ * @text: UTF-8 text of the row
+ *
+ * A content table hands out the first 255 characters of a text.
+ * Returns true if the text has 255 characters or more.
  */
-static void unclamp_binaries(const context &ctx, const std::string &dir,
-    TPROPVAL_ARRAY &props)
+static bool text_clamped(const char *text)
+{
+	size_t chars = 0;
+	for (; text != nullptr && *text != '\0'; ++text)
+		if ((static_cast<unsigned char>(*text) & 0xC0) != 0x80 &&
+		    ++chars >= 255)
+			return true;
+	return false;
+}
+
+/**
+ * Compute the size of the body texts and MIME content of an item. They are
+ * what makes a page of items large.
+ */
+static size_t item_bytes(const sItem &item)
+{
+	return std::visit([](const tItem &i) {
+		return (i.Body ? i.Body->size() : 0) +
+		       (i.UniqueBody ? i.UniqueBody->size() : 0) +
+		       (i.TextBody ? i.TextBody->size() : 0) +
+		       (i.MimeContent ? i.MimeContent->size() : 0);
+	}, item);
+}
+
+/**
+ * Reload row values that exmdb clamped
+ *
+ * @ctx:   Request context
+ * @dir:   Store directory
+ * @props: Table row
+ * @keep:  Tag of a text to leave clamped, or 0
+ *
+ * A content table cuts a binary value to 510 bytes and a text to 255
+ * characters. Values of that size are read again from the item.
+ */
+static void unclamp_row(const context &ctx, const std::string &dir,
+    TPROPVAL_ARRAY &props, proptag_t keep)
 {
 	std::vector<proptag_t> tags;
-	for (const auto &pv : props)
-		if (PROP_TYPE(pv.proptag) == PT_BINARY &&
-		    static_cast<const BINARY *>(pv.pvalue)->cb == 510)
+	for (const auto &pv : props) {
+		if (pv.pvalue == nullptr || pv.proptag == keep)
+			continue;
+		if (PROP_TYPE(pv.proptag) == PT_BINARY ?
+		    static_cast<const BINARY *>(pv.pvalue)->cb == 510 :
+		    PROP_TYPE(pv.proptag) == PT_UNICODE &&
+		    text_clamped(static_cast<const char *>(pv.pvalue)))
 			tags.emplace_back(pv.proptag);
+	}
 	if (tags.empty())
 		return;
 	auto eid = props.get<const BINARY>(PR_ENTRYID);
@@ -1618,6 +1659,197 @@ static void unclamp_binaries(const context &ctx, const std::string &dir,
 	for (const auto &pv : ctx.getItemProps(dir, meid.messageId(), tags))
 		if (auto tp = props.find(pv.proptag))
 			tp->pvalue = pv.pvalue;
+}
+
+namespace {
+
+/* One single appointment or one occurrence of a calendar view */
+struct view_key {
+	mapitime_t start{}; /* View ordered by time */
+	uint32_t row = 0; /* Index of the table row */
+	uint32_t basedate = 0; /* Of an occurrence */
+	bool occurrence = false;
+
+	auto operator<=>(const view_key &o) const { return start <=> o.start; }
+};
+
+}
+
+static constexpr size_t max_view_keys = 1U << 20;
+
+/**
+ * For the budget of a page, compute what the texts and binaries of a row take
+ * in an item made of that row. The value is known before the item is built,
+ * and will never be 0.
+ */
+static size_t row_weight(const TPROPVAL_ARRAY &props)
+{
+	size_t n = 1;
+	for (const auto &pv : props) {
+		if (pv.pvalue == nullptr)
+			continue;
+		switch (PROP_TYPE(pv.proptag)) {
+		case PT_UNICODE:
+		case PT_STRING8:
+			n += strlen(static_cast<const char *>(pv.pvalue));
+			break;
+		case PT_BINARY:
+			n += static_cast<const BINARY *>(pv.pvalue)->cb;
+			break;
+		}
+	}
+	return n;
+}
+
+/**
+ * Build the page of a calendar view
+ *
+ * @ctx:      Request context
+ * @q:        Query
+ * @shape:    Requested item shape
+ * @dir:      Store directory
+ * @rows:     Table rows, with the values as clamped by exmdb
+ * @recurTag: Tag of PidLidAppointmentRecur
+ * @startTag: Tag of PidLidAppointmentStartWhole
+ * @rowPaged: The offset of the query was applied to the rows
+ * @out:      Result
+ *
+ * A recurring master is reported as its occurrences, and every occurrence
+ * is a copy of its master, body included. So the rows are expanded to keys
+ * first, and items are built for nothing but the keys of the page.
+ */
+static void calendar_view_page(const context &ctx, const find_query &q,
+    sShape &shape, const std::string &dir,
+    const std::vector<TPROPVAL_ARRAY *> &rows, proptag_t recurTag,
+    proptag_t startTag, bool rowPaged, find_result &out)
+{
+	auto skipped = [&](const std::exception &err) {
+		/*
+		 * An unreadable appointment, e.g. a
+		 * PidLidAppointmentRecur blob that cannot be parsed,
+		 * must not take down the response for the whole folder.
+		 */
+		mlog(LV_WARN, "%s: skipped an item in %s: %s",
+		     ctx.be().tag, dir.c_str(), err.what());
+	};
+	std::vector<view_key> keys;
+	for (uint32_t r = 0; r < rows.size(); ++r) {
+		if (keys.size() >= max_view_keys) {
+			mlog(LV_WARN, "%s: calendar view of %s cut after %zu items",
+			     ctx.be().tag, dir.c_str(), max_view_keys);
+			keys.resize(max_view_keys);
+			break;
+		}
+		const TPROPVAL_ARRAY &props = *rows[r];
+		auto recur = props.get<const BINARY>(recurTag);
+		auto eid   = props.get<const BINARY>(PR_ENTRYID);
+		if (recur == nullptr || recur->cb == 0 || eid == nullptr) {
+			auto start = props.get<const uint64_t>(startTag);
+			keys.emplace_back(start != nullptr ? *start : 0, r, 0, false);
+			continue;
+		}
+		try {
+			/* This is a recurring master. Report its occurrences, not the series. */
+			sMessageEntryId meid(eid->pc, eid->cb);
+			shape.clean();
+			shape.properties(props);
+			for (const auto &[date, start] : ctx.occurrenceStarts(dir,
+			     meid.messageId(), q.calendar_view->first,
+			     q.calendar_view->second, shape, q.view_strict))
+				keys.emplace_back(start, r, date, true);
+		} catch (const DispatchError &err) {
+			skipped(err);
+		} catch (const InputError &err) {
+			skipped(err);
+		}
+	}
+
+	size_t total = keys.size();
+	/* Occurrences are produced per series, so order by start. */
+	std::stable_sort(keys.begin(), keys.end());
+	size_t skip = rowPaged ? 0 : std::min<size_t>(q.offset, total);
+	keys.erase(keys.begin(), keys.begin() + skip);
+	if (q.limit != 0 && keys.size() > q.limit)
+		keys.resize(q.limit);
+
+	/* Full values for the rows of the page, as far as the budget goes */
+	std::vector<size_t> weight(rows.size());
+	uint64_t bytes = 0;
+	size_t count = 0;
+	while (count < keys.size()) {
+		auto r = keys[count++].row;
+		if (weight[r] == 0) {
+			TPROPVAL_ARRAY &props = *rows[r];
+			shape.clean();
+			shape.properties(props);
+			/* The preview is shorter than the text of a row */
+			bool cutBody = (shape.special & (sShape::Preview |
+			               sShape::TextBody)) == sShape::Preview &&
+			               !shape.requested(PR_BODY, sShape::FL_FIELD |
+			               sShape::FL_EXT);
+			unclamp_row(ctx, dir, props, cutBody ? PR_BODY : 0);
+			weight[r] = row_weight(props);
+		}
+		bytes += weight[r];
+		/* The page ends with the item that passes the budget */
+		if (q.max_bytes != 0 && bytes >= q.max_bytes)
+			break;
+	}
+	keys.resize(count);
+
+	/* Row by row, because the shape holds the state of one series */
+	std::vector<size_t> order(keys.size());
+	for (size_t i = 0; i < order.size(); ++i)
+		order[i] = i;
+	std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+		return keys[a].row < keys[b].row;
+	});
+	std::vector<std::optional<sItem>> page(keys.size());
+	for (size_t i = 0, j = 0; i < order.size(); i = j) {
+		auto r = keys[order[i]].row;
+		for (j = i; j < order.size() && keys[order[j]].row == r; )
+			++j;
+		const TPROPVAL_ARRAY &props = *rows[r];
+		shape.clean();
+		shape.properties(props);
+		try {
+			if (keys[order[i]].occurrence) {
+				auto eid = props.get<const BINARY>(PR_ENTRYID);
+				sMessageEntryId meid(eid->pc, eid->cb);
+				std::vector<uint32_t> dates;
+				for (size_t k = i; k < j; ++k)
+					dates.emplace_back(keys[order[k]].basedate);
+				auto occ = ctx.loadOccurrences(dir, meid.folderId(),
+				           meid.messageId(), dates, shape);
+				for (size_t k = 0; k < occ.size() && i + k < j; ++k)
+					page[order[i+k]].emplace(std::move(occ[k]));
+				continue;
+			}
+			sItem child = tItem::create(shape);
+			const auto &iid = std::visit([](auto &&it) STATIC_IN_CXX23 -> std::optional<tItemId> & {
+			                  	return it.ItemId;
+			                  }, child);
+			if (shape.specials() && iid) {
+				sMessageEntryId meid(iid->Id.data(), iid->Id.size());
+				std::visit([&](auto &it) {
+					ctx.loadSpecial(dir, meid.folderId(),
+						meid.messageId(), it, shape.specials());
+				}, child);
+			}
+			page[order[i]].emplace(std::move(child));
+		} catch (const DispatchError &err) {
+			skipped(err);
+		} catch (const InputError &err) {
+			skipped(err);
+		}
+	}
+	out.items.reserve(page.size());
+	for (auto &item : page)
+		if (item)
+			out.items.emplace_back(std::move(*item));
+	out.total = total;
+	out.rows  = keys.size();
+	out.last  = skip + keys.size() >= total;
 }
 
 /**
@@ -1674,7 +1906,7 @@ find_result find_items(const context &ctx, const find_query &q,
 		if (viewEnd < std::numeric_limits<time_t>::max())
 			end = sTimePoint::fromNT(rop_util_unix_to_nttime(viewEnd));
 		res = tRestriction::all(res, tCalendarView::window(start ? &*start : nullptr,
-		      end ? &*end : nullptr, getId));
+		      end ? &*end : nullptr, getId, q.view_strict));
 	}
 	auto sort = q.sort != nullptr ? q.sort(q.arg, getId) : nullptr;
 
@@ -1758,28 +1990,33 @@ find_result find_items(const context &ctx, const find_query &q,
 	rows.insert(rows.end(), privRows.pparray, privRows.pparray + privRows.count);
 
 	auto &items = out.items;
+	if (calView) {
+		calendar_view_page(ctx, q, shape, dir, rows, recurTag, startTag,
+			paging != nullptr, out);
+		if (paging != nullptr)
+			paging->update(*attr, results, rowCount);
+		return out;
+	}
 	items.reserve(results);
-	/* This is a calendar view. Items are keyed by start, to be ordered later. */
-	std::vector<std::pair<mapitime_t, sItem>> calItems;
+	uint64_t bytes = 0;
+	uint32_t seen = 0;
 	for (auto row : rows) {
+		/* The budget is spent, the other rows wait for the next page */
+		if (q.max_bytes != 0 && bytes >= q.max_bytes) {
+			results = seen;
+			break;
+		}
+		++seen;
 		TPROPVAL_ARRAY &props = *row;
-		unclamp_binaries(ctx, dir, props);
 		shape.clean();
 		shape.properties(props);
-		const BINARY *recur = recurTag != 0 ? props.get<const BINARY>(recurTag)   : nullptr;
-		const BINARY *eid   = recurTag != 0 ? props.get<const BINARY>(PR_ENTRYID) : nullptr;
-
+		/* The preview is shorter than the text of a row */
+		bool cutBody = (shape.special & (sShape::Preview |
+		               sShape::TextBody)) == sShape::Preview &&
+		               !shape.requested(PR_BODY, sShape::FL_FIELD |
+		               sShape::FL_EXT);
+		unclamp_row(ctx, dir, props, cutBody ? PR_BODY : 0);
 		try {
-			if (recur != nullptr && recur->cb > 0 && eid != nullptr) {
-				/* This is a recurring master. Report its occurrences, not the series. */
-				sMessageEntryId meid(eid->pc, eid->cb);
-				for (auto &occ : ctx.expandOccurrences(dir, meid.folderId(),
-				     meid.messageId(), viewStart, viewEnd, shape)) {
-					auto &start = std::get<tCalendarItem>(occ).Start;
-					calItems.emplace_back(start ? start->toNT() : 0, std::move(occ));
-				}
-				continue;
-			}
 			sItem child = tItem::create(shape);
 			const auto &iid = std::visit([](auto &&i) STATIC_IN_CXX23 -> std::optional<tItemId> & {
 			                  	return i.ItemId;
@@ -1790,45 +2027,26 @@ find_result find_items(const context &ctx, const find_query &q,
 					ctx.loadSpecial(dir, meid.folderId(), meid.messageId(), i, shape.specials());
 				}, child);
 			}
-			if (calView) {
-				auto start = props.get<const uint64_t>(startTag);
-				calItems.emplace_back(start != nullptr ? *start : 0, std::move(child));
-			} else {
-				items.emplace_back(std::move(child));
-			}
+			bytes += item_bytes(child);
+			items.emplace_back(std::move(child));
 		} catch (const DispatchError &err) {
 			/*
 			 * An unreadable appointment, e.g. a
 			 * PidLidAppointmentRecur blob that cannot be parsed,
 			 * must not take down the response for the whole folder.
 			 */
-			mlog(LV_WARN, "%s: FindItem skipped an item in %s: %s",
+			mlog(LV_WARN, "%s: skipped an item in %s: %s",
 			     ctx.be().tag, dir.c_str(), err.what());
 		} catch (const InputError &err) {
-			mlog(LV_WARN, "%s: FindItem skipped an item in %s: %s",
+			mlog(LV_WARN, "%s: skipped an item in %s: %s",
 			     ctx.be().tag, dir.c_str(), err.what());
 		}
 	}
 	if (paging != nullptr)
 		paging->update(*attr, results, rowCount);
-	if (!calView) {
-		out.last  = results + offset >= rowCount;
-		out.total = rowCount;
-		return out;
-	}
-
-	size_t total = calItems.size();
-	/* Occurrences are produced per series, so order by start. */
-	std::stable_sort(calItems.begin(), calItems.end(),
-		[](const auto &a, const auto &b) { return a.first < b.first; });
-	size_t skip = paging != nullptr ? 0 : std::min<size_t>(q.offset, total);
-	calItems.erase(calItems.begin(), calItems.begin() + skip);
-	if (q.limit != 0 && calItems.size() > q.limit)
-		calItems.erase(calItems.begin() + q.limit, calItems.end());
-	for (auto &ci : calItems)
-		items.emplace_back(std::move(ci.second));
-	out.last  = skip + items.size() >= total;
-	out.total = total;
+	out.last  = results + offset >= rowCount;
+	out.total = rowCount;
+	out.rows  = results;
 	return out;
 }
 
@@ -3037,12 +3255,20 @@ sync_page sync_items(const context &ctx, const sFolderSpec &spec,
 	if (chg_mids.size() > maxItems)
 		chg_mids.resize(maxItems);
 	maxItems -= chg_mids.size();
+	uint64_t maxBytes = extra != nullptr ? extra->max_bytes : 0, bytes = 0;
 	for (auto mid : chg_mids) {
+		/* The other changes stay unseen and come with the next page */
+		if (maxBytes != 0 && bytes >= maxBytes) {
+			clipped = true;
+			maxItems = 0;
+			break;
+		}
 		auto changeNum = ctx.getItemProp<const uint64_t>(dir, mid, PidTagChangeNumber);
 		if (!changeNum)
 			continue;
 		try {
 			page.changed.emplace_back(ctx.loadItem(dir, folder.folderId, mid, shape));
+			bytes += item_bytes(page.changed.back());
 			if (extra != nullptr)
 				extra->updated.push_back(ct_contains(updated_mids, mid));
 		} catch (const std::exception &e) {
@@ -3052,19 +3278,24 @@ sync_page sync_items(const context &ctx, const sFolderSpec &spec,
 		if (!syncState.given.append(mid) || !syncState.seen.append(*changeNum))
 			throw DispatchError(E3065);
 	}
-	uint32_t readSynced = syncState.readOffset;
-	uint32_t skip = std::min(static_cast<size_t>(syncState.readOffset), std::min(read_mids.size(), static_cast<size_t>(UINT32_MAX)));
-	read_mids.resize(std::min(read_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
-	maxItems -= read_mids.size() - skip;
-	clipped = clipped || read_mids.size() - skip > maxItems;
-	for (auto mid : read_mids)
-		page.read.emplace_back(templId.messageId(mid), true);
-	readSynced += read_mids.size() - skip;
-	skip = std::min(unread_mids.size(), syncState.readOffset - read_mids.size() + skip);
-	unread_mids.resize(std::min(unread_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
-	clipped = clipped || unread_mids.size() - skip > maxItems;
-	for (auto mid : unread_mids)
-		page.read.emplace_back(templId.messageId(mid), false);
+	/*
+	 * The read states have no change number of their own to advance, so
+	 * readOffset counts those that earlier pages delivered: first the
+	 * read ones, then the unread ones. A page carries the next ones only.
+	 */
+	size_t readSkip = std::min<size_t>(syncState.readOffset, read_mids.size());
+	size_t unreadSkip = std::min<size_t>(syncState.readOffset - readSkip,
+	                    unread_mids.size());
+	size_t readTake = std::min<size_t>(read_mids.size() - readSkip, maxItems);
+	clipped = clipped || read_mids.size() - readSkip > readTake;
+	maxItems -= readTake;
+	for (size_t i = readSkip; i < readSkip + readTake; ++i)
+		page.read.emplace_back(templId.messageId(read_mids[i]), true);
+	size_t unreadTake = std::min<size_t>(unread_mids.size() - unreadSkip, maxItems);
+	clipped = clipped || unread_mids.size() - unreadSkip > unreadTake;
+	maxItems -= unreadTake;
+	for (size_t i = unreadSkip; i < unreadSkip + unreadTake; ++i)
+		page.read.emplace_back(templId.messageId(unread_mids[i]), false);
 	if (!clipped) {
 		syncState.seen.clear();
 		syncState.seen_fai.clear();
@@ -3079,7 +3310,7 @@ sync_page sync_items(const context &ctx, const sFolderSpec &spec,
 			throw DispatchError(E3448);
 		syncState.readOffset = 0;
 	} else {
-		syncState.readOffset = readSynced + unread_mids.size() - skip;
+		syncState.readOffset = readSkip + readTake + unreadSkip + unreadTake;
 	}
 	page.last = !clipped;
 	return page;
