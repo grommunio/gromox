@@ -9504,13 +9504,77 @@ static std::string smart_body(const tBody &nb, const MESSAGE_CONTENT &ref,
 }
 
 /**
+ * Copy the inline images a quoted HTML body refers to
+ *
+ * @ref:     Referenced message
+ * @html:    Body of the response, UTF-8
+ * @content: Content of the response
+ *
+ * The quote keeps the cid: references of the referenced message, so the
+ * response needs those attachments. Regular files stay behind, and so
+ * does everything when the request brought attachments of its own.
+ */
+static void smart_inline(const message_content &ref, const std::string &html,
+    message_content &content)
+{
+	auto atts = ref.children.pattachments;
+	if (atts == nullptr || atts->count == 0 ||
+	    (content.children.pattachments != nullptr &&
+	    content.children.pattachments->count > 0))
+		return;
+	attachment_list *list = nullptr;
+	auto cleanup = HX::make_scope_exit([&] {
+		if (list != nullptr)
+			attachment_list_free(list);
+	});
+	for (const auto &at : *atts) {
+		auto cid = at.proplist.get<const char>(PR_ATTACH_CONTENT_ID);
+		if (cid == nullptr)
+			cid = at.proplist.get<const char>(PR_ATTACH_CONTENT_ID_A);
+
+		auto hidden = at.proplist.get<const uint8_t>(PR_ATTACHMENT_HIDDEN);
+		auto flags = at.proplist.get<const uint32_t>(PR_ATTACH_FLAGS);
+		if (cid == nullptr || *cid == '\0' || at.pembedded != nullptr ||
+		    !((hidden != nullptr && *hidden != 0) ||
+		    (flags != nullptr && *flags & ATT_MHTML_REF)))
+			continue;
+
+		/* The reference ends where the attribute or the URL does */
+		auto ref_url = std::string("cid:") + cid;
+		bool used = false;
+		for (auto pos = html.find(ref_url); !used && pos != html.npos;
+		     pos = html.find(ref_url, pos + 1)) {
+			auto next = pos + ref_url.size();
+			used = next >= html.size() ||
+			       strchr("\"'>) \t\r\n", html[next]) != nullptr;
+		}
+		if (!used)
+			continue;
+		if (list == nullptr && (list = attachment_list_init()) == nullptr)
+			throw mb_error::NotEnoughMemory(E3518);
+		auto dup = at.dup();
+		if (dup == nullptr)
+			throw mb_error::NotEnoughMemory(E3518);
+		if (!list->append_internal(dup)) {
+			attachment_content_free(dup);
+			throw mb_error::NotEnoughMemory(E3518);
+		}
+	}
+	if (list == nullptr)
+		return;
+	content.set_attachments_internal(list);
+	list = nullptr;
+}
+
+/**
  * @brief      Complete a reply or forward from the item it refers to
  *
  * Exchange addresses a reply to the Reply-To or the sender of the
  * referenced item, and a reply to all additionally to its To and Cc
  * recipients, leaving out the mailbox owner. Recipients given in the
  * request are added to those. NewBodyContent is put above the quoted
- * referenced message, and a forward carries its attachments.
+ * referenced message, and a forward carries its attachments. A reply
+ * carries the inline images that the quoted HTML refers to.
  *
  * @param      refId    Item replied to or forwarded
  * @param      type     Kind of response
@@ -9550,6 +9614,21 @@ void context::smartResponse(const tItemId &refId, smart_type type,
 		shape.write(TAGGED_PROPVAL{PR_CONVERSATION_TOPIC,
 			cpystr(ct != nullptr ? ct : topic)});
 	}
+	/*
+	 * A child of the index keeps the response in the conversation of
+	 * the referenced item: the store takes the conversation id from the
+	 * index, and the Thread-Index of the mail is made from it.
+	 */
+	std::string cvidx;
+	if (!shape.writes(PR_CONVERSATION_INDEX) &&
+	    cvidx_child(props.get<const BINARY>(PR_CONVERSATION_INDEX),
+	    rop_util_current_nttime(), cvidx)) {
+		auto data = alloc<char>(cvidx.size());
+		memcpy(data, cvidx.data(), cvidx.size());
+		shape.write(TAGGED_PROPVAL{PR_CONVERSATION_INDEX,
+			construct<BINARY>(BINARY{
+			static_cast<uint32_t>(cvidx.size()), {data}})});
+	}
 	if (newBody && !shape.writes(PR_BODY) && !shape.writes(PR_HTML)) {
 		auto body = smart_body(*newBody, *ref, culture());
 		if (newBody->BodyType == Enum::HTML) {
@@ -9557,6 +9636,8 @@ void context::smartResponse(const tItemId &refId, smart_type type,
 				throw InputError(E3256);
 			shape.write(TAGGED_PROPVAL{PR_HTML, construct<BINARY>(BINARY{
 				static_cast<uint32_t>(body.size()), {cpystr(body)}})});
+			if (type != smart_type::forward)
+				smart_inline(*ref, body, *content);
 		} else {
 			shape.write(TAGGED_PROPVAL{PR_BODY, cpystr(body)});
 		}
