@@ -721,6 +721,8 @@ E(3649, "failed to list the folders to search");
 E(3650, "MaxPreviewLength must not be negative");
 inline std::string E3651(const char *m) { return fmt::format("E-3651: invalid query string: {}", m); }
 E(3652, "failed to mark the contact as having a picture");
+E(3653, "failed to read the delete state of the item");
+E(3654, "the item was deleted");
 E(3655, "the exception of the series was not found");
 E(3656, "failed to write the attendees of an exception");
 E(3657, "out of memory writing the attendees of an exception");

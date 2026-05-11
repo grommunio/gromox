@@ -31,12 +31,15 @@ struct GX_EXPORT identity {
  * Request settings of a context
  * @defer_send: SendItem leaves a message with a later send time to the store
  * @exception_attendees: An exception of a series has attendees of its own
+ * @live_only: validate() takes a soft-deleted message as absent
+ * @body_text: A new HTML body is also stored as text
  */
 struct GX_EXPORT context_opts {
 	std::string culture; ///< Language for server text, empty for the language of the user
 	std::optional<Structures::sRecurrenceFrame> recurrence_frame; ///< Time zone of recurrences the caller passes
 	std::optional<Structures::tSerializableTimeZone> tz_context; ///< Time zone the caller asks for
 	bool defer_send = false, exception_attendees = false;
+	bool live_only = false, body_text = false;
 };
 
 /**
@@ -48,6 +51,8 @@ struct GX_EXPORT context_opts {
  * @m_tz_context:  Time zone the request asks for
  * @m_defer_send:  Whether SendItem may defer
  * @m_exception_attendees: Whether exceptions have attendees of their own
+ * @m_live_only:   Whether validate refuses soft-deleted messages
+ * @m_body_text:   Whether a new HTML body is also stored as text
  */
 class GX_EXPORT context {
 	public:
@@ -301,6 +306,7 @@ class GX_EXPORT context {
 	std::string m_culture; ///< Language the request asks for, or empty
 	std::optional<Structures::tSerializableTimeZone> m_tz_context;
 	bool m_defer_send = false, m_exception_attendees = false;
+	bool m_live_only = false, m_body_text = false;
 	mutable std::unordered_map<std::string, bool> m_seesPrivateItems; ///< Whether the user sees private items, per store
 };
 

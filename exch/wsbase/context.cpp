@@ -865,7 +865,8 @@ context::context(detail::ContextKey id, const identity &who, const backend &b,
 	m_culture(std::move(opts.culture)),
 	m_tz_context(std::move(opts.tz_context)),
 	m_defer_send(opts.defer_send),
-	m_exception_attendees(opts.exception_attendees)
+	m_exception_attendees(opts.exception_attendees),
+	m_live_only(opts.live_only), m_body_text(opts.body_text)
 {}
 
 /**
@@ -9186,6 +9187,8 @@ void context::toContent(const std::string &dir, tItem &item, sShape &shape,
 				throw InputError(E3256);
 			auto html = construct<BINARY>(BINARY{static_cast<uint32_t>(bodylen), {deconst(body)}});
 			shape.write(TAGGED_PROPVAL{PR_HTML, html});
+			if (m_body_text)
+				putBodyText({body, bodylen}, shape);
 		}
 		shape.write(TAGGED_PROPVAL{PR_INTERNET_CPID, construct<uint32_t>(CP_UTF8)});
 	}
@@ -9636,6 +9639,8 @@ void context::smartResponse(const tItemId &refId, smart_type type,
 				throw InputError(E3256);
 			shape.write(TAGGED_PROPVAL{PR_HTML, construct<BINARY>(BINARY{
 				static_cast<uint32_t>(body.size()), {cpystr(body)}})});
+			if (m_body_text)
+				putBodyText(body, shape);
 			if (type != smart_type::forward)
 				smart_inline(*ref, body, *content);
 		} else {
@@ -10529,6 +10534,14 @@ void context::validate(const std::string &dir, const sMessageEntryId &meid) cons
 		throw mb_error::ItemNotFound(E3187);
 	if (*parentFid != meid.folderId())
 		throw mb_error::InvalidId(E3188);
+	if (!m_live_only)
+		return;
+	/* The store keeps a soft-deleted message and still reads it */
+	BOOL gone = false;
+	if (!m_be.exmdb.is_msg_deleted(dir.c_str(), meid.messageId(), &gone))
+		throw DispatchError(E3653);
+	if (gone)
+		throw mb_error::ItemNotFound(E3654);
 }
 
 /**
