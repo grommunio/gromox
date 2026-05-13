@@ -139,7 +139,7 @@ class GX_EXPORT context {
 	void loadSpecial(const std::string&, uint64_t, uint64_t, Structures::tMeetingRequestMessage &, uint64_t) const;
 	void loadSpecial(const std::string&, uint64_t, uint64_t, Structures::tCalendarItem&, uint64_t) const;
 	binary_ptr mkPCL(const XID &, PCL = {}) const;
-	uint64_t moveCopyFolder(const std::string&, const Structures::sFolderSpec&, uint64_t, uint32_t, bool) const;
+	uint64_t moveCopyFolder(const std::string &, const Structures::sFolderSpec &, uint64_t, uint32_t, bool, const char *newName = nullptr) const;
 	uint64_t moveCopyItem(const std::string&, const Structures::sMessageEntryId&, uint64_t, bool) const;
 	void normalize(Structures::tEmailAddressType&) const;
 	void notifyReadReceipt(const std::string&, uint64_t) const;

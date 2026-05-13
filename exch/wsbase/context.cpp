@@ -6015,12 +6015,13 @@ binary_ptr context::mkPCL(const XID &xid, PCL pcl) const
  * @param      newParent   Id of the target folder
  * @param      accountId   Account ID of the executing user
  * @param      copy        Whether to copy the folder (instead of moving)
+ * @param      newName     Name at the target, nullptr to keep the name
  *
  * @return     ID of the new folder if copied
  */
 uint64_t context::moveCopyFolder(const std::string &dir,
     const sFolderSpec &folder, uint64_t newParent, uint32_t accountId,
-    bool copy) const
+    bool copy, const char *newName) const
 {
 	static constexpr proptag_t tagIds[] = {PidTagParentFolderId, PR_DISPLAY_NAME};
 	TPROPVAL_ARRAY props;
@@ -6031,6 +6032,8 @@ uint64_t context::moveCopyFolder(const std::string &dir,
 	auto folderName = props.get<const char>(PR_DISPLAY_NAME);
 	if (!parentFid || !folderName)
 		throw DispatchError(E3160);
+	if (newName != nullptr)
+		folderName = newName;
 	sFolderSpec parentFolder = folder;
 	parentFolder.folderId = *parentFid;
 	if (!(permissions(dir, folder.folderId) & frightsDeleteAny) ||

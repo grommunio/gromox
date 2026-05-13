@@ -3577,10 +3577,30 @@ sFolder update_folder(const context &ctx, const sFolderSpec &folder,
 	bool permission_change = upd.permissionSet || upd.calendarPermissionSet;
 	TPROPVAL_ARRAY props = shape.write();
 	PROPTAG_ARRAY tagsRm = shape.remove();
+	/*
+	 * The store leaves out a name that a folder beside this one has and
+	 * writes the rest. Refuse it before anything is written.
+	 */
+	static constexpr proptag_t parentTag[] = {PidTagParentFolderId};
+	auto name = props.get<const char>(PR_DISPLAY_NAME);
+	auto parent = name == nullptr ? nullptr : ctx.getFolderProps(dir,
+	              folder.folderId, parentTag).get<const uint64_t>(
+	              PidTagParentFolderId);
+	if (parent != nullptr) {
+		uint64_t other = 0;
+		if (!ctx.be().exmdb.get_folder_by_name(dir.c_str(), *parent,
+		    name, &other))
+			throw mb_error::FolderSave(E3697);
+		if (other != 0 && other != folder.folderId)
+			throw mb_error::FolderExists(E3696);
+	}
 	PROBLEM_ARRAY problems;
 	if (!ctx.be().exmdb.set_folder_properties(dir.c_str(), CP_ACP,
 	    folder.folderId, &props, &problems))
 		throw mb_error::FolderSave(E3175);
+	for (const auto &p : problems)
+		if (p.err == ecDuplicateName)
+			throw mb_error::FolderExists(E3696);
 	if (!ctx.be().exmdb.remove_folder_properties(dir.c_str(),
 	    folder.folderId, tagsRm))
 		throw mb_error::FolderSave(E3176);

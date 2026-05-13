@@ -734,6 +734,8 @@ E(3680, "failed to reset the next occurrence of a recurring task");
 E(3681, "failed to write the next occurrence of a recurring task");
 E(3682, "failed to mark the completed occurrence of a recurring task");
 E(3695, "the occurrence would cross or overlap the one beside it");
+E(3696, "a folder with this name exists");
+E(3697, "failed to look up the folder name");
 
 #undef E
 }
