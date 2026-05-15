@@ -3153,7 +3153,7 @@ tFreeBusyView::tFreeBusyView(const char *username, const char *dir,
 		FreeBusyViewType = requested;
 	if (options.merged())
 		MergedFreeBusy = fb_merged_view(fb_data, start_time, end_time,
-		                 options.interval() * 60);
+		                 options.interval() * 60, options.elsewhere_digit);
 
 	/* Exchange omits an empty CalendarEventArray, and clients rely on it */
 	if (fb_data.empty() || !has_calendar_events(FreeBusyViewType))
@@ -3838,7 +3838,8 @@ void tEmailAddressType::mkRecipient(TPROPVAL_ARRAY* rcpt, uint32_t type) const
 			throw mb_error::NotEnoughMemory(E3291);
 		return;
 	}
-	auto displayname = Name ? Name->c_str() : EmailAddress->c_str();
+	/* An empty name counts as none, as in the MIME import */
+	auto displayname = !blank(Name) ? Name->c_str() : EmailAddress->c_str();
 	if (rcpt->set(PR_DISPLAY_NAME, displayname) == ecServerOOM ||
 	    rcpt->set(PR_TRANSMITABLE_DISPLAY_NAME, displayname) == ecServerOOM ||
 	    rcpt->set(PR_ADDRTYPE, RoutingType ? RoutingType->c_str() : "SMTP") == ecServerOOM ||
@@ -4880,6 +4881,7 @@ void tItem::update(const sShape& shape)
 	const uint32_t* v32;
 	const TAGGED_PROPVAL* prop;
 	const char *str;
+	Redacted = shape.redacted();
 	fromProp(shape.get(PR_ASSOCIATED), IsAssociated);
 	if (auto body = mkBody(shape, sShape::FL_FIELD))
 		Body = std::move(body);
@@ -5008,6 +5010,11 @@ void tItem::update(const sShape& shape)
 			defaulted(Flag).DueDate.emplace(rop_util_nttime_to_unix2(*v64));
 		if ((v64 = shape.get<const uint64_t>(NtTaskStartDate)))
 			defaulted(Flag).StartDate.emplace(rop_util_nttime_to_unix2(*v64));
+		/* Loaded with the flag, see tItemResponseShape::tags */
+		if ((v64 = shape.get<const mapitime_t>(NtCommonStart, sShape::FL_ANY)))
+			defaulted(Flag).CommonStart.emplace(rop_util_nttime_to_unix2(*v64));
+		if ((v64 = shape.get<const mapitime_t>(NtCommonEnd, sShape::FL_ANY)))
+			defaulted(Flag).CommonEnd.emplace(rop_util_nttime_to_unix2(*v64));
 	} else if(shape.requested(PR_FLAG_STATUS)) {
 		defaulted(Flag).FlagStatus = Enum::NotFlagged;
 	}
@@ -5206,6 +5213,9 @@ void tItemResponseShape::tags(sShape& shape) const
 	shape.add(NtCommonStart, PT_SYSTIME);
 	/* IsOrganizer and the MyResponseType fallback need the state */
 	shape.add(NtAppointmentStateFlags, PT_LONG);
+	/* The UTC side of the dates of a flag, see tFlagType */
+	if (shape.requested(PR_FLAG_STATUS))
+		shape.add(NtCommonEnd, PT_SYSTIME);
 	if (shape.special & sShape::IsOrganizer)
 		shape.add(NtCalendarIsOrganizer, PT_BOOLEAN);
 }

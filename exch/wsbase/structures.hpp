@@ -485,6 +485,8 @@ class GX_EXPORT sShape {
 
 	void restrict(uint32_t, std::span<const gromox::propid_t>, bool);
 	bool allReadable() const;
+	/** Check whether properties of the current item were withheld */
+	bool redacted() const { return access != Access::full; }
 	Query queryable(proptag_t) const;
 	void applySeriesAccess();
 	uint64_t specials() const;
@@ -1230,6 +1232,14 @@ struct GX_EXPORT tFlagType : public NS_Types {
 	std::optional<time_point> StartDate;
 	std::optional<time_point> DueDate;
 	std::optional<time_point> CompleteDate;
+	/*
+	 * These two are not on the wire. MS-OXOFLAG has the dates twice. The
+	 * members above are the day in the local time of the user,
+	 * PidLidTaskStartDate and PidLidTaskDueDate. These two are its UTC
+	 * instant, PidLidCommonStart and PidLidCommonEnd. A flag to write
+	 * without these stores the values above in both places.
+	 */
+	std::optional<time_point> CommonStart, CommonEnd;
 
 	void serialize(tinyxml2::XMLElement *) const;
 };
@@ -2149,6 +2159,7 @@ struct GX_EXPORT tItem : public NS_Types {
 	explicit tItem(const sShape&);
 	explicit tItem(const tinyxml2::XMLElement *);
 
+	bool Redacted = false; ///< Reader got only a part, internal
 	std::optional<sBase64Binary> MimeContent; ///< exmdb::read_message
 	std::optional<tItemId> ItemId; ///< PR_ENTRYID+PR_CHANGEKEY
 	std::optional<tFolderId> ParentFolderId; ///< PR_PARENT_ENTRYID
@@ -3220,6 +3231,8 @@ struct GX_EXPORT tFreeBusyViewOptions {
 	tDuration TimeWindow;
 	std::optional<int32_t> MergedFreeBusyIntervalInMinutes;
 	std::optional<Enum::FreeBusyViewType> RequestedView;
+	/* Not on the wire: MergedFreeBusy has 4 for working elsewhere */
+	bool elsewhere_digit = false;
 };
 
 /**
@@ -3267,6 +3280,7 @@ struct GX_EXPORT tFolderChange {
  * Types.xsd:6409
  */
 struct GX_EXPORT tMailboxData {
+	tMailboxData() = default;
 	tMailboxData(const tinyxml2::XMLElement *);
 
 	tMailbox Email;

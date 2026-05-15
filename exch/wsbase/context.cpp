@@ -2583,6 +2583,7 @@ void context::loadSpecial(const std::string &dir, uint64_t fid, uint64_t mid,
 			PR_ATTACH_CONTENT_ID, PR_ATTACH_LONG_FILENAME,
 			PR_ATTACH_FLAGS, PR_ATTACH_SIZE,
 			PR_ATTACHMENT_HIDDEN, PR_ATTACHMENT_CONTACTPHOTO,
+			PR_CREATION_TIME,
 		};
 		auto mInst = m_be.loadCurrentMessageInstance(dir, fid, mid);
 		std::vector<uint32_t> nums;
@@ -8267,16 +8268,17 @@ void context::writeFlag(const tFlagType &flag, sShape &shape,
 	auto u32 = [&](proptag_t tag, uint32_t v) {
 		shape.write(TAGGED_PROPVAL{tag, construct<uint32_t>(v)});
 	};
+	/* n1 has the local day, n2 its instant if the flag has one */
 	auto date = [&](const PROPERTY_NAME &n1, const PROPERTY_NAME &n2,
-	            const std::optional<time_point> &tp) {
+	            const std::optional<time_point> &tp,
+	            const std::optional<time_point> &utc) {
 		if (!tp) {
 			rm(n1);
 			rm(n2);
 			return;
 		}
-		auto nt = construct<uint64_t>(toNT(*tp));
-		put(n1, PT_SYSTIME, nt);
-		put(n2, PT_SYSTIME, nt);
+		put(n1, PT_SYSTIME, construct<mapitime_t>(toNT(*tp)));
+		put(n2, PT_SYSTIME, construct<mapitime_t>(toNT(utc ? *utc : *tp)));
 	};
 	if (flag.FlagStatus == Enum::NotFlagged) {
 		shape.remove(PR_FLAG_STATUS);
@@ -8303,8 +8305,8 @@ void context::writeFlag(const tFlagType &flag, sShape &shape,
 		put(NtTaskStatus, PT_LONG, construct<uint32_t>(tsvNotStarted));
 		put(NtPercentComplete, PT_DOUBLE, construct<double>(0));
 		put(NtTaskComplete, PT_BOOLEAN, construct<uint8_t>(0));
-		date(NtTaskStartDate, NtCommonStart, flag.StartDate);
-		date(NtTaskDueDate, NtCommonEnd, flag.DueDate);
+		date(NtTaskStartDate, NtCommonStart, flag.StartDate, flag.CommonStart);
+		date(NtTaskDueDate, NtCommonEnd, flag.DueDate, flag.CommonEnd);
 		shape.remove(PR_FLAG_COMPLETE_TIME);
 		rm(NtTaskDateCompleted);
 		return;

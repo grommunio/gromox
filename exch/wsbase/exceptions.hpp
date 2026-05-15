@@ -108,7 +108,7 @@ class GX_EXPORT mb_error : public DispatchError {
 	ERR(OccurrenceCrossingBoundary) ///< Occurrence meets or passes another
 	ERR(OutlookRuleBlobExists) ///< Outlook rule blob present and not to be removed
 	ERR(RulesOverQuota) ///< Rule limit of the folder reached
-	ERR(SchemaValidation) ///< XML value is does not confirm to schema
+	ERR(SchemaValidation) ///< Request value does not conform to the schema
 	ERR(SendAsDenied) ///< Caller may not send as or on behalf of the claimed sender
 	ERR(ServerBusy) ///< Server declined to process the request (e.g. batch exceeds a configured limit)
 	ERR(SubscriptionAccessDenied) ///< Trying to access subscription from another user
