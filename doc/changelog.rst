@@ -6,6 +6,17 @@ for the reader, not a replica of the Git history/changelog. The concept is
 sometimes known as the "NEWS" file in other software projects.
 
 
+Development 3.14.x
+==================
+
+Fixes:
+
+* pff2mt: PR_SUBJECT now carries the complete subject, with PR_SUBJECT_PREFIX
+  and PR_NORMALIZED_SUBJECT beside it. "RE: RE: x" no longer loses a prefix
+  on import, and a prefix with non-ASCII characters is no longer cut at the
+  wrong place.
+
+
 Gromox 3.14 (2026-11-24)
 ========================
 

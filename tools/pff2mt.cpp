@@ -332,26 +332,52 @@ static int do_attach2(unsigned int depth, ATTACHMENT_CONTENT *atc,
 }
 
 /**
- * Check whether PR_SUBJECT has a \x01 marker at the front, and if so, adjust
- * @pv to contain the actual subject text set the corrected PR_SUBJECT, and set
- * PR_SUBJECT_PREFIX too.
+ * Check whether PR_SUBJECT has a \x01 marker at the front, and if so, set
+ * PR_SUBJECT to the complete subject text (prefix and normalized subject, as
+ * MS-OXCMSG v20 §2.2.1.46 has it), and set PR_SUBJECT_PREFIX and
+ * PR_NORMALIZED_SUBJECT too.
+ *
+ * The length in the marker counts UTF-16 code units of the stored text, and
+ * @pv has been converted to UTF-8 already.
  */
 static bool tpropval_subject_handler(TPROPVAL_ARRAY *ar, const TAGGED_PROPVAL &pv)
 {
 	/* MS-PST v9 §2.5.3.1.1.1 */
 	auto buf = reinterpret_cast<const uint8_t *>(pv.pvalue);
-	auto s = reinterpret_cast<const char *>(pv.pvalue);
-	if (buf[0] != 0x01 || buf[1] == 0x00 || strnlen(s, buf[1]) < buf[1])
+	if (buf[0] != 0x01 || buf[1] == 0x00)
 		return false;
-	TAGGED_PROPVAL pv2 = {pv.proptag, deconst(buf) + buf[1] + 1};
-	if (ar->set(pv2) == ecServerOOM)
-		throw std::bad_alloc();
-	if (buf[1] == 0x01)
-		return true;
-	std::string prefix(s + 2, buf[1] - 1);
-	TAGGED_PROPVAL pv3 = {PR_SUBJECT_PREFIX, deconst(prefix.c_str())};
-	if (ar->set(pv3) == ecServerOOM)
-		throw std::bad_alloc();
+	size_t units = buf[1];
+	auto text = reinterpret_cast<const char *>(&buf[2]);
+	if (buf[1] >= 0xc2 && buf[1] <= 0xc3 && (buf[2] & 0xc0) == 0x80) {
+		/* U+0080..U+00FF, i.e. a prefix of 127 to 254 code units */
+		units = (buf[1] & 0x1f) << 6 | (buf[2] & 0x3f);
+		++text;
+	} else if (buf[1] >= 0x80) {
+		return false;
+	}
+	--units;
+	auto p = reinterpret_cast<const uint8_t *>(text);
+	while (units > 0) {
+		if (*p == '\0')
+			return false;
+		auto seqlen = *p < 0x80 ? 1U : *p < 0xe0 ? 2U : *p < 0xf0 ? 3U : 4U;
+		auto seqwidth = seqlen == 4 ? 2U : 1U;
+		if (seqwidth > units)
+			return false;
+		for (++p; --seqlen > 0 && (*p & 0xc0) == 0x80; ++p)
+			;
+		units -= seqwidth;
+	}
+	auto norm = reinterpret_cast<const char *>(p);
+	std::string prefix(text, norm - text);
+	const TAGGED_PROPVAL pvs[] = {
+		{pv.proptag, deconst(text)},
+		{PR_SUBJECT_PREFIX, deconst(prefix.c_str())},
+		{PR_NORMALIZED_SUBJECT, deconst(norm)},
+	};
+	for (const auto &e : pvs)
+		if (ar->set(e) == ecServerOOM)
+			throw std::bad_alloc();
 	return true;
 }
 
