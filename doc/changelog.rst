@@ -9,6 +9,11 @@ sometimes known as the "NEWS" file in other software projects.
 Development 3.14.x
 ==================
 
+Behavior changes:
+
+* exm2mt: a message that cannot be read no longer ends the export. It is
+  skipped, and the exit status is non-zero at the end.
+
 Fixes:
 
 * pff2mt: PR_SUBJECT now carries the complete subject, with PR_SUBJECT_PREFIX

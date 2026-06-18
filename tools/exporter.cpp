@@ -51,6 +51,8 @@ static std::shared_ptr<config_file> g_config_file;
 static const char *g_username;
 static unsigned int g_export_mode = EXPORT_MAIL, g_mlog_level = MLOG_DEFAULT_LEVEL;
 static unsigned int g_recursive, g_associated, g_splice;
+/* Objects that could not be read and are missing from the output */
+static unsigned int g_objects_failed;
 static constexpr HXoption g_options_table[] = {
 	{nullptr, 'a', HXTYPE_NONE, &g_associated, nullptr, nullptr, 0, "Include Associated Messages (FAI) in the export"},
 	{nullptr, 'p', HXTYPE_NONE | HXOPT_INC, &g_show_props, nullptr, nullptr, 0, "Show properties in detail (if -t)"},
@@ -443,8 +445,15 @@ static int do_folder(eid_t folder_id, const parent_desc &pd)
 		message_content *ctnt = nullptr;
 		if (!exmdb_client_remote::read_message(g_storedir, nullptr, CP_UTF8,
 		    msg_id, &ctnt)) {
-			fprintf(stderr, "read_message RPC failed\n");
-			return -1;
+			/*
+			 * One unreadable message should not cost the rest of
+			 * the mailbox; the exit status tells of the omission.
+			 */
+			fprintf(stderr, "read_message RPC failed for message %llxh "
+				"in folder %llxh; message skipped\n",
+				LLU{msg_id.gcv()}, LLU{folder_id.gcv()});
+			++g_objects_failed;
+			continue;
 		}
 		if (ctnt == nullptr)
 			continue;
@@ -589,6 +598,11 @@ int main(int argc, char **argv) try
 		auto err = do_item(argp.uarg[i], pd);
 		if (err != 0)
 			return EXIT_FAILURE;
+	}
+	if (g_objects_failed > 0) {
+		fprintf(stderr, "gromox-export: %u message(s) could not be read "
+			"and are missing from the output\n", g_objects_failed);
+		return EXIT_FAILURE;
 	}
 	return EXIT_SUCCESS;
 } catch (const std::exception &e) {

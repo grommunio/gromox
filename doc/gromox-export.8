@@ -89,6 +89,11 @@ Maximum verbosity of general logging (not connected to \fB\-p\fP, \fB\-t\fP or
 \fB\-v\fP). 1=crit, 2=error, 3=warn, 4=notice, 5=info, 6=debug.
 .br
 Default: \fI4\fP (notice)
+.SH Exit status
+The exit status is 0 on success. If a message of a folder cannot be read during
+GXMT export, the message is skipped, the export continues, and the exit status
+is non-zero at the end. A GXMT stream has no end marker, so consumers need to
+evaluate the exit status to know whether the stream is complete.
 .SH Examples
 .IP \(bu 4
 Export entire mailbox: gromox\-exm2mt \-u user@example.com \-ar / >dump.mt
