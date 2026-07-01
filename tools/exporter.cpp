@@ -378,7 +378,11 @@ static bool supports_multiple_objects(unsigned int x)
 	return x == EXPORT_GXMT || x == EXPORT_VCARD;
 }
 
-static int do_folder(eid_t folder_id, const parent_desc &pd)
+/**
+ * @named:	the folder is one that was given on the command line, and not
+ * 		one that the recursion into another folder has led to
+ */
+static int do_folder(eid_t folder_id, const parent_desc &pd, bool named)
 {
 	if (g_export_mode != EXPORT_GXMT) {
 		fprintf(stderr, "Folders are only supported by the Gromox Mailbox Transfer format (--mt).\n");
@@ -420,6 +424,18 @@ static int do_folder(eid_t folder_id, const parent_desc &pd)
 		throw YError("PG-1019: %s", strerror(errno));
 	if (HXio_fullwrite(STDOUT_FILENO, ep.m_vdata, ep.m_offset) < 0)
 		throw YError("PG-1020: %s", strerror(errno));
+
+	/*
+	 * The contents of a search folder are links to messages of other
+	 * folders, and it has no subfolders. When the recursion gets to a
+	 * search folder, those other folders are exported as well, and
+	 * emitting its contents would duplicate the messages on import. A
+	 * search folder which was asked for by name is exported with what it
+	 * lists.
+	 */
+	auto fld_type = fld_propvals.get<const uint32_t>(PR_FOLDER_TYPE);
+	if (!named && fld_type != nullptr && *fld_type == FOLDER_SEARCH)
+		return 0;
 
 	parent_desc new_pd;
 	new_pd.type      = MAPI_FOLDER;
@@ -472,7 +488,7 @@ static int do_folder(eid_t folder_id, const parent_desc &pd)
 		return -1;
 	}
 	for (auto subfld_id : chosen) {
-		auto ret = do_folder(subfld_id, new_pd);
+		auto ret = do_folder(subfld_id, new_pd, false);
 		if (ret != 0)
 			return ret;
 	}
@@ -484,14 +500,14 @@ static int do_item(const char *idstr, const parent_desc &pd)
 	auto cl_0 = HX::make_scope_exit(gi_purge_alloc);
 	auto eid = gi_lookup_eid_by_name(g_storedir, idstr);
 	if (eid != 0)
-		return do_folder(eid, pd);
+		return do_folder(eid, pd, true);
 	if (*idstr == 'f') {
 		eid = gi_lookup_eid_any_way(g_storedir, idstr + 1);
 		if (eid == 0) {
 			fprintf(stderr, "Could not parse part of \"%s\" as a folder ID\n", idstr + 1);
 			return -1;
 		}
-		return do_folder(eid, pd);
+		return do_folder(eid, pd, true);
 	}
 
 	std::string log_id;

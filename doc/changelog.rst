@@ -13,6 +13,9 @@ Behavior changes:
 
 * exm2mt: a message that cannot be read no longer ends the export. It is
   skipped, and the exit status is non-zero at the end.
+* exm2mt: with -r, the contents of search folders are no longer exported,
+  they were duplicated on import. A search folder named on the command line
+  is exported with its contents as before.
 
 Fixes:
 

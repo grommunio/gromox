@@ -69,7 +69,10 @@ also a separate option for gromox-export.)
 Show properties in detail (enhances \fB\-t\fP).
 .TP
 \fB\-r\fP
-Process folders recursively. (Only in conjunction with GXMT export.)
+Process folders recursively. (Only in conjunction with GXMT export.) The
+contents of a search folder that is reached through recursion are not
+exported, since they are links to messages in other folders. A search folder
+that is named on the command line is exported with the messages it lists.
 .TP
 \fB\-s\fP
 Mark objects for splicing when later imported. For example, objects exported
