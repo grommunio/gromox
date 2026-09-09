@@ -3280,7 +3280,18 @@ static int openpgp_roundtrip3(message_content &mc, oxcmail_converter &cvt,
 	auto param = phf->findParameter("protocol");
 	assert(param != nullptr && param->getValue().generate() == ct_info.ct_protocol);
 	/* The signature covers these bytes; they must not be re-serialized. */
-	assert(output->generate().find(ct_info.payload) != std::string::npos);
+	auto wire = output->generate();
+	assert(wire.find(ct_info.payload) != std::string::npos);
+
+	MAIL reparsed;
+	assert(reparsed.refonly_parse(wire.data(), wire.size()));
+	auto first = reparsed.get_head()->get_child();
+	assert(first != nullptr);
+	auto second = first->get_sibling();
+	assert(second != nullptr && second->get_sibling() == nullptr);
+	/* RFC 3156 §4 and §5 */
+	auto control = strcmp(ct_info.ct_type, "multipart/signed") == 0 ? second : first;
+	assert(strcasecmp(control->content_type, ct_info.ct_protocol) == 0);
 	return EXIT_SUCCESS;
 }
 
