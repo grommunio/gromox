@@ -2444,6 +2444,13 @@ static bool smime_clearsigned(const char *head_ct, const MIME *head)
 	       strcasecmp(buf.c_str(), "application/x-pkcs7-signature") == 0;
 }
 
+static bool clearsigned(const char *head_ct, const MIME *head)
+{
+	return smime_clearsigned(head_ct, head) ||
+	       (strcasecmp(head_ct, "multipart/signed") == 0 &&
+	        openpgp_mime(head_ct, head));
+}
+
 static std::nullptr_t xlog_null(const char *func, unsigned int line)
 {
 	mlog(LV_ERR, "%s:%u returned false; see surrounding log messages and those of gromox-http for unexpected shutdowns or absence of the mailbox directory", func, line);
@@ -2596,6 +2603,16 @@ std::unique_ptr<message_content, mc_delete> oxcmail_converter::inet_to_mapi(cons
 			}
 		}
 		}
+	} else if (unwrap_smime_clearsigned && clearsigned(head_ct, phead)) {
+		while (clearsigned(mime_root->content_type, mime_root)) {
+			auto child = mime_root->get_child();
+			if (child == nullptr ||
+			    !payload_mail.refonly_parse(child->head_begin,
+			    child->content_begin + child->content_length - child->head_begin))
+				break;
+			active_mail = &payload_mail;
+			mime_root = active_mail->get_head();
+		}
 	} else if (openpgp_mime(head_ct, phead)) {
 		/* OpenPGP signatures use the generic MS-OXOSMIME clear-signed
 		 * mapping. Encryption uses GpgOL's class; neither is CMS data. */
@@ -2617,21 +2634,9 @@ std::unique_ptr<message_content, mc_delete> oxcmail_converter::inet_to_mapi(cons
 		++field_param.last_propid;
 		b_smime = true;
 	} else if (smime_clearsigned(head_ct, phead)) {
-		if (unwrap_smime_clearsigned) {
-			while (smime_clearsigned(mime_root->content_type, mime_root)) {
-				auto child = mime_root->get_child();
-				if (child == nullptr ||
-				    !payload_mail.refonly_parse(child->head_begin,
-				    child->content_begin + child->content_length - child->head_begin))
-					break;
-				active_mail = &payload_mail;
-				mime_root = active_mail->get_head();
-			}
-		} else {
-			if (pmsg->proplist.set(PR_MESSAGE_CLASS, "IPM.Note.SMIME.MultipartSigned") != ecSuccess)
-				return imp_null;
-			b_smime = true;
-		}
+		if (pmsg->proplist.set(PR_MESSAGE_CLASS, "IPM.Note.SMIME.MultipartSigned") != ecSuccess)
+			return imp_null;
+		b_smime = true;
 	} else if (strcasecmp(head_ct, "application/pkcs7-mime") == 0 ||
 	    strcasecmp(head_ct, "application/x-pkcs7-mime") == 0) {
 		if (pmsg->proplist.set(PR_MESSAGE_CLASS, "IPM.Note.SMIME") != ecSuccess ||

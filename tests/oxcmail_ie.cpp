@@ -3431,6 +3431,42 @@ static int openpgp_legacy_layout()
 	return EXIT_SUCCESS;
 }
 
+static int openpgp_unwrap_signed()
+{
+	static constexpr char data[] =
+		"From: sender@example.org\r\nTo: recipient@example.org\r\n"
+		"Subject: signed\r\nMIME-Version: 1.0\r\n"
+		"Content-Type: multipart/signed; protocol=\"application/pgp-signature\"; "
+		"micalg=pgp-sha256; boundary=\"sig\"\r\n\r\n"
+		"--sig\r\nContent-Type: multipart/mixed; boundary=\"inner\"\r\n\r\n"
+		"--inner\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+		"Readable body\r\n"
+		"--inner\r\nContent-Type: application/pdf; name=\"doc.pdf\"\r\n"
+		"Content-Disposition: attachment; filename=\"doc.pdf\"\r\n"
+		"Content-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n"
+		"--inner--\r\n"
+		"--sig\r\nContent-Type: application/pgp-signature\r\n\r\n"
+		"-----BEGIN PGP SIGNATURE-----\r\n\r\nopaque\r\n-----END PGP SIGNATURE-----\r\n"
+		"--sig--\r\n";
+	MAIL source;
+	assert(source.refonly_parse(data, strlen(data)));
+	oxcmail_converter cvt;
+	cvt.alloc = g_alloc;
+	cvt.get_propids = ee_get_propids;
+	cvt.unwrap_smime_clearsigned = true;
+	auto mc = cvt.inet_to_mapi(source);
+	assert(mc != nullptr);
+	auto cls = mc->proplist.get<const char>(PR_MESSAGE_CLASS);
+	assert(cls == nullptr || strcmp(cls, "IPM.Note") == 0);
+	auto body = mc->proplist.get<const char>(PR_BODY);
+	assert(body != nullptr && strstr(body, "Readable body") != nullptr);
+	auto atl = mc->children.pattachments;
+	assert(atl != nullptr && atl->count == 1);
+	auto tag = atl->pplist[0]->proplist.get<const char>(PR_ATTACH_MIME_TAG);
+	assert(tag != nullptr && strcmp(tag, "application/pdf") == 0);
+	return EXIT_SUCCESS;
+}
+
 static int meeting_prefixes()
 {
 	static constexpr struct {
@@ -3836,7 +3872,7 @@ int main()
 		E(vexport_dataless_attachment),
 		E(vexport_filename_utf8), E(vexport_body_fallback),
 		E(vexport_calendar), E(openpgp_roundtrip),
-		E(openpgp_legacy_layout),
+		E(openpgp_legacy_layout), E(openpgp_unwrap_signed),
 		E(ical_exception_roundtrip), E(ical_exception_origdate),
 		E(ical_exception_inherit), E(ical_exception_overrides),
 		E(ical_moved_exception_dates), E(ical_rid_other_zone),
