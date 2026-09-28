@@ -2232,6 +2232,8 @@ pack_result exmdb_ext_pull_request(std::string_view pbin_in,
 #undef EDEF
 #undef EOBSOL
 
+	if (prequest == nullptr)
+		return pack_result::bad_callid;
 	prequest->call_id = call_id;
 	prequest->dir = dir;
 	return xret;
