@@ -567,7 +567,8 @@ db_handle db_base::get_db(const char* dir, DB_TYPE type)
 	int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX;
 	flags |= type == DB_MAIN? 0 : SQLITE_OPEN_CREATE;
 	sqlite3 *db = nullptr;
-	int ret = gx_mkbasedir(path.c_str(), FMODE_PRIVATE | S_IXUSR | S_IXGRP);
+	int ret = type == DB_MAIN ? 0 :
+	          gx_mkbasedir(path.c_str(), FMODE_PRIVATE | S_IXUSR | S_IXGRP);
 	if (ret < 0) {
 		mlog(LV_ERR, "E-2329: mkbasedir %s: %s", path.c_str(), strerror(-ret));
 		return nullptr;
@@ -603,7 +604,8 @@ void db_base::get_dbs(const char* dir, sqlite3 *&main, sqlite3 *&eph)
 {
 	std::unique_lock lock(sqlite_lock);
 	main = get_db(dir, db_base::DB_MAIN).release();
-	eph  = get_db(dir, db_base::DB_EPH).release();
+	/* Without a store, do not leave an ephemeral database behind. */
+	eph  = main != nullptr ? get_db(dir, db_base::DB_EPH).release() : nullptr;
 }
 
 /**
