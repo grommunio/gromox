@@ -98,6 +98,7 @@ static gromox::atomic_bool g_dbeng_stop; /* stop signal for scanning thread */
 static pthread_t g_scan_tid;
 static gromox::time_duration g_cache_interval; /* maximum living interval in table */
 static std::vector<pthread_t> g_sfpop_thrids;
+/* Lock order: g_hash_lock before g_maint_lock */
 static std::mutex g_list_lock, g_hash_lock, g_maint_lock;
 static std::condition_variable g_waken_cond, g_maint_cv, g_maint_ref_cv;
 static std::unordered_map<std::string, db_base> g_hash_table; /* protected by g_hash_lock */
@@ -274,6 +275,20 @@ std::optional<db_conn> db_engine_get_db(const char *path)
 		hhold.lock();
 		g_hash_table.erase(path);
 	}
+	/* The mode may have been set since the check above. */
+	auto mode = db_maint_mode::usable;
+	{
+		std::lock_guard mhold(g_maint_lock);
+		auto m_iter = g_maint_table.find(path);
+		if (m_iter != g_maint_table.cend())
+			mode = m_iter->second;
+	}
+	if (mode == db_maint_mode::reject) {
+		return std::nullopt;
+	} else if (mode == db_maint_mode::hold) {
+		hhold.unlock();
+		return db_engine_get_db(path);
+	}
 	if (g_hash_table.size() >= g_table_size) {
 		hhold.unlock();
 		mlog(LV_ERR, "E-1297: Reached the maximum number of concurrently active users/mailboxes (exmdb_provider.cfg:table_size=%zu)", g_table_size);
@@ -297,14 +312,14 @@ std::optional<db_conn> db_engine_get_db(const char *path)
 	 * serialized.
 	 */
 	hhold.unlock();
+	/* ctor2_and_open drops the initial reference, so take ours first. */
+	std::optional<db_conn> conn(*pdb);
 	try {
 		pdb->ctor2_and_open(path);
 	} catch (const std::runtime_error& err) {
 		mlog(LV_ERR, "%s", err.what());
 		return std::nullopt;
 	}
-
-	std::optional<db_conn> conn(*pdb);
 	if (!conn->open(path))
 		return std::nullopt;
 	return conn;
