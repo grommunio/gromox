@@ -325,6 +325,8 @@ pdu := {
 		...
 	}
 }
+.EE
+.in
 .SH Files
 .IP \(bu 4
 \fIdata_file_path\fP/mail_bounce/
