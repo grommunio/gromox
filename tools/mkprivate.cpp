@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
 // SPDX-FileCopyrightText: 2021–2026 grommunio GmbH
 // This file is part of Gromox.
-#include <cassert>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <ctime>
 #include <fcntl.h>
 #include <memory>
 #include <mysql.h>
@@ -16,7 +14,6 @@
 #include <string>
 #include <unistd.h>
 #include <vector>
-#include <fmt/format.h>
 #include <libHX/option.h>
 #include <libHX/scope.hpp>
 #include <libHX/string.h>
@@ -27,12 +24,11 @@
 #include <gromox/database_mysql.hpp>
 #include <gromox/dbop.h>
 #include <gromox/ext_buffer.hpp>
-#include <gromox/mapi_types.hpp>
 #include <gromox/mapidefs.h>
+#include <gromox/mkstore.hpp>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/paths.h>
 #include <gromox/pcl.hpp>
-#include <gromox/rop_util.hpp>
 #include <gromox/textmaps.hpp>
 #include "mkshared.hpp"
 
@@ -62,203 +58,6 @@ static constexpr cfg_directive mkprivate_cfg_defaults[] = {
 	{"mysql_username", "root"},
 	CFG_TABLE_END,
 };
-
-static int create_generic_folder(mkstore_ctx &ctx, sqlite3 *sq, uint64_t fid,
-    uint64_t parent, int user, const char *fldclass, BOOL hidden)
-{
-	auto dn_eng  = folder_namedb_get("en", fid);
-	auto dn_lang = folder_namedb_get(ctx.lang, fid);
-	auto ret = mbop_create_generic_folder(ctx, sq, fid, parent, user,
-	           dn_lang, fldclass, hidden);
-	if (ret != 0)
-		fprintf(stderr, "Failed to create folder \"%s\" (%s)\n", dn_lang, dn_eng);
-	return ret;
-}
-
-static int create_search_folder(mkstore_ctx &ctx, sqlite3 *sdb, uint64_t fid,
-    uint64_t parent, int sec_id)
-{
-	auto dn_eng  = folder_namedb_get("en", fid);
-	auto dn_lang = folder_namedb_get(ctx.lang, fid);
-	auto ret = mbop_create_search_folder(ctx, sdb, fid, parent, sec_id, dn_lang);
-	if (ret != 0)
-		fprintf(stderr, "Failed to create folder \"%s\" (%s)\n", dn_lang, dn_eng);
-	return ret;
-}
-
-static int mk_storeprops(sqlite3 *psqlite, mapitime_t nt_time)
-{
-	std::pair<uint32_t, uint64_t> storeprops[] = {
-		{PR_CREATION_TIME, nt_time},
-		{PR_OOF_STATE, 0},
-		{PR_MESSAGE_SIZE_EXTENDED, 0},
-		{PR_ASSOC_MESSAGE_SIZE_EXTENDED, 0},
-		{PR_NORMAL_MESSAGE_SIZE_EXTENDED, 0},
-		{},
-	};
-	return mbop_insert_storeprops(psqlite, storeprops);
-}
-
-static int mk_receivefolders(sqlite3 *psqlite, mapitime_t nt_time)
-{
-	auto pstmt = gx_sql_prep(psqlite, "INSERT INTO receive_table VALUES (?, ?, ?)");
-	if (pstmt == nullptr)
-		return EXIT_FAILURE;
-	static constexpr std::pair<const char *, uint64_t> receive_folders[] = {
-		{"", PRIVATE_FID_INBOX}, {"IPC", PRIVATE_FID_ROOT},
-		{"IPM", PRIVATE_FID_INBOX}, {"REPORT.IPM", PRIVATE_FID_INBOX},
-	};
-	for (const auto &e : receive_folders) {
-		sqlite3_bind_text(pstmt, 1, e.first, -1, SQLITE_STATIC);
-		sqlite3_bind_int64(pstmt, 2, e.second);
-		sqlite3_bind_int64(pstmt, 3, nt_time);
-		if (pstmt.step() != SQLITE_DONE) {
-			printf("fail to step sql inserting\n");
-			return EXIT_FAILURE;
-		}
-		sqlite3_reset(pstmt);
-	}
-	return EXIT_SUCCESS;
-}
-
-static int mk_folders(mkstore_ctx &ctx, sqlite3 *psqlite, uint32_t user_id)
-{
-	static constexpr struct {
-		uint64_t parent = 0, fid = 0;
-		const char *fldclass = nullptr;
-		bool hidden = false;
-	} generic_folders[] = {
-		{0, PRIVATE_FID_ROOT},
-		{PRIVATE_FID_ROOT, PRIVATE_FID_IPMSUBTREE},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_INBOX, "IPF.Note"},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_DRAFT, "IPF.Note"},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_OUTBOX, "IPF.Note"},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_SENT_ITEMS, "IPF.Note"},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_DELETED_ITEMS, "IPF.Note"},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_CONTACTS, "IPF.Contact"},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_CALENDAR, "IPF.Appointment"},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_JOURNAL, "IPF.Journal"},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_NOTES, "IPF.StickyNote"},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_TASKS, "IPF.Task"},
-		{PRIVATE_FID_CONTACTS, PRIVATE_FID_QUICKCONTACTS, "IPF.Contact.MOC.QuickContacts", true},
-		{PRIVATE_FID_CONTACTS, PRIVATE_FID_IMCONTACTLIST, "IPF.Contact.MOC.ImContactList", true},
-		{PRIVATE_FID_CONTACTS, PRIVATE_FID_GALCONTACTS, "IPF.Contact.GalContacts", true},
-		{PRIVATE_FID_CONTACTS, PRIVATE_FID_RECIPIENT_CACHE, "IPF.Contact.RecipientCache", true},
-		// Anecdotal folders found in Exchange:
-		//{PRIVATE_FID_CONTACTS, -, "IPF.Contact.Company", true},
-		//{PRIVATE_FID_CONTACTS, -, "IPF.Contact.OrganizationalContacts", true},
-		//{PRIVATE_FID_CONTACTS, -, "IPF.Contact.PeopleCentricConversationBuddies", true},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_JUNK, "IPF.Note"},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_CONVERSATION_ACTION_SETTINGS, "IPF.Configuration", true},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_ARCHIVE, "IPF.Note"},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_CONVERSATION_HISTORY, "IPF.Note"},
-		{PRIVATE_FID_ROOT, PRIVATE_FID_DEFERRED_ACTION},
-		{PRIVATE_FID_ROOT, PRIVATE_FID_COMMON_VIEWS},
-		{PRIVATE_FID_ROOT, PRIVATE_FID_SCHEDULE},
-		{PRIVATE_FID_ROOT, PRIVATE_FID_FINDER},
-		{PRIVATE_FID_ROOT, PRIVATE_FID_VIEWS},
-		{PRIVATE_FID_ROOT, PRIVATE_FID_SHORTCUTS},
-		{PRIVATE_FID_IPMSUBTREE, PRIVATE_FID_SYNC_ISSUES, "IPF.Note"},
-		{PRIVATE_FID_SYNC_ISSUES, PRIVATE_FID_CONFLICTS, "IPF.Note"},
-		{PRIVATE_FID_SYNC_ISSUES, PRIVATE_FID_LOCAL_FAILURES, "IPF.Note"},
-		{PRIVATE_FID_SYNC_ISSUES, PRIVATE_FID_SERVER_FAILURES, "IPF.Note"},
-		{PRIVATE_FID_ROOT, PRIVATE_FID_LOCAL_FREEBUSY},
-	};
-	for (const auto &e : generic_folders)
-		if (create_generic_folder(ctx, psqlite, e.fid,
-		    e.parent, user_id, e.fldclass, e.hidden) != 0)
-			return EXIT_FAILURE;
-	if (create_search_folder(ctx, psqlite, PRIVATE_FID_SPOOLER_QUEUE,
-	    PRIVATE_FID_ROOT, user_id) != 0) {
-		printf("fail to create \"spooler queue\" folder\n");
-		return EXIT_FAILURE;
-	}
-	char tmp_sql[1024];
-	snprintf(tmp_sql, std::size(tmp_sql), "INSERT INTO permissions (folder_id, "
-		"username, permission) VALUES (%llu, 'default', %u)",
-		static_cast<unsigned long long>(PRIVATE_FID_CALENDAR), frightsFreeBusySimple | frightsVisible);
-	if (gx_sql_exec(psqlite, tmp_sql) != SQLITE_OK)
-		return EXIT_FAILURE;
-	snprintf(tmp_sql, std::size(tmp_sql), "INSERT INTO permissions (folder_id, "
-		"username, permission) VALUES (%llu, 'default', %u)",
-		static_cast<unsigned long long>(PRIVATE_FID_LOCAL_FREEBUSY), frightsFreeBusySimple);
-	if (gx_sql_exec(psqlite, tmp_sql) != SQLITE_OK)
-		return EXIT_FAILURE;
-	return EXIT_SUCCESS;
-}
-
-static int mk_options(const mkstore_ctx &ctx, sqlite3 *psqlite, time_t ux_time)
-{
-	auto record_key  = GUID::random_new();
-	auto mapping_sig = GUID::random_new();
-	char rgtxt[5][GUIDSTR_SIZE];
-	record_key.to_str(rgtxt[0], sizeof(rgtxt[0]));
-	exc_replid2.to_str(rgtxt[1], sizeof(rgtxt[1]));
-	exc_replid3.to_str(rgtxt[2], sizeof(rgtxt[2]));
-	exc_replid4.to_str(rgtxt[3], sizeof(rgtxt[3]));
-	mapping_sig.to_str(rgtxt[4], sizeof(rgtxt[4]));
-
-	auto pstmt = gx_sql_prep(psqlite, "INSERT INTO configurations VALUES (?, ?)");
-	if (pstmt == nullptr)
-		return EXIT_FAILURE;
-	pstmt.bind_int64(1, CONFIG_ID_MAILBOX_GUID);
-	pstmt.bind_text(2, rgtxt[0]);
-	if (pstmt.step() != SQLITE_DONE) {
-		printf("fail to step sql inserting\n");
-		return EXIT_FAILURE;
-	}
-	pstmt.reset();
-	if (!opt_create_old) {
-		pstmt.bind_int64(1, CONFIG_ID_MAPPING_SIGNATURE);
-		pstmt.bind_text(2, rgtxt[4]);
-		if (pstmt.step() != SQLITE_DONE)
-			return EXIT_FAILURE;
-		pstmt.reset();
-	}
-
-	/*
-	 * By now, we have already created some built-in folders,
-	 * given them message reservation ranges,
-	 * and used some CNs already.
-	 *
-	 * - EIDs 1 .. 0x1d (PRIVATE_FID_UNASSIGNED_START-1) are used for folders
-	 * - EIDs 0x10001 .. 0x170000 are reserved for folders' messages
-	 * - ctx.cur_eid is 0x170001
-	 * - CNs 1 .. 0x1d are used
-	 * - ctx.last_cn is 0x1d
-	 *
-	 * The region 0x1e .. 0xff is set aside for built-in folders.
-	 *
-	 * The region 0x100 .. 0x10000 is free for use, and that is what we
-	 * enter for CONFIG_ID_*_EID instead of ctx.cur_eid. Once this region is
-	 * used up, exmdb will automatically jump and continue at e.g.
-	 * 0x170001.
-	 */
-	std::pair<uint32_t, uint64_t> confprops[] = {
-		{CONFIG_ID_CURRENT_EID, CUSTOM_EID_BEGIN},
-		{CONFIG_ID_MAXIMUM_EID, ALLOCATED_EID_RANGE - 1},
-		{CONFIG_ID_LAST_CHANGE_NUMBER, ctx.last_cn},
-		{CONFIG_ID_LAST_CID, 0},
-		{CONFIG_ID_LAST_ARTICLE_NUMBER, ctx.last_art},
-		{CONFIG_ID_SEARCH_STATE, 0},
-		{CONFIG_ID_DEFAULT_PERMISSION, 0},
-		{CONFIG_ID_ANONYMOUS_PERMISSION, 0},
-	};
-	for (const auto &e : confprops) {
-		sqlite3_bind_int64(pstmt, 1, e.first);
-		sqlite3_bind_int64(pstmt, 2, e.second);
-		if (pstmt.step() != SQLITE_DONE) {
-			printf("fail to step sql inserting\n");
-			return EXIT_FAILURE;
-		}
-		sqlite3_reset(pstmt);
-	}
-	assert(confprops[1].first == CONFIG_ID_MAXIMUM_EID);
-	if (gx_sql_exec(psqlite, fmt::format("INSERT INTO allocated_eids VALUES ({}, {}, {}, 1)",
-	    1, confprops[1].second, ux_time).c_str()) != SQLITE_OK)
-		return EXIT_FAILURE;
-	return EXIT_SUCCESS;
-}
 
 int main(int argc, char **argv)
 {
@@ -347,10 +146,6 @@ int main(int argc, char **argv)
 		printf("Warning: Account status (0x%x) indicates this user object normally does not have a mailbox. Proceeding anyway for now...\n", address_status);
 	
 	std::string dir = znul(myrow[1]), lang = znul(myrow[2]);
-	mkstore_ctx ctx;
-	ctx.lang = folder_namedb_resolve(lang.c_str());
-	if (ctx.lang == nullptr)
-		ctx.lang = "en";
 	int user_id = strtol(myrow[5], nullptr, 0);
 	myres.clear();
 	conn.reset();
@@ -395,23 +190,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "sqlite_create: %s\n", strerror(-ret));
 		return EXIT_FAILURE;
 	}
-	ret = mbop_insert_namedprops(psqlite, datadir);
-	if (ret != 0)
+	if (mkstore_private(psqlite, user_id, lang.c_str(), datadir, flags) != 0)
 		return EXIT_FAILURE;
-	
-	auto ux_time = time(nullptr);
-	auto nt_time = rop_util_unix_to_nttime(ux_time);
-	ret = mk_receivefolders(psqlite, nt_time);
-	if (ret != EXIT_SUCCESS)
-		return ret;
-	ret = mk_storeprops(psqlite, nt_time);
-	if (ret != EXIT_SUCCESS)
-		return ret;
-	ret = mk_folders(ctx, psqlite, user_id);
-	if (ret != EXIT_SUCCESS)
-		return ret;
-	ret = mk_options(ctx, psqlite, ux_time);
-	if (ret != EXIT_SUCCESS)
-		return ret;
 	return sql_transact.commit() == SQLITE_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }
