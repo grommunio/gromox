@@ -78,7 +78,7 @@ static int mk_storeprops(sqlite3 *psqlite, mapitime_t nt_time)
 	return mbop_insert_storeprops(psqlite, storeprops);
 }
 
-static int mk_folders(sqlite3 *psqlite, uint32_t domain_id)
+static int mk_folders(mkstore_ctx &ctx, sqlite3 *psqlite, uint32_t domain_id)
 {
 	static constexpr struct {
 		uint64_t parent = 0, fid = 0;
@@ -90,7 +90,7 @@ static int mk_folders(sqlite3 *psqlite, uint32_t domain_id)
 		{PUBLIC_FID_NONIPMSUBTREE, PUBLIC_FID_EFORMSREGISTRY, "EFORMS REGISTRY"},
 	};
 	for (const auto &e : generic_folders) {
-		if (mbop_create_generic_folder(psqlite, e.fid, e.parent,
+		if (mbop_create_generic_folder(ctx, psqlite, e.fid, e.parent,
 		    domain_id, e.name)) {
 			printf("Failed to create \"%s\" folder\n", e.name);
 			return EXIT_FAILURE;
@@ -99,7 +99,7 @@ static int mk_folders(sqlite3 *psqlite, uint32_t domain_id)
 	return EXIT_SUCCESS;
 }
 
-static int mk_options(sqlite3 *psqlite, time_t ux_time)
+static int mk_options(const mkstore_ctx &ctx, sqlite3 *psqlite, time_t ux_time)
 {
 	auto record_key  = GUID::random_new();
 	auto mapping_sig = GUID::random_new();
@@ -131,9 +131,9 @@ static int mk_options(sqlite3 *psqlite, time_t ux_time)
 	std::pair<uint32_t, uint64_t> confprops[] = {
 		{CONFIG_ID_CURRENT_EID, CUSTOM_EID_BEGIN},
 		{CONFIG_ID_MAXIMUM_EID, ALLOCATED_EID_RANGE - 1},
-		{CONFIG_ID_LAST_CHANGE_NUMBER, g_last_cn},
+		{CONFIG_ID_LAST_CHANGE_NUMBER, ctx.last_cn},
 		{CONFIG_ID_LAST_CID, 0},
-		{CONFIG_ID_LAST_ARTICLE_NUMBER, g_last_art},
+		{CONFIG_ID_LAST_ARTICLE_NUMBER, ctx.last_art},
 		{CONFIG_ID_SEARCH_STATE, 0},
 		{CONFIG_ID_DEFAULT_PERMISSION, rightsGromoxPubDefault},
 		{CONFIG_ID_ANONYMOUS_PERMISSION, 0},
@@ -297,10 +297,11 @@ int main(int argc, char **argv)
 	ret = mk_storeprops(psqlite, nt_time);
 	if (ret != 0)
 		return EXIT_FAILURE;
-	ret = mk_folders(psqlite, domain_id);
+	mkstore_ctx ctx;
+	ret = mk_folders(ctx, psqlite, domain_id);
 	if (ret != EXIT_SUCCESS)
 		return ret;
-	ret = mk_options(psqlite, ux_time);
+	ret = mk_options(ctx, psqlite, ux_time);
 	if (ret != EXIT_SUCCESS)
 		return ret;
 	return sql_transact.commit() == SQLITE_OK ? EXIT_SUCCESS : EXIT_FAILURE;

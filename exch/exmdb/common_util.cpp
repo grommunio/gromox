@@ -233,7 +233,7 @@ STRING_ARRAY *common_util_convert_copy_string_array(BOOL to_utf8,
 /**
  * Note the different semantics between CN and EIDs. For CN, we record the
  * last assigned cn, whereas for EIDs, the next usable EID is recorded.
- * This is the reason for ++g_last_cn but cur_eid++.
+ * This is the reason for ++last_cn but cur_eid++.
  */
 BOOL common_util_allocate_eid(sqlite3 *psqlite, uint64_t *peid)
 {

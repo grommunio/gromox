@@ -40,7 +40,6 @@ using namespace std::string_literals;
 using namespace gromox;
 
 static const char *opt_config_file, *opt_datadir;
-static const char *g_lang;
 static unsigned int opt_force, opt_create_old, opt_upgrade;
 static unsigned int opt_verbose, opt_integ;
 
@@ -64,24 +63,24 @@ static constexpr cfg_directive mkprivate_cfg_defaults[] = {
 	CFG_TABLE_END,
 };
 
-static int create_generic_folder(sqlite3 *sq, uint64_t fid, uint64_t parent,
-    int user, const char *fldclass, BOOL hidden)
+static int create_generic_folder(mkstore_ctx &ctx, sqlite3 *sq, uint64_t fid,
+    uint64_t parent, int user, const char *fldclass, BOOL hidden)
 {
 	auto dn_eng  = folder_namedb_get("en", fid);
-	auto dn_lang = folder_namedb_get(g_lang, fid);
-	auto ret = mbop_create_generic_folder(sq, fid, parent, user, dn_lang,
-	           fldclass, hidden);
+	auto dn_lang = folder_namedb_get(ctx.lang, fid);
+	auto ret = mbop_create_generic_folder(ctx, sq, fid, parent, user,
+	           dn_lang, fldclass, hidden);
 	if (ret != 0)
 		fprintf(stderr, "Failed to create folder \"%s\" (%s)\n", dn_lang, dn_eng);
 	return ret;
 }
 
-static int create_search_folder(sqlite3 *sdb, uint64_t fid, uint64_t parent,
-    int sec_id)
+static int create_search_folder(mkstore_ctx &ctx, sqlite3 *sdb, uint64_t fid,
+    uint64_t parent, int sec_id)
 {
 	auto dn_eng  = folder_namedb_get("en", fid);
-	auto dn_lang = folder_namedb_get(g_lang, fid);
-	auto ret = mbop_create_search_folder(sdb, fid, parent, sec_id, dn_lang);
+	auto dn_lang = folder_namedb_get(ctx.lang, fid);
+	auto ret = mbop_create_search_folder(ctx, sdb, fid, parent, sec_id, dn_lang);
 	if (ret != 0)
 		fprintf(stderr, "Failed to create folder \"%s\" (%s)\n", dn_lang, dn_eng);
 	return ret;
@@ -122,7 +121,7 @@ static int mk_receivefolders(sqlite3 *psqlite, mapitime_t nt_time)
 	return EXIT_SUCCESS;
 }
 
-static int mk_folders(sqlite3 *psqlite, uint32_t user_id)
+static int mk_folders(mkstore_ctx &ctx, sqlite3 *psqlite, uint32_t user_id)
 {
 	static constexpr struct {
 		uint64_t parent = 0, fid = 0;
@@ -166,10 +165,10 @@ static int mk_folders(sqlite3 *psqlite, uint32_t user_id)
 		{PRIVATE_FID_ROOT, PRIVATE_FID_LOCAL_FREEBUSY},
 	};
 	for (const auto &e : generic_folders)
-		if (create_generic_folder(psqlite, e.fid,
+		if (create_generic_folder(ctx, psqlite, e.fid,
 		    e.parent, user_id, e.fldclass, e.hidden) != 0)
 			return EXIT_FAILURE;
-	if (create_search_folder(psqlite, PRIVATE_FID_SPOOLER_QUEUE,
+	if (create_search_folder(ctx, psqlite, PRIVATE_FID_SPOOLER_QUEUE,
 	    PRIVATE_FID_ROOT, user_id) != 0) {
 		printf("fail to create \"spooler queue\" folder\n");
 		return EXIT_FAILURE;
@@ -188,7 +187,7 @@ static int mk_folders(sqlite3 *psqlite, uint32_t user_id)
 	return EXIT_SUCCESS;
 }
 
-static int mk_options(sqlite3 *psqlite, time_t ux_time)
+static int mk_options(const mkstore_ctx &ctx, sqlite3 *psqlite, time_t ux_time)
 {
 	auto record_key  = GUID::random_new();
 	auto mapping_sig = GUID::random_new();
@@ -224,23 +223,23 @@ static int mk_options(sqlite3 *psqlite, time_t ux_time)
 	 *
 	 * - EIDs 1 .. 0x1d (PRIVATE_FID_UNASSIGNED_START-1) are used for folders
 	 * - EIDs 0x10001 .. 0x170000 are reserved for folders' messages
-	 * - g_cur_eid is 0x170001
+	 * - ctx.cur_eid is 0x170001
 	 * - CNs 1 .. 0x1d are used
-	 * - g_last_cn is 0x1d
+	 * - ctx.last_cn is 0x1d
 	 *
 	 * The region 0x1e .. 0xff is set aside for built-in folders.
 	 *
 	 * The region 0x100 .. 0x10000 is free for use, and that is what we
-	 * enter for CONFIG_ID_*_EID instead of g_last_eid. Once this region is
+	 * enter for CONFIG_ID_*_EID instead of ctx.cur_eid. Once this region is
 	 * used up, exmdb will automatically jump and continue at e.g.
 	 * 0x170001.
 	 */
 	std::pair<uint32_t, uint64_t> confprops[] = {
 		{CONFIG_ID_CURRENT_EID, CUSTOM_EID_BEGIN},
 		{CONFIG_ID_MAXIMUM_EID, ALLOCATED_EID_RANGE - 1},
-		{CONFIG_ID_LAST_CHANGE_NUMBER, g_last_cn},
+		{CONFIG_ID_LAST_CHANGE_NUMBER, ctx.last_cn},
 		{CONFIG_ID_LAST_CID, 0},
-		{CONFIG_ID_LAST_ARTICLE_NUMBER, g_last_art},
+		{CONFIG_ID_LAST_ARTICLE_NUMBER, ctx.last_art},
 		{CONFIG_ID_SEARCH_STATE, 0},
 		{CONFIG_ID_DEFAULT_PERMISSION, 0},
 		{CONFIG_ID_ANONYMOUS_PERMISSION, 0},
@@ -348,9 +347,10 @@ int main(int argc, char **argv)
 		printf("Warning: Account status (0x%x) indicates this user object normally does not have a mailbox. Proceeding anyway for now...\n", address_status);
 	
 	std::string dir = znul(myrow[1]), lang = znul(myrow[2]);
-	g_lang = folder_namedb_resolve(lang.c_str());
-	if (g_lang == nullptr)
-		g_lang = "en";
+	mkstore_ctx ctx;
+	ctx.lang = folder_namedb_resolve(lang.c_str());
+	if (ctx.lang == nullptr)
+		ctx.lang = "en";
 	int user_id = strtol(myrow[5], nullptr, 0);
 	myres.clear();
 	conn.reset();
@@ -407,10 +407,10 @@ int main(int argc, char **argv)
 	ret = mk_storeprops(psqlite, nt_time);
 	if (ret != EXIT_SUCCESS)
 		return ret;
-	ret = mk_folders(psqlite, user_id);
+	ret = mk_folders(ctx, psqlite, user_id);
 	if (ret != EXIT_SUCCESS)
 		return ret;
-	ret = mk_options(psqlite, ux_time);
+	ret = mk_options(ctx, psqlite, ux_time);
 	if (ret != EXIT_SUCCESS)
 		return ret;
 	return sql_transact.commit() == SQLITE_OK ? EXIT_SUCCESS : EXIT_FAILURE;

@@ -39,11 +39,6 @@
 using namespace std::string_literals;
 using namespace gromox;
 
-/* See common_util_allocate_eid() for notes on cur_eid/last_cn. */
-static uint64_t g_cur_eid = ALLOCATED_EID_RANGE;
-uint64_t g_last_cn = CHANGE_NUMBER_BEGIN;
-uint32_t g_last_art;
-
 void adjust_rights(int fd)
 {
 	uid_t uid = -1;
@@ -287,19 +282,19 @@ int mbop_insert_storeprops(sqlite3 *sdb, const std::pair<uint32_t, uint64_t> *pr
 	return 0;
 }
 
-int mbop_create_generic_folder(sqlite3 *sdb, uint64_t folder_id,
-    uint64_t parent_id, int user_id, const char *dispname,
+int mbop_create_generic_folder(mkstore_ctx &ctx, sqlite3 *sdb,
+    uint64_t folder_id, uint64_t parent_id, int user_id, const char *dispname,
     const char *cont_cls, bool hidden)
 {
-	auto cur_eid = g_cur_eid;
-	g_cur_eid += ALLOCATED_EID_RANGE;
-	auto max_eid = g_cur_eid - 1;
+	auto cur_eid = ctx.cur_eid;
+	ctx.cur_eid += ALLOCATED_EID_RANGE;
+	auto max_eid = ctx.cur_eid - 1;
 	auto qstr = fmt::format("INSERT INTO allocated_eids VALUES ({}, {}, {}, 1)",
 	            cur_eid, max_eid, time(nullptr));
 	if (gx_sql_exec(sdb, qstr.c_str()) != SQLITE_OK)
 		return -EIO;
 
-	auto change_num = ++g_last_cn;
+	auto change_num = ++ctx.last_cn;
 	auto stm = gx_sql_prep(sdb, "INSERT INTO folders (folder_id, parent_id, "
 	           "change_number, cur_eid, max_eid) VALUES (?, ?, ?, ?, ?)");
 	if (stm == nullptr)
@@ -319,7 +314,7 @@ int mbop_create_generic_folder(sqlite3 *sdb, uint64_t folder_id,
 	stm = gx_sql_prep(sdb, qstr.c_str());
 	if (stm == nullptr)
 		return -EIO;
-	if (!add_folderprop_iv(stm, ++g_last_art, true) ||
+	if (!add_folderprop_iv(stm, ++ctx.last_art, true) ||
 	    !add_folderprop_sv(stm, dispname, cont_cls) ||
 	    !add_folderprop_tv(stm) ||
 	    !add_changenum(stm, CN_USER, user_id, change_num))
@@ -334,11 +329,11 @@ int mbop_create_generic_folder(sqlite3 *sdb, uint64_t folder_id,
 	return 0;
 }
 
-int mbop_create_search_folder(sqlite3 *sdb, uint64_t folder_id,
-    uint64_t parent_id, int user_id, const char *dispname)
+int mbop_create_search_folder(mkstore_ctx &ctx, sqlite3 *sdb,
+    uint64_t folder_id, uint64_t parent_id, int user_id, const char *dispname)
 {
 	static constexpr char cont_cls[] = "IPF.Note";
-	auto change_num = ++g_last_cn;
+	auto change_num = ++ctx.last_cn;
 	auto stm = gx_sql_prep(sdb, "INSERT INTO folders (folder_id, parent_id, "
 	           "change_number, is_search, cur_eid, max_eid) "
 	           "VALUES (?, ?, ?, 1, 0, 0)");
@@ -357,7 +352,7 @@ int mbop_create_search_folder(sqlite3 *sdb, uint64_t folder_id,
 	stm = gx_sql_prep(sdb, qstr.c_str());
 	if (stm == nullptr)
 		return -EIO;
-	if (!add_folderprop_iv(stm, ++g_last_art, false) ||
+	if (!add_folderprop_iv(stm, ++ctx.last_art, false) ||
 	    !add_folderprop_sv(stm, dispname, cont_cls) ||
 	    !add_folderprop_tv(stm) ||
 	    !add_changenum(stm, CN_USER, user_id, change_num))
