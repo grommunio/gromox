@@ -17,6 +17,10 @@ opened earlier, working with the old copy of the mailbox, or get confused
 because e.g. a WAL file no longer matches the sqlite db. Ideally, you would use
 something like `gromox\-mbop \-u ... midb-unload` to make midb close the
 mailbox before resetting it.
+.PP
+midb(8gx) creates a missing midb.sqlite3 by itself, and will also
+upgrade schemas as needed. The mkmidb program is only needed when you
+want to reset the database or offline-upgrade an existing file.
 .SH Options
 .TP
 \fB\-U\fP

@@ -2069,6 +2069,54 @@ static int me_autoupgrade(sqlite3 *db, const char *filedesc)
 	return 0;
 }
 
+static bool me_init_idb(const char *path)
+{
+	sqlite3 *db = nullptr;
+	auto cl_0 = HX::make_scope_exit([&]() { sqlite3_close_v2(db); });
+	if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK)
+		return false;
+	/* No journal file that could be left behind */
+	if (gx_sql_exec(db, "PRAGMA journal_mode=MEMORY") != SQLITE_OK)
+		return false;
+	auto xact = gx_sql_begin(db, txn_mode::write);
+	return xact && dbop_sqlite_create(db, sqlite_kind::midb, 0) == 0 &&
+	       xact.commit() == SQLITE_OK;
+}
+
+static void me_create_idb(const char *dir, const std::string &midb_path) try
+{
+	if (access(midb_path.c_str(), F_OK) == 0 ||
+	    access((dir + "/exmdb/exchange.sqlite3"s).c_str(), F_OK) != 0)
+		return;
+	/* sqlite would apply a leftover WAL to the new file */
+	for (const auto suffix : {"-wal", "-shm", "-journal"}) {
+		auto stale = midb_path + suffix;
+		if (unlink(stale.c_str()) != 0 && errno != ENOENT) {
+			mlog(LV_ERR, "E-2796: unlink %s: %s",
+				stale.c_str(), strerror(errno));
+			return;
+		}
+	}
+	gromox::tmpfile tf;
+	auto fd = tf.open_linkable((dir + "/exmdb"s).c_str(),
+	          O_RDWR | O_EXCL | O_CLOEXEC, FMODE_PRIVATE);
+	if (fd < 0) {
+		mlog(LV_ERR, "E-2766: open %s: %s", tf.m_path.c_str(), strerror(-fd));
+		return;
+	}
+	errno_t err = EIO;
+	if (me_init_idb(tf.m_path.c_str()))
+		err = tf.link_to_noreplace(midb_path.c_str());
+	/* EEXIST: someone else has made the file in the meantime */
+	if (err == 0)
+		mlog(LV_NOTICE, "mail_engine: created %s", midb_path.c_str());
+	else if (err != EEXIST)
+		mlog(LV_ERR, "E-2767: could not create %s: %s",
+			midb_path.c_str(), strerror(err));
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "E-2797: ENOMEM");
+}
+
 static IDB_REF me_get_idb(const char *path, bool force_resync = false)
 {
 	BOOL b_load;
@@ -2091,6 +2139,14 @@ static IDB_REF me_get_idb(const char *path, bool force_resync = false)
 	}
 	auto pidb = &xp.first->second;
 	if (xp.second) {
+		unsigned int user_id = 0;
+		if (!mysql_adaptor_get_id_from_maildir(path, &user_id) ||
+		    mysql_adaptor_userid_to_name(user_id, pidb->username) != ecSuccess) {
+			g_hash_table.erase(xp.first);
+			mlog(LV_ERR, "E-2400: user for path %s not found", path);
+			return {};
+		}
+		me_create_idb(path, midb_path);
 		auto ret = sqlite3_open_v2(midb_path.c_str(), &pidb->psqlite,
 		           SQLITE_OPEN_READWRITE, nullptr);
 		if (ret != SQLITE_OK) {
@@ -2114,14 +2170,6 @@ static IDB_REF me_get_idb(const char *path, bool force_resync = false)
 			return {};
 		/* Delete obsolete field (old midb versions cannot use the db then however) */
 		// gx_sql_exec(pidb->psqlite, "DELETE FROM configurations WHERE config_id=1");
-
-		unsigned int user_id = 0;
-		if (!mysql_adaptor_get_id_from_maildir(path, &user_id) ||
-		    mysql_adaptor_userid_to_name(user_id, pidb->username) != ecSuccess) {
-			g_hash_table.erase(xp.first);
-			mlog(LV_ERR, "E-2400: user for path %s not found", path);
-			return {};
-		}
 		b_load = TRUE;
 	} else if (pidb->reference > MAX_DB_WAITING_THREADS) {
 		hhold.unlock();
