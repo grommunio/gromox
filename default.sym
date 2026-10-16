@@ -19,6 +19,7 @@ global:
 		gromox::exmdb_local_rules_execute*;
 		midb_agent::*;
 		mysql_adaptor_*;
+		oidc_*;
 		sql_user::*;
 	};
 local:

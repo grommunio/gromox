@@ -60,9 +60,9 @@ CLEANFILES = ${BUILT_SOURCES} dldcheck.stamp data/abkt.pak data/timezone.pak too
 libgromox_abtree_la_SOURCES = lib/ab_tree.cpp
 libgromox_abtree_la_LDFLAGS = ${default_SYFLAGS}
 libgromox_abtree_la_LIBADD = ${fmt_LIBS} libgxs_mysql_adaptor.la
-libgromox_auth_la_SOURCES = exch/authmgr.cpp exch/ldap_adaptor.cpp exch/ldap_adaptor.hpp
+libgromox_auth_la_SOURCES = exch/authmgr.cpp exch/ldap_adaptor.cpp exch/ldap_adaptor.hpp exch/oidc_adaptor.cpp exch/oidc_adaptor.hpp exch/oidc_http.cpp exch/oidc_http.hpp
 libgromox_auth_la_LDFLAGS = ${default_SYFLAGS}
-libgromox_auth_la_LIBADD = ${libcrypto_LIBS} ${libHX_LIBS} ${jsoncpp_LIBS} ${libldap_LIBS} ${pam_LIBS} libgromox_common.la libgxs_mysql_adaptor.la
+libgromox_auth_la_LIBADD = ${libcrypto_LIBS} ${jsoncpp_LIBS} ${libcurl_LIBS} ${libHX_LIBS} ${libldap_LIBS} ${libssl_LIBS} ${pam_LIBS} libgromox_common.la libgxs_mysql_adaptor.la
 EXTRA_libgromox_auth_la_DEPENDENCIES = default.sym
 libgromox_authz_la_SOURCES = exch/dnsbl_filter.cpp exch/user_filter.cpp
 libgromox_authz_la_LDFLAGS = ${default_SYFLAGS}
@@ -234,7 +234,7 @@ mapi_la_LDFLAGS += -Wl,--allow-shlib-undefined
 endif
 EXTRA_mapi_la_DEPENDENCIES = default.sym
 
-noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/dnsbl_check tests/ewsrules tests/exrpctest tests/gxl-383 tests/imapargs tests/jsontest tests/mdigest tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tools/tzdump
+noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/dnsbl_check tests/ewsrules tests/exrpctest tests/gxl-383 tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_https tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tools/tzdump
 if HAVE_ESEDB
 noinst_PROGRAMS += tests/epv_unpack
 endif
@@ -243,7 +243,7 @@ noinst_PROGRAMS += tests/gssauth
 endif
 dldcheck_SOURCES = tools/dldcheck.cpp
 dldcheck_LDADD = ${dl_LIBS} ${libHX_LIBS}
-TESTS = tests/bodyconv tests/ewsrules tests/imapargs tests/jsontest tests/mdigest tests/oxcmail_ie tests/utiltest
+TESTS = tests/bodyconv tests/ewsrules tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_https tests/oxcmail_ie tests/utiltest
 tests_bodyconv_SOURCES = tests/bodyconv.cpp
 tests_bodyconv_LDADD = ${libHX_LIBS} libgromox_common.la libgromox_mapi.la
 tests_compress_SOURCES = tests/compress.cpp
@@ -267,6 +267,10 @@ tests_jsontest_SOURCES = tests/jsontest.cpp
 tests_jsontest_LDADD = ${jsoncpp_LIBS} libgromox_common.la libgromox_mapi.la
 tests_mdigest_SOURCES = tests/mdigest.cpp
 tests_mdigest_LDADD = ${jsoncpp_LIBS} ${libHX_LIBS} ${vmime_LIBS} libgromox_common.la libgromox_mapi.la
+tests_oidc_SOURCES = tests/oidc.cpp
+tests_oidc_LDADD = ${libcrypto_LIBS} ${jsoncpp_LIBS} libgromox_auth.la libgromox_common.la
+tests_oidc_https_SOURCES = tests/oidc_https.cpp
+tests_oidc_https_LDADD = ${libcrypto_LIBS} ${libcurl_LIBS} ${libHX_LIBS} ${libssl_LIBS} libgromox_common.la
 tests_oxcmail_ie_SOURCES = tests/oxcmail_ie.cpp
 tests_oxcmail_ie_LDADD = ${jsoncpp_LIBS} ${libHX_LIBS} ${vmime_LIBS} libgromox_common.la libgromox_mapi.la
 tests_ucvttest_SOURCES = tests/ucvttest.cpp
@@ -313,7 +317,7 @@ dist_man_MANS = \
 	doc/ldap_adaptor.4gx doc/mapi.4gx doc/mapi.7gx doc/mh_emsmdb.4gx \
 	doc/mh_nsp.4gx doc/midb.8gx doc/midb_agent.4gx doc/mod_cache.4gx \
 	doc/mod_fastcgi.4gx doc/mod_rewrite.4gx doc/mysql_adaptor.4gx \
-	doc/oab.4gx \
+	doc/oab.4gx doc/oidc_adaptor.4gx \
 	doc/pam_gromox.4gx doc/php-mapi.4 doc/pop3.8gx \
 	doc/user_filter.4gx doc/zcore.8gx
 if HAVE_ESEDB

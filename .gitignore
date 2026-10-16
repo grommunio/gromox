@@ -85,6 +85,8 @@ Makefile.in
 /tests/jsontest
 /tests/lzxpress
 /tests/mdigest
+/tests/oidc
+/tests/oidc_https
 /tests/oxcmail_ie
 /tests/ucvttest
 /tests/udb
