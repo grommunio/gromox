@@ -87,6 +87,7 @@ Makefile.in
 /tests/mdigest
 /tests/oidc
 /tests/oidc_https
+/tests/oidc_provision
 /tests/oxcmail_ie
 /tests/ucvttest
 /tests/udb
