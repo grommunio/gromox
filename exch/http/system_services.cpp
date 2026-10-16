@@ -14,6 +14,7 @@ decltype(system_services_judge_addr) system_services_judge_addr;
 bool (*system_services_judge_user)(const char *);
 void (*system_services_ban_user)(const char *, int);
 decltype(system_services_auth_login) system_services_auth_login;
+decltype(system_services_auth_login_oidc) system_services_auth_login_oidc;
 
 int system_services_run()
 {
@@ -29,6 +30,13 @@ int system_services_run()
 	E(system_services_judge_user, "user_filter_judge");
 	E(system_services_ban_user, "user_filter_ban");
 	E(system_services_auth_login, "auth_login_gen");
+	/*
+	 * The OIDC verifier is independent of the legacy web SSO service.
+	 * main() requires it before starting an OAuth-enabled listener.
+	 */
+	system_services_auth_login_oidc = reinterpret_cast<decltype(system_services_auth_login_oidc)>(
+		service_query("auth_login_oidc",
+		typeid(decltype(*system_services_auth_login_oidc))));
 	return 0;
 #undef E
 }

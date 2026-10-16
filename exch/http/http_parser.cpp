@@ -40,6 +40,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <openssl/err.h>
+#include <openssl/sha.h>
 #if defined(OPENSSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER >= 0x30000000L
 #	define WITH_SSLPROV 1
 #	include <openssl/provider.h>
@@ -61,6 +62,7 @@
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/threads_pool.hpp>
 #include <gromox/util.hpp>
+#include "auth_policy.hpp"
 #include "cache.hpp"
 #include "fastcgi.hpp"
 #include "hpm_processor.hpp"
@@ -69,6 +71,7 @@
 #include "rewrite.hpp"
 #include "resource.hpp"
 #include "system_services.hpp"
+#include "../oidc_bridge.hpp"
 #if (defined(LIBRESSL_VERSION_NUMBER) && LIBRESSL_VERSION_NUMBER < 0x2090000fL) || \
     (defined(OPENSSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER < 0x1010000fL)
 #	define OLD_SSL 1
@@ -87,6 +90,12 @@ enum {
 
 static constexpr time_duration OUT_CHANNEL_MAX_WAIT = std::chrono::seconds(10);
 static constexpr char uri_autod_xml[] = "/autodiscover/autodiscover.xml";
+
+static std::string_view http_oidc_host(const http_request &request)
+{
+	auto it = request.f_others.find("Host");
+	return it == request.f_others.end() ? std::string_view{} : it->second;
+}
 
 static bool is_autodiscover_xml(const char *uri)
 {
@@ -111,6 +120,7 @@ struct http_parser {
 	int auth_exthelper(http_context &, const std::string &proc, const char *input, std::string &output);
 	tproc_status auth_spnego(http_context &ctx, const char *past_method);
 	tproc_status auth_basic(http_context *, const char *);
+	tproc_status auth_bearer(http_context *, const char *);
 	tproc_status auth(http_context &ctx);
 
 	tproc_status http_end(http_context *);
@@ -501,8 +511,13 @@ std::string http_make_err_response(const http_context &ctx, http_status code)
 	if (!ctx.b_close)
 		rsp += fmt::format("Keep-Alive: timeout={}\r\n", TOSEC(g_parser->g_timeout));
 	if (code == http_status::unauthorized) {
-		rsp += "WWW-Authenticate: Basic realm=\"msrpc realm\", charset=\"utf-8\"\r\n";
-		if (g_config_file->get_ll("http_auth_spnego")) {
+		auto policy = http_auth_policy_for(*g_config_file, *g_gxconfig, ctx.request.f_request_uri);
+		if (policy.bearer)
+			rsp += http_bearer_challenge(*g_gxconfig, ctx.auth_method == auth_method::bearer,
+			       oidc_authorization_uri(http_oidc_host(ctx.request)));
+		if (policy.basic)
+			rsp += "WWW-Authenticate: Basic realm=\"msrpc realm\", charset=\"utf-8\"\r\n";
+		if (policy.spnego) {
 			if (ctx.auth_method == auth_method::negotiate_b64 && !ctx.last_gss_output.empty())
 				rsp += "WWW-Authenticate: Negotiate " + ctx.last_gss_output + "\r\n";
 			else if (ctx.auth_method == auth_method::negotiate && !ctx.last_gss_output.empty())
@@ -719,6 +734,8 @@ tproc_status http_parser::rdhead_mt(http_context *pcontext, char *line,
 	}
 	char field_name[64];
 	size_t tmp_len = ptoken - line;
+	if (tmp_len == 0)
+		return http_done(pcontext, http_status::bad_request_CL);
 	if (tmp_len > std::size(field_name) - 1) {
 		pcontext->log(LV_DEBUG, "%s: request header %.*s too long", __func__,
 			static_cast<int>(std::max(tmp_len, static_cast<size_t>(64))), line);
@@ -736,6 +753,19 @@ tproc_status http_parser::rdhead_mt(http_context *pcontext, char *line,
 		ptoken++;
 	}
 	tmp_len = line_length - static_cast<size_t>(ptoken - line);
+	const bool public_oidc = oidc_http_public_request(ctx.request.f_request_uri);
+	if (public_oidc || (oidc_bridge_enabled() && strcasecmp(field_name, "Host") == 0)) {
+		/* The bridge rejects ambiguity only in the headers it consumes. */
+		bool consumed = false;
+		for (auto name : {"Host", "Content-Length", "Content-Type", "Transfer-Encoding",
+		     "Authorization", "X-MS-RefreshTokenCredential", "X-MS-DeviceCredential"})
+			consumed |= strcasecmp(field_name, name) == 0;
+		if ((consumed && ctx.request.f_others.count(field_name)) ||
+		    (public_oidc && (strcasecmp(field_name, "Transfer-Encoding") == 0 ||
+		                     strcasecmp(field_name, "Authorization") == 0)))
+			return http_done(pcontext, http_status::bad_request_CL);
+		ctx.request.f_others[field_name] = std::string_view(ptoken, tmp_len);
+	}
 	if (0 == strcasecmp(field_name, "Host")) {
 		char input[264]{}; /* [255long.name]:12345 */
 		if (tmp_len >= sizeof(input)) {
@@ -880,6 +910,78 @@ tproc_status http_parser::auth_basic(http_context *pcontext, const char *token) 
 	pcontext->bytes_rw = 0;
 	pcontext->sched_stat = hsched_stat::wrrep;
 	return tproc_status::loop;
+}
+
+tproc_status http_parser::auth_bearer(http_context *pcontext, const char *token) try
+{
+	auto &ctx = *pcontext;
+	while (HX_isspace(*token))
+		++token;
+	/*
+	 * Empty bearer probe (Outlook capability hint, MS-OXCMAPIHTTP). Leave
+	 * auth_method unset so the standard 401 path emits a
+	 * plain Bearer challenge without an `error="invalid_token"` parameter.
+	 */
+	if (*token == '\0') {
+		ctx.auth_status = http_status::unauthorized;
+		return tproc_status::runoff;
+	}
+	pcontext->auth_method = auth_method::bearer;
+	/*
+	 * Outlook repeats the same token on every request. Like Basic, skip
+	 * signature verification and the mailbox lookup for a short while.
+	 * Only a digest of the token is kept, which fits prev_auth_token.
+	 */
+	unsigned char digest[SHA256_DIGEST_LENGTH];
+	SHA256(reinterpret_cast<const unsigned char *>(token), strlen(token), digest);
+	auto token_hash = bin2hex(digest, sizeof(digest));
+	auto now = tp_now();
+	if (ctx.prev_auth_status == http_status::ok &&
+	    ctx.prev_auth_method == auth_method::bearer &&
+	    now - ctx.auth_ts < g_http_basic_auth_validity &&
+	    token_hash == ctx.prev_auth_token) {
+		ctx.auth_status = http_status::ok;
+		return tproc_status::runoff;
+	}
+	if (system_services_auth_login_oidc == nullptr) {
+		pcontext->log(LV_ERR, "OIDC authentication service unavailable");
+		ctx.auth_status = http_status::unauthorized;
+		return tproc_status::runoff;
+	}
+
+	sql_meta_result mres;
+	if (!system_services_auth_login_oidc(token, WANTPRIV_BASIC, mres)) {
+		pcontext->auth_status = http_status::unauthorized;
+		pcontext->log(LV_WARN, "HTTP bearer auth rejected: %s", mres.errstr.c_str());
+		/* There is no user to ban, so an abusive connection is closed instead. */
+		if (++pcontext->auth_times >= g_max_auth_times)
+			pcontext->b_close = TRUE;
+		return tproc_status::runoff;
+	}
+	if (!system_services_judge_user(mres.username.c_str())) {
+		pcontext->log(LV_DEBUG, "user %s is denied by user filter", mres.username.c_str());
+		pcontext->auth_status = http_status::service_unavailable;
+		return tproc_status::runoff;
+	}
+	gx_strlcpy(pcontext->username, mres.username.c_str(), std::size(pcontext->username));
+	gx_strlcpy(pcontext->maildir, mres.maildir.c_str(), std::size(pcontext->maildir));
+	gx_strlcpy(pcontext->lang, mres.lang.c_str(), std::size(pcontext->lang));
+	*pcontext->password = '\0';
+	if ('\0' == pcontext->maildir[0]) {
+		pcontext->log(LV_ERR, "maildir for \"%s\" absent: %s",
+			pcontext->username, mres.errstr.c_str());
+		pcontext->auth_status = http_status::service_unavailable;
+		return tproc_status::runoff;
+	}
+	if (*pcontext->lang == '\0')
+		gx_strlcpy(pcontext->lang, znul(g_config_file->get_value("user_default_lang")), sizeof(pcontext->lang));
+	pcontext->auth_status = http_status::ok;
+	ctx.auth_ts = now;
+	gx_strlcpy(ctx.prev_auth_token, token_hash.c_str(), std::size(ctx.prev_auth_token));
+	pcontext->log(LV_DEBUG, "htp_bearer success: %s", pcontext->username);
+	return tproc_status::runoff;
+} catch (const std::bad_alloc &) {
+	return http_done(pcontext, http_status::enomem_CL);
 }
 
 static void ntlm_stop(struct HXproc &pi)
@@ -1177,8 +1279,28 @@ tproc_status http_parser::auth_spnego(http_context &ctx,
  */
 tproc_status http_parser::auth(http_context &ctx)
 {
+	if (oidc_http_public_request(ctx.request.f_request_uri)) {
+		if (http_oidc_host(ctx.request).empty() || ctx.request.b_chunked ||
+		    ctx.request.content_len > oidc_bridge_max_request ||
+		    (ctx.request.content_len && (!oidc_http_token_request(ctx.request.f_request_uri) ||
+		                                 ctx.request.imethod != http_method::post)))
+			return http_done(&ctx, http_status::bad_request_CL);
+		ctx.auth_method = auth_method::none;
+		ctx.auth_status = ctx.prev_auth_status = http_status::none;
+		*ctx.username = *ctx.password = *ctx.maildir = *ctx.lang = '\0';
+		return tproc_status::runoff;
+	}
+
+	auto policy = http_auth_policy_for(*g_config_file, *g_gxconfig, ctx.request.f_request_uri);
+	/*
+	 * Without an allowlisted Host, no Bearer challenge can be derived.
+	 * The other schemes of the policy stay available.
+	 */
+	if (policy.bearer && strcmp(g_gxconfig->get_value("oauth2_authorization_uri"), "auto") == 0 &&
+	    oidc_authorization_uri(http_oidc_host(ctx.request)).empty())
+		policy.bearer = false;
 	auto line = http_parser_request_head(ctx.request.f_others, "Authorization");
-	if (line == nullptr && ctx.auth_status == http_status::ok &&
+	if (policy.spnego && line == nullptr && ctx.auth_status == http_status::ok &&
 	    (ctx.auth_method == auth_method::negotiate ||
 	    ctx.auth_method == auth_method::negotiate_b64))
 		/*
@@ -1192,7 +1314,7 @@ tproc_status http_parser::auth(http_context &ctx)
 	ctx.auth_method = auth_method::none;
 	ctx.auth_status = http_status::none;
 	if (line == nullptr) {
-		if (g_enforce_auth)
+		if (g_enforce_auth || policy.required)
 			ctx.auth_status = http_status::unauthorized;
 		return tproc_status::runoff;
 	}
@@ -1207,18 +1329,23 @@ tproc_status http_parser::auth(http_context &ctx)
 			++past_method;
 	}
 	if (strcasecmp(method, "Basic") == 0 &&
-	    g_config_file->get_ll("http_auth_basic")) {
+	    policy.basic) {
 		auto ret = auth_basic(&ctx, past_method);
 		if (ret != tproc_status::runoff)
 			return ret;
 	} else if ((strcasecmp(method, "Negotiate") == 0 || strcasecmp(method, "NTLM") == 0) &&
-	    g_config_file->get_ll("http_auth_spnego")) {
+	    policy.spnego) {
 		auto ret = auth_spnego(ctx, past_method);
+		if (ret != tproc_status::runoff)
+			return ret;
+	} else if (strcasecmp(method, "Bearer") == 0 &&
+	    policy.bearer) {
+		auto ret = auth_bearer(&ctx, past_method);
 		if (ret != tproc_status::runoff)
 			return ret;
 	}
 
-	if (g_enforce_auth && ctx.auth_status != http_status::ok)
+	if ((g_enforce_auth || policy.required) && ctx.auth_status != http_status::ok)
 		ctx.auth_status = http_status::unauthorized;
 	return tproc_status::runoff;
 }
@@ -1451,6 +1578,75 @@ static char *now_str(char *buf, size_t bufsize)
 	return buf;
 }
 
+/*
+ * Hide OAuth credentials in http_debug dumps. Framing stays visible, and a
+ * value that is split across two reads is only partially hidden.
+ */
+static std::string http_debug_redact(const void *data, size_t len)
+{
+	std::string out(static_cast<const char *>(data), len);
+	static constexpr char redacted[] = "[redacted]";
+	for (auto key : {"access_token", "refresh_token", "id_token", "code_verifier", "tbidv2", "code"}) {
+		auto klen = strlen(key);
+		for (size_t pos = 0; (pos = out.find(key, pos)) != out.npos; ) {
+			auto end = pos + klen;
+			auto rest = std::string_view(out).substr(end);
+			bool boundary = pos == 0 || strchr("\"?&", out[pos-1]) != nullptr;
+			size_t vstart, vend;
+			if (boundary && rest.starts_with("\":\"")) {
+				/* JSON "key":"value" */
+				vstart = end + 3;
+				vend = out.find('"', vstart);
+			} else if (boundary && rest.starts_with("=")) {
+				/* form or query key=value */
+				vstart = end + 1;
+				vend = out.find_first_of("&\r\n \"", vstart);
+			} else {
+				pos = end;
+				continue;
+			}
+			if (vend == out.npos)
+				vend = out.size();
+			out.replace(vstart, vend - vstart, redacted);
+			pos = vstart + strlen(redacted);
+		}
+	}
+	/* Header values: keep the scheme word of Authorization, hide broker credentials entirely. */
+	std::string lower = out;
+	HX_strlower(lower.data());
+	for (auto hdr : {"authorization:", "x-ms-refreshtokencredential:", "x-ms-devicecredential:"}) {
+		bool keep_scheme = strcmp(hdr, "authorization:") == 0;
+		for (size_t pos = 0; (pos = lower.find(hdr, pos)) != lower.npos; ) {
+			auto vstart = out.find_first_not_of(" \t", pos + strlen(hdr));
+			if (vstart == out.npos)
+				break;
+			if (keep_scheme) {
+				auto scheme_end = out.find_first_of(" \r\n", vstart);
+				if (scheme_end == out.npos || out[scheme_end] != ' ') {
+					pos = vstart;
+					continue;
+				}
+				vstart = scheme_end + 1;
+			}
+			auto vend = out.find_first_of("\r\n", vstart);
+			if (vend == out.npos)
+				vend = out.size();
+			out.replace(vstart, vend - vstart, redacted);
+			lower.replace(vstart, vend - vstart, redacted);
+			pos = vstart + strlen(redacted);
+		}
+	}
+	return out;
+}
+
+static void http_debug_write(const void *data, size_t len)
+{
+	fflush(stderr);
+	auto text = http_debug_redact(data, len);
+	if (HXio_fullwrite(STDERR_FILENO, text.data(), text.size()) < 0)
+		/* ignore */;
+}
+
 ssize_t http_parser::readsock(http_context *pcontext, const char *tag,
     void *pbuff, unsigned int size)
 {
@@ -1471,16 +1667,9 @@ ssize_t http_parser::readsock(http_context *pcontext, const char *tag,
 		fprintf(stderr, "->[%s]:%hu %zd bytes\e[0m\n",
 		        co.server_addr, co.server_port, actual_read);
 		auto pfx = utf8_printable_prefix(pbuff, actual_read);
-		if (pfx == static_cast<size_t>(actual_read)) {
-			fflush(stderr);
-			if (HXio_fullwrite(STDERR_FILENO, pbuff, actual_read) < 0)
-				/* ignore */;
-		} else {
-			fflush(stderr);
-			if (HXio_fullwrite(STDERR_FILENO, pbuff, pfx) < 0)
-				/* ignore */;
+		http_debug_write(pbuff, pfx);
+		if (pfx != static_cast<size_t>(actual_read))
 			HX_hexdump(stderr, &static_cast<const char *>(pbuff)[pfx], actual_read - pfx);
-		}
 		fprintf(stderr, "\n<<-%s\n", tag);
 	}
 	return actual_read;
@@ -1705,9 +1894,7 @@ tproc_status http_parser::wrrep(http_context *pcontext)
 		        co.client_addr, co.client_port, written_len);
 		auto pfx = utf8_printable_prefix(pcontext->write_buff, written_len);
 		if (pfx == static_cast<size_t>(written_len)) {
-			fflush(stderr);
-			if (HXio_fullwrite(STDERR_FILENO, pcontext->write_buff, written_len) < 0)
-				/* ignore */;
+			http_debug_write(pcontext->write_buff, written_len);
 		} else {
 			/*
 			 * Unlike in ::readsock, here the write buffer
@@ -1717,8 +1904,7 @@ tproc_status http_parser::wrrep(http_context *pcontext)
 			 */
 			auto b = static_cast<const uint8_t *>(pcontext->write_buff);
 			if (b != nullptr) {
-				if (HXio_fullwrite(STDERR_FILENO, b, pfx) < 0)
-					/* ignore */;
+				http_debug_write(b, pfx);
 				HX_hexdump(stderr, &b[pfx], written_len - pfx);
 			}
 		}
@@ -1916,7 +2102,7 @@ tproc_status http_parser::rdbody_nochan(http_context *pcontext)
 	    pcontext->request.imethod != http_method::rpcout) {
 		pcontext->log(LV_DEBUG, "I-1936: No plugin felt responsible for rq \"%s %s\"",
 			pcontext->request.method,
-			pcontext->request.f_request_uri.c_str());
+			pcontext->request.f_request_uri.substr(0, pcontext->request.f_request_uri.find('?')).c_str());
 		/* other http request here if wanted */
 		return http_done(pcontext, http_status::method_not_allowed);
 	}

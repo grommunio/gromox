@@ -55,8 +55,24 @@ custom file:
 \fBdaemons_fd_limit\fP
 In gromox-http, this is treated as an alias for http_fd_limit.
 .TP
+\fBhttp_auth_outlook\fP
+Authentication policy for MAPI/HTTP, Autodiscover, Exchange Web Services
+(EWS) and Offline Address Book (OAB) paths.
+\fIlegacy\fP retains the existing Basic/Negotiate configuration. \fImixed\fP
+adds OpenID Connect (OIDC) Bearer authentication. \fIoidc\fP requires it and
+rejects password authentication on these paths. Other paths retain their
+existing policy. Enabling OIDC requires oidc_issuer and oidc_audiences, see
+\fBoidc_adaptor\fP(4gx). The default automatic authority also requires a
+loadable oidc_bridge.json. Alternatively configure an explicit external
+oauth2_authorization_uri. Changes require a process restart. See
+\fBgromox-oidc\fP(7gx) for client requirements. This server switch does not
+configure Outlook's Windows trust policy.
+.br
+Default: \fIlegacy\fP
+.TP
 \fBhttp_basic_auth_cred_caching\fP
-Perform credential caching for HTTP Basic.
+Perform credential caching for HTTP Basic. The same interval applies to a
+repeated OAuth Bearer token, of which only a digest is kept.
 .br
 Default: \fI1minute\fP
 .TP
@@ -92,6 +108,32 @@ A bitmask controlling how the Information Store code should run as separate
 processes in separate address spaces. See istore(8gx) for details.
 .br
 Default: \fI0\fP
+.TP
+\fBoauth2_authorization_uri\fP
+OAuth authorization endpoint advertised in Bearer challenges when
+http_auth_outlook is mixed or oidc. The value auto derives the endpoint from
+the built-in bridge's authority and allowlisted HTTP Host. A request whose Host
+is not allowlisted receives no Bearer challenge. In mixed mode its Basic or
+Negotiate credentials are still accepted, and in oidc mode it receives a plain
+401 response. An explicit HTTPS endpoint can select an external bridge.
+Automatic mode requires a loadable oidc_bridge.json, and gromox-http refuses to
+start when that file is missing or malformed. Keycloak does not need to be
+reachable at startup, see \fBgromox-oidc\fP(7gx).
+.br
+Default: \fIauto\fP
+.TP
+\fBoauth2_client_id\fP
+Resource application identifier in the MS-XOAUTH Bearer challenge, distinct
+from the Outlook native OAuth client ID and the accepted JSON Web Token (JWT)
+audiences.
+.br
+Default: \fI00000002-0000-0ff1-ce00-000000000000\fP
+.TP
+\fBoauth2_trusted_issuers\fP
+Optional trusted_issuers value in the Bearer challenge. This is a client hint.
+Server-side issuer validation is controlled by oidc_issuer.
+.br
+Default: (empty)
 .SH Configuration directives (http.cfg)
 The following directives are recognized when reading from /etc/gromox/http.cfg,
 or when the \fB\-c\fP option is used to specify a custom file:
@@ -192,12 +234,18 @@ Default: \fI3 minutes\fP
 .TP
 \fBhttp_debug\fP
 If set to \fB1\fP, prints all incoming and outgoing HTTP traffic to stderr (not
-http_log_file!).
+http_log_file!). Authorization header values of any scheme, Windows broker
+credential headers and the values of OAuth token, code and code_verifier
+parameters in request and response bodies are replaced by [redacted] in the
+dump. Framing stays visible, and a value split across two reads is only partly
+hidden.
 .br
 Default: \fI0\fP
 .TP
 \fBhttp_enforce_auth\fP
-Enforce authentication at all times. This is a debugging knob.
+Enforce authentication at all times. This is a debugging knob. The enabled
+OIDC bridge's exact OAuth and client provisioning endpoints remain public.
+They perform their own request, client and Host validation.
 .br
 Default: \fIno\fP
 .TP

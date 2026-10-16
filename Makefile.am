@@ -112,11 +112,11 @@ libgxs_midb_agent_la_LDFLAGS = ${default_SYFLAGS}
 libgxs_midb_agent_la_LIBADD = -lpthread ${fmt_LIBS} ${libHX_LIBS} libgromox_common.la
 EXTRA_libgxs_midb_agent_la_DEPENDENCIES = default.sym
 
-http_SOURCES = exch/http/cache.cpp exch/http/cache.hpp exch/http/fastcgi.cpp exch/http/fastcgi.hpp exch/http/hpm_processor.cpp exch/http/hpm_processor.hpp exch/http/http_parser.cpp exch/http/http_parser.hpp exch/http/main.cpp exch/http/pdu_ndr.cpp exch/http/pdu_ndr.hpp exch/http/pdu_ndr_ids.hpp exch/http/pdu_processor.cpp exch/http/pdu_processor.hpp exch/http/resource.hpp exch/http/rewrite2.cpp exch/http/rewrite.hpp exch/http/system_services.cpp exch/http/system_services.hpp exch/oidc_provision.cpp exch/oidc_provision.hpp
+http_SOURCES = exch/http/auth_policy.hpp exch/http/cache.cpp exch/http/cache.hpp exch/http/fastcgi.cpp exch/http/fastcgi.hpp exch/http/hpm_processor.cpp exch/http/hpm_processor.hpp exch/http/http_parser.cpp exch/http/http_parser.hpp exch/http/main.cpp exch/http/pdu_ndr.cpp exch/http/pdu_ndr.hpp exch/http/pdu_ndr_ids.hpp exch/http/pdu_processor.cpp exch/http/pdu_processor.hpp exch/http/resource.hpp exch/http/rewrite2.cpp exch/http/rewrite.hpp exch/http/system_services.cpp exch/http/system_services.hpp exch/oidc_bridge.cpp exch/oidc_bridge.hpp exch/oidc_provision.cpp exch/oidc_provision.hpp
 if ENABLE_RPCNTLM
 http_SOURCES += exch/http/ntlmssp.cpp exch/http/ntlmssp.hpp
 endif
-http_LDADD = -lpthread ${libcrypto_LIBS} ${fmt_LIBS} ${gss_LIBS} ${iconv_LIBS} ${jsoncpp_LIBS} ${libHX_LIBS} ${libssl_LIBS} ${zlib_LIBS} libgromox_auth.la libgromox_authz.la libgromox_common.la libgromox_ndr.la libgromox_mapi.la libgromox_ews.la libgromox_mh_emsmdb.la libgromox_mh_nsp.la libgromox_oab.la libgromox_oxdisco.la libgromox_emsmdb.la libgromox_nsp.la libgromox_rfr.la libgxs_exmdb_provider.la libgxs_mysql_adaptor.la
+http_LDADD = -lpthread ${libcrypto_LIBS} ${fmt_LIBS} ${gss_LIBS} ${iconv_LIBS} ${jsoncpp_LIBS} ${libcurl_LIBS} ${libHX_LIBS} ${libssl_LIBS} ${zlib_LIBS} libgromox_auth.la libgromox_authz.la libgromox_common.la libgromox_ndr.la libgromox_mapi.la libgromox_ews.la libgromox_mh_emsmdb.la libgromox_mh_nsp.la libgromox_oab.la libgromox_oxdisco.la libgromox_emsmdb.la libgromox_nsp.la libgromox_rfr.la libgxs_exmdb_provider.la libgxs_mysql_adaptor.la
 oab_SOURCES = exch/fcgid.cpp
 oab_CPPFLAGS = ${AM_CPPFLAGS} -DENTRYPOINT=HPM_oab
 oab_LDADD = -lpthread ${libHX_LIBS} libgromox_common.la libgromox_mapi.la libgxs_mysql_adaptor.la libgromox_oab.la
@@ -234,7 +234,7 @@ mapi_la_LDFLAGS += -Wl,--allow-shlib-undefined
 endif
 EXTRA_mapi_la_DEPENDENCIES = default.sym
 
-noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/dnsbl_check tests/ewsrules tests/exrpctest tests/gxl-383 tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tools/tzdump
+noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/dnsbl_check tests/ewsrules tests/exrpctest tests/gxl-383 tests/http_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tools/tzdump
 if HAVE_ESEDB
 noinst_PROGRAMS += tests/epv_unpack
 endif
@@ -243,7 +243,7 @@ noinst_PROGRAMS += tests/gssauth
 endif
 dldcheck_SOURCES = tools/dldcheck.cpp
 dldcheck_LDADD = ${dl_LIBS} ${libHX_LIBS}
-TESTS = tests/bodyconv tests/ewsrules tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/utiltest
+TESTS = tests/bodyconv tests/ewsrules tests/http_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/utiltest
 tests_bodyconv_SOURCES = tests/bodyconv.cpp
 tests_bodyconv_LDADD = ${libHX_LIBS} libgromox_common.la libgromox_mapi.la
 tests_compress_SOURCES = tests/compress.cpp
@@ -261,6 +261,8 @@ tests_gssauth_SOURCES = tests/gssauth.cpp
 tests_gssauth_LDADD = ${libHX_LIBS} ${gss_LIBS} libgromox_common.la
 tests_gxl_383_SOURCES = tests/gxl-383.cpp
 tests_gxl_383_LDADD = libgromox_common.la libgromox_exrpc.la libgromox_mapi.la
+tests_http_auth_SOURCES = tests/http_auth.cpp
+tests_http_auth_LDADD = libgromox_common.la
 tests_imapargs_SOURCES = tests/imapargs.cpp
 tests_imapargs_LDADD = ${libHX_LIBS} libgromox_common.la
 tests_jsontest_SOURCES = tests/jsontest.cpp
@@ -269,6 +271,8 @@ tests_mdigest_SOURCES = tests/mdigest.cpp
 tests_mdigest_LDADD = ${jsoncpp_LIBS} ${libHX_LIBS} ${vmime_LIBS} libgromox_common.la libgromox_mapi.la
 tests_oidc_SOURCES = tests/oidc.cpp
 tests_oidc_LDADD = ${libcrypto_LIBS} ${jsoncpp_LIBS} libgromox_auth.la libgromox_common.la
+tests_oidc_bridge_SOURCES = tests/oidc_bridge.cpp exch/oidc_provision.cpp exch/oidc_provision.hpp
+tests_oidc_bridge_LDADD = ${libcrypto_LIBS} ${jsoncpp_LIBS} ${zlib_LIBS} libgromox_auth.la libgromox_common.la libgromox_mapi.la
 tests_oidc_https_SOURCES = tests/oidc_https.cpp
 tests_oidc_https_LDADD = ${libcrypto_LIBS} ${libcurl_LIBS} ${libHX_LIBS} ${libssl_LIBS} libgromox_common.la
 tests_oidc_provision_SOURCES = tests/oidc_provision.cpp exch/oidc_provision.cpp exch/oidc_provision.hpp
@@ -355,13 +359,13 @@ EXTRA_DIST += \
 	.editorconfig .gitignore LICENSE.txt README.rst default.sym qconf \
 	${abkt_files} ${tzd_files} \
 	data/bounces/auto_response.en data/bounces/auto_response.zh data/bounces/auto_response.zh_CN data/bounces/cannot_display.en data/bounces/cannot_display.zh data/bounces/cannot_display.zh_CN data/bounces/generic_error.en data/bounces/generic_error.zh data/bounces/generic_error.zh_CN data/bounces/mail_delivered.en data/bounces/mail_delivered.ja data/bounces/mail_delivered.zh data/bounces/mail_delivered.zh_CN data/bounces/mail_too_large.en data/bounces/mail_too_large.zh data/bounces/mail_too_large.zh_CN data/bounces/mailbox_full.en data/bounces/mailbox_full.ja data/bounces/mailbox_full.zh data/bounces/mailbox_full.zh_CN data/bounces/mlist_domain.en data/bounces/mlist_domain.ja data/bounces/mlist_domain.zh data/bounces/mlist_domain.zh_CN data/bounces/mlist_internal.en data/bounces/mlist_internal.ja data/bounces/mlist_internal.zh data/bounces/mlist_internal.zh_CN data/bounces/mlist_specified.en data/bounces/mlist_specified.ja data/bounces/mlist_specified.zh data/bounces/mlist_specified.zh_CN data/bounces/no_user.en data/bounces/no_user.ja data/bounces/no_user.zh data/bounces/no_user.zh_CN data/bounces/notify_non_read.en data/bounces/notify_non_read.zh data/bounces/notify_non_read.zh_CN data/bounces/notify_read.en data/bounces/notify_read.zh data/bounces/notify_read.zh_CN data/bounces/operation_error.en data/bounces/operation_error.ja data/bounces/operation_error.zh data/bounces/operation_error.zh_CN \
-	doc/changelog.rst doc/charset.rst doc/commchan.svg doc/downgrade.rst doc/error_codes.rst doc/exmdb.html doc/ews_spec.rst doc/faq.rst doc/folderrefs.txt doc/glossary.rst doc/install.rst doc/known_bugs.rst doc/mascot.svg doc/mtformat.rst doc/outlook_oof_spec.rst doc/outlook_rule_spec.rst doc/oxoabkt.rst doc/oxocal_notes.rst doc/protocols.rst doc/string_props.rst doc/user_properties.rst \
+	doc/changelog.rst doc/charset.rst doc/commchan.svg doc/downgrade.rst doc/error_codes.rst doc/exmdb.html doc/ews_spec.rst doc/faq.rst doc/folderrefs.txt doc/glossary.rst doc/install.rst doc/known_bugs.rst doc/mascot.svg doc/mtformat.rst doc/oidc-bridge.json doc/oidc-interop.rst doc/outlook_oof_spec.rst doc/outlook_rule_spec.rst doc/oxoabkt.rst doc/oxocal_notes.rst doc/protocols.rst doc/string_props.rst doc/user_properties.rst \
 	${header_files} include/gromox/paths.h.in lib/mapi/oxcmail_int.hpp \
 	php_mapi/mapi.stub.php \
 	system/gromox-delivery-queue.tps system/gromox-delivery.tps system/gromox-event.tps system/gromox-http.tps system/gromox-imap.tps system/gromox-istore.tps system/gromox-midb.tps system/gromox-pop3.tps system/gromox-snapshot.tps system/gromox-zcore.tps \
 	system/selinux/gromox.fc system/selinux/gromox.if system/selinux/gromox.te system/selinux/readme.rst \
 	tests/eps_1_01_03.b tests/eps_1_02.b tests/eps_1_04.b tests/eps_2_05.b tests/epv_1.b tests/epv_2.b tests/epv_3.b tests/epv_4.b \
-	tests/gxl-475.ics tests/gxl-598.ics tests/httppipe.pl tests/mainstub.cpp tests/zlogin.php \
+	tests/gxl-475.ics tests/gxl-598.ics tests/http_oidc_live.py tests/httppipe.pl tests/mainstub.cpp tests/oidc_http_live.py tests/zlogin.php \
 	tools/abtohex tools/create_k2g_migration_lists.sh tools/defs2php.pl tools/defs2php.sh tools/duplogid tools/enumsort tools/exchange2grommunio.ps1 tools/exmidl.pl tools/exmidl.sh tools/genmails tools/hunpack tools/includesort tools/kopano2grommunio.sh tools/mpak.pl tools/mpak.sh tools/procnames tools/proptagsort tools/gromox-rtftohtml.in tools/smtpaddr.cpp tools/smtpaddr.rst tools/stackusage tools/tzdef_decode tools/warncount tools/zcidl.pl tools/zcidl.sh
 
 data/abkt.pak: ${abkt_files}

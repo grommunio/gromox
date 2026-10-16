@@ -25,7 +25,7 @@
 #include "pdu_processor.hpp"
 
 enum class auth_method {
-	none, basic, negotiate, negotiate_b64,
+	none, basic, negotiate, negotiate_b64, bearer,
 };
 
 /* enumeration of http_parser */
