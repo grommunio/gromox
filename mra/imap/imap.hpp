@@ -43,7 +43,7 @@ enum {
 };
 
 enum class iproto_stat {
-	none = 0, noauth, username, password, auth, select,
+	none = 0, noauth, username, password, xoauth2, xoauth2_error, auth, select,
 };
 
 enum class isched_stat {
@@ -191,6 +191,7 @@ extern int icp_starttls(std::span<std::string>, imap_context &);
 extern int icp_authenticate(std::span<std::string>, imap_context &);
 extern int icp_username(const char *cmdbuf, imap_context &);
 extern int icp_password(const char *cmdbuf, imap_context &);
+extern int icp_xoauth2_response(const char *cmdbuf, imap_context &);
 extern int icp_login(std::span<std::string> argv, imap_context &);
 extern int icp_idle(std::span<std::string> argv, imap_context &);
 extern int icp_select(std::span<std::string> argv, imap_context &);
@@ -241,6 +242,7 @@ extern bool (*system_services_judge_addr)(const char *host, std::string &reason)
 extern bool (*system_services_judge_user)(const char *);
 extern void (*system_services_ban_user)(const char *, int);
 extern authmgr_login_t system_services_auth_login;
+extern authmgr_login_t2 system_services_auth_login_oidc;
 extern void (*system_services_install_event_stub)(void (*)(char *));
 extern void (*system_services_broadcast_event)(const char *);
 extern void (*system_services_broadcast_select)(const char *, const std::string &fld);
@@ -249,4 +251,4 @@ extern void (*system_services_broadcast_unselect)(const char *, const std::strin
 extern std::shared_ptr<config_file> g_config_file;
 extern unsigned int g_imapcmd_debug;
 extern int g_max_auth_times, g_block_auth_fail;
-extern bool g_support_tls, g_force_tls, g_rfc9051_enable, g_expunge_on_delete;
+extern bool g_support_tls, g_force_tls, g_rfc9051_enable, g_expunge_on_delete, g_imap_auth_oidc;

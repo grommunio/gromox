@@ -1573,22 +1573,6 @@ int icp_starttls(std::span<std::string> argv, imap_context &ctx)
 	return 1704;
 }
 
-int icp_authenticate(std::span<std::string> argv, imap_context &ctx)
-{
-	auto pcontext = &ctx;
-	if (g_support_tls && g_force_tls && pcontext->connection.ssl == nullptr)
-		return 1802;
-	if (argv.size() != 3 || strcasecmp(argv[2].c_str(), "LOGIN") != 0)
-		return 1800;
-	if (pcontext->is_authed())
-		return 1803;
-	gx_strlcpy(pcontext->tag_string, argv[0].c_str(), std::size(pcontext->tag_string));
-	pcontext->proto_stat = iproto_stat::username;
-	static constexpr char prompt[] = "+ VXNlciBOYW1lAA==\r\n";
-	imap_parser_safe_write(pcontext, prompt, strlen(prompt));
-    return DISPATCH_CONTINUE;
-}
-
 static int icp_username2(const char *cmdbuf, imap_context &ctx)
 {
 	auto pcontext = &ctx;

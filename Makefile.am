@@ -97,7 +97,7 @@ lda_SOURCES = mda/lda.cpp
 lda_LDADD = ${libHX_LIBS} ${vmime_LIBS} libgromox_common.la libgxs_mysql_adaptor.la
 pop3_SOURCES = mra/pop3/cmd.cpp mra/pop3/main.cpp mra/pop3/parser.cpp mra/pop3/pop3.hpp mra/pop3/resource.cpp
 pop3_LDADD = -lpthread ${libcrypto_LIBS} ${libHX_LIBS} ${libssl_LIBS} libgromox_auth.la libgromox_authz.la libgromox_common.la libgromox_exrpc.la libgxs_event_proxy.la libgxs_midb_agent.la libgxs_mysql_adaptor.la
-imap_SOURCES = mra/imap/cmd.cpp mra/imap/imap.hpp mra/imap/main.cpp mra/imap/parser.cpp mra/imap/resource.cpp
+imap_SOURCES = mra/imap/auth.cpp mra/imap/cmd.cpp mra/imap/imap.hpp mra/imap/main.cpp mra/imap/parser.cpp mra/imap/resource.cpp mra/xoauth2.hpp
 imap_LDADD = -lpthread ${libcrypto_LIBS} ${fmt_LIBS} ${libHX_LIBS} ${jsoncpp_LIBS} ${libssl_LIBS} libgromox_auth.la libgromox_authz.la libgromox_common.la libgromox_exrpc.la libgromox_mapi.la libgxs_event_proxy.la libgxs_event_stub.la libgxs_midb_agent.la libgxs_mysql_adaptor.la
 libgxs_event_proxy_la_SOURCES = mra/event_proxy.cpp
 libgxs_event_proxy_la_LDFLAGS = ${default_SYFLAGS}
@@ -234,7 +234,7 @@ mapi_la_LDFLAGS += -Wl,--allow-shlib-undefined
 endif
 EXTRA_mapi_la_DEPENDENCIES = default.sym
 
-noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/dnsbl_check tests/ewsrules tests/exrpctest tests/gxl-383 tests/http_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tools/tzdump
+noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/dnsbl_check tests/ewsrules tests/exrpctest tests/gxl-383 tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tests/xoauth2 tools/tzdump
 if HAVE_ESEDB
 noinst_PROGRAMS += tests/epv_unpack
 endif
@@ -243,7 +243,7 @@ noinst_PROGRAMS += tests/gssauth
 endif
 dldcheck_SOURCES = tools/dldcheck.cpp
 dldcheck_LDADD = ${dl_LIBS} ${libHX_LIBS}
-TESTS = tests/bodyconv tests/ewsrules tests/http_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/utiltest
+TESTS = tests/bodyconv tests/ewsrules tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/utiltest tests/xoauth2
 tests_bodyconv_SOURCES = tests/bodyconv.cpp
 tests_bodyconv_LDADD = ${libHX_LIBS} libgromox_common.la libgromox_mapi.la
 tests_compress_SOURCES = tests/compress.cpp
@@ -263,6 +263,8 @@ tests_gxl_383_SOURCES = tests/gxl-383.cpp
 tests_gxl_383_LDADD = libgromox_common.la libgromox_exrpc.la libgromox_mapi.la
 tests_http_auth_SOURCES = tests/http_auth.cpp
 tests_http_auth_LDADD = libgromox_common.la
+tests_imap_auth_SOURCES = tests/imap_auth.cpp
+tests_imap_auth_LDADD = ${libHX_LIBS} ${libssl_LIBS} libgromox_common.la libgromox_mapi.la
 tests_imapargs_SOURCES = tests/imapargs.cpp
 tests_imapargs_LDADD = ${libHX_LIBS} libgromox_common.la
 tests_jsontest_SOURCES = tests/jsontest.cpp
@@ -289,6 +291,8 @@ tests_utiltest_SOURCES = tests/utiltest.cpp
 tests_utiltest_LDADD = ${libHX_LIBS} libgromox_common.la libgromox_exrpc.la libgromox_mapi.la
 tests_vcard_SOURCES = tests/vcard.cpp
 tests_vcard_LDADD = ${libHX_LIBS} libgromox_common.la libgromox_mapi.la
+tests_xoauth2_SOURCES = tests/xoauth2.cpp
+tests_xoauth2_LDADD = libgromox_common.la
 tools_authtry_SOURCES = tools/authtry.cpp
 tools_authtry_LDADD = ${libHX_LIBS} ${libldap_LIBS} libgromox_auth.la libgromox_authz.la libgromox_common.la libgxs_mysql_adaptor.la
 tools_ddbg_SOURCES = tools/ddbg.cpp
@@ -366,7 +370,7 @@ EXTRA_DIST += \
 	system/selinux/gromox.fc system/selinux/gromox.if system/selinux/gromox.te system/selinux/readme.rst \
 	tests/eps_1_01_03.b tests/eps_1_02.b tests/eps_1_04.b tests/eps_2_05.b tests/epv_1.b tests/epv_2.b tests/epv_3.b tests/epv_4.b \
 	tests/gxl-475.ics tests/gxl-598.ics tests/http_oidc_live.py tests/httppipe.pl tests/mainstub.cpp tests/oidc_http_live.py tests/zlogin.php \
-	tools/abtohex tools/create_k2g_migration_lists.sh tools/defs2php.pl tools/defs2php.sh tools/duplogid tools/enumsort tools/exchange2grommunio.ps1 tools/exmidl.pl tools/exmidl.sh tools/genmails tools/hunpack tools/includesort tools/kopano2grommunio.sh tools/mpak.pl tools/mpak.sh tools/procnames tools/proptagsort tools/gromox-rtftohtml.in tools/smtpaddr.cpp tools/smtpaddr.rst tools/stackusage tools/tzdef_decode tools/warncount tools/zcidl.pl tools/zcidl.sh
+	tools/abtohex tools/create_k2g_migration_lists.sh tools/defs2php.pl tools/defs2php.sh tools/duplogid tools/enumsort tools/exchange2grommunio.ps1 tools/exmidl.pl tools/exmidl.sh tools/genmails tools/hunpack tools/includesort tools/kopano2grommunio.sh tools/mpak.pl tools/mpak.sh tools/procnames tools/proptagsort tools/gromox-rtftohtml.in tools/smtpaddr.cpp tools/smtpaddr.rst tools/stackusage tools/thunderbird_oauth_provider/README.md tools/thunderbird_oauth_provider/manifest.json tools/tzdef_decode tools/warncount tools/zcidl.pl tools/zcidl.sh
 
 data/abkt.pak: ${abkt_files}
 	${AM_V_GEN}${MKDIR_P} data

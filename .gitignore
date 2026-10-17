@@ -83,6 +83,7 @@ Makefile.in
 /tests/gssauth
 /tests/gxl-383
 /tests/http_auth
+/tests/imap_auth
 /tests/imapargs
 /tests/jsontest
 /tests/lzxpress
@@ -97,6 +98,7 @@ Makefile.in
 /tests/utf8filter
 /tests/utiltest
 /tests/vcard
+/tests/xoauth2
 /tests/zendfake
 /tests/*.log
 /tests/*.trs

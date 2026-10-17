@@ -632,6 +632,17 @@ static tproc_status ps_cmd_processing(imap_context &ctx)
 		else
 			pcontext->read_offset = 0;
 
+		if (ctx.proto_stat == iproto_stat::xoauth2 ||
+		    ctx.proto_stat == iproto_stat::xoauth2_error) {
+			auto ret = icp_xoauth2_response(ctx.command_buffer, ctx);
+			ctx.command_len = 0;
+			safe_memset(ctx.command_buffer, 0, std::size(ctx.command_buffer));
+			safe_memset(ctx.read_buffer + ctx.read_offset, 0,
+			            std::size(ctx.read_buffer) - ctx.read_offset);
+			if (ret == DISPATCH_SHOULD_CLOSE)
+				return ps_end_processing(&ctx);
+			return tproc_status::literal_processing;
+		}
 		if (iproto_stat::username == pcontext->proto_stat) {
 			icp_username(pcontext->command_buffer, ctx);
 			pcontext->command_len = 0;
@@ -1654,28 +1665,31 @@ static int imap_parser_dispatch_cmd2(std::span<std::string> argv,
 static int imap_parser_dispatch_cmd(std::span<std::string> argv, imap_context &ctx) try
 {
 	assert(argv.size() >= 2);
-	/*
-	 * cmd2 can/will further tokenize the argv[n] strings, e.g. replacing
-	 * spaces with \0. That would impact our debug printing. Make a copy.
-	 */
+	const bool credentials = strcasecmp(argv[1].c_str(), "LOGIN") == 0 ||
+	                         strcasecmp(argv[1].c_str(), "AUTHENTICATE") == 0;
+	/* Command handlers may modify arguments; copy only noncredential commands for logging. */
 	std::vector<std::string> argv_copy;
 	auto ac_clean = HX::make_scope_exit([&]() {
-		for (size_t i = 0; i < argv_copy.size(); ++i)
-			safe_memset(argv_copy[i].data(), 0, argv_copy[i].size());
+		for (auto &arg : argv_copy)
+			safe_memset(arg.data(), 0, arg.size());
+		if (credentials) {
+			/* Parsed strings own copies; preserve only the public tag and command. */
+			for (size_t i = 2; i < argv.size(); ++i)
+				safe_memset(argv[i].data(), 0, argv[i].size());
+			safe_memset(ctx.command_buffer, 0, std::size(ctx.command_buffer));
+			safe_memset(ctx.read_buffer + ctx.read_offset, 0,
+			            std::size(ctx.read_buffer) - ctx.read_offset);
+		}
 	});
-	if (g_imapcmd_debug != 0)
+	if (g_imapcmd_debug != 0 && !credentials)
 		argv_copy.assign(argv.begin(), argv.end());
 	auto ret = imap_parser_dispatch_cmd2(argv, ctx);
 	auto code = ret & DISPATCH_VALMASK;
 	if (g_imapcmd_debug >= 2 || (g_imapcmd_debug >= 1 && code != 0 && code != 1700)) {
-		/*
-		 * Can't really hide AUTHENTICATE because the prompts
-		 * and answers are backend-specific.
-		 */
 		fprintf(stderr, "[%s]:%hu %s ", ctx.connection.client_addr,
 			ctx.connection.client_port, ctx.username);
-		if (strcasecmp(argv_copy[1].c_str(), "LOGIN") == 0) {
-			fprintf(stderr, "< LOGIN ****: ret=%xh code=%u\n", ret, code);
+		if (credentials) {
+			fprintf(stderr, "< AUTH ****: ret=%xh code=%u\n", ret, code);
 		} else {
 			fprintf(stderr, "<");
 			for (const auto &a : argv_copy)
