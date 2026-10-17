@@ -99,6 +99,7 @@ Makefile.in
 /tests/utiltest
 /tests/vcard
 /tests/xoauth2
+/tests/zcore_oidc
 /tests/zendfake
 /tests/*.log
 /tests/*.trs
