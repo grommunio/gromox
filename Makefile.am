@@ -321,7 +321,7 @@ dist_man_MANS = \
 	doc/gromox-kdb2mt.8 doc/gromox-mailq.8 doc/gromox-mbck.8 \
 	doc/gromox-mbop.8 doc/gromox-mbox2mt.8 doc/gromox-mbsize.8 \
 	doc/gromox-mkmidb.8 doc/gromox-mkprivate.8 doc/gromox-mkpublic.8 \
-	doc/gromox-mt2exm.8 doc/gromox-oxm2mt.8 doc/gromox-pff2mt.8 \
+	doc/gromox-mt2exm.8 doc/gromox-oidc.7gx doc/gromox-oxm2mt.8 doc/gromox-pff2mt.8 \
 	doc/gromox-selinux.5 doc/gromox-snapshot.8 doc/gromox-tnef2mt.8 \
 	doc/gromox-vcf2mt.8 doc/http.8gx doc/imap.8gx doc/istore.8gx \
 	doc/kdb-uidextract.8 doc/kdb-uidextract-limited.8 \
@@ -364,7 +364,7 @@ EXTRA_DIST += \
 	.editorconfig .gitignore LICENSE.txt README.rst default.sym qconf \
 	${abkt_files} ${tzd_files} \
 	data/bounces/auto_response.en data/bounces/auto_response.zh data/bounces/auto_response.zh_CN data/bounces/cannot_display.en data/bounces/cannot_display.zh data/bounces/cannot_display.zh_CN data/bounces/generic_error.en data/bounces/generic_error.zh data/bounces/generic_error.zh_CN data/bounces/mail_delivered.en data/bounces/mail_delivered.ja data/bounces/mail_delivered.zh data/bounces/mail_delivered.zh_CN data/bounces/mail_too_large.en data/bounces/mail_too_large.zh data/bounces/mail_too_large.zh_CN data/bounces/mailbox_full.en data/bounces/mailbox_full.ja data/bounces/mailbox_full.zh data/bounces/mailbox_full.zh_CN data/bounces/mlist_domain.en data/bounces/mlist_domain.ja data/bounces/mlist_domain.zh data/bounces/mlist_domain.zh_CN data/bounces/mlist_internal.en data/bounces/mlist_internal.ja data/bounces/mlist_internal.zh data/bounces/mlist_internal.zh_CN data/bounces/mlist_specified.en data/bounces/mlist_specified.ja data/bounces/mlist_specified.zh data/bounces/mlist_specified.zh_CN data/bounces/no_user.en data/bounces/no_user.ja data/bounces/no_user.zh data/bounces/no_user.zh_CN data/bounces/notify_non_read.en data/bounces/notify_non_read.zh data/bounces/notify_non_read.zh_CN data/bounces/notify_read.en data/bounces/notify_read.zh data/bounces/notify_read.zh_CN data/bounces/operation_error.en data/bounces/operation_error.ja data/bounces/operation_error.zh data/bounces/operation_error.zh_CN \
-	doc/changelog.rst doc/charset.rst doc/commchan.svg doc/downgrade.rst doc/error_codes.rst doc/exmdb.html doc/ews_spec.rst doc/faq.rst doc/folderrefs.txt doc/glossary.rst doc/install.rst doc/known_bugs.rst doc/mascot.svg doc/mtformat.rst doc/oidc-bridge.json doc/oidc-eas.rst doc/oidc-interop.rst doc/outlook_oof_spec.rst doc/outlook_rule_spec.rst doc/oxoabkt.rst doc/oxocal_notes.rst doc/protocols.rst doc/string_props.rst doc/user_properties.rst \
+	doc/changelog.rst doc/charset.rst doc/commchan.svg doc/downgrade.rst doc/error_codes.rst doc/exmdb.html doc/ews_spec.rst doc/faq.rst doc/folderrefs.txt doc/glossary.rst doc/install.rst doc/known_bugs.rst doc/mascot.svg doc/mtformat.rst doc/oidc-bridge.json doc/oidc-eas.rst doc/oidc-interop.rst doc/oidc-keycloak.rst doc/outlook_oof_spec.rst doc/outlook_rule_spec.rst doc/oxoabkt.rst doc/oxocal_notes.rst doc/protocols.rst doc/string_props.rst doc/user_properties.rst \
 	${header_files} include/gromox/paths.h.in lib/mapi/oxcmail_int.hpp \
 	php_mapi/mapi.stub.php \
 	system/gromox-delivery-queue.tps system/gromox-delivery.tps system/gromox-event.tps system/gromox-http.tps system/gromox-imap.tps system/gromox-istore.tps system/gromox-midb.tps system/gromox-pop3.tps system/gromox-snapshot.tps system/gromox-zcore.tps \
