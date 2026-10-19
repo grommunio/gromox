@@ -100,6 +100,21 @@ struct GX_EXPORT sql_user {
 	std::weak_ordering operator<=>(const sql_user &o) const;
 };
 
+/**
+ * The users or domains row of a store directory
+ *
+ * @dir:        the directory as it is stored in the row
+ * @homeserver: hostname of the server entry, empty if there is none
+ * @status:     users.address_status or domains.domain_status
+ * @lang:       only filled for users, like @dtypx
+ */
+struct GX_EXPORT sql_dir_info {
+	std::string dir, homeserver, lang;
+	unsigned int id = 0, status = 0;
+	enum display_type dtypx = DT_MAILUSER;
+	bool is_pvt = false;
+};
+
 struct GX_EXPORT sql_group {
 	unsigned int id;
 	std::string name, title;
@@ -143,6 +158,7 @@ extern GX_EXPORT bool mysql_adaptor_check_same_org2(const char *domainname1, con
 extern GX_EXPORT bool mysql_adaptor_get_mlist_memb(const char *username, const char *from, int *presult, std::vector<std::string> &);
 extern GX_EXPORT gromox::errno_t mysql_adaptor_get_homeserver(const char *ent, bool is_pvt, std::pair<std::string, std::string> &);
 extern GX_EXPORT gromox::errno_t mysql_adaptor_get_homeserver_for_dir(const char *dir, bool *is_pvt, std::string &);
+extern GX_EXPORT gromox::errno_t mysql_adaptor_get_dir_info(const char *dir, sql_dir_info &);
 extern GX_EXPORT gromox::errno_t mysql_adaptor_scndstore_hints(unsigned int pri, std::vector<sql_user> &hints);
 extern GX_EXPORT int mysql_adaptor_domain_list_query(const char *dom);
 extern GX_EXPORT int mysql_adaptor_mbop_userlist(std::vector<sql_user> &);
