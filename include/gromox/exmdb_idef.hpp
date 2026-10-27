@@ -144,3 +144,4 @@ EXMIDL(autoreply_getprop, (const char *dir, cpid_t cpid, proptag_cspan pproptags
 EXMIDL(autoreply_setprop, (const char *dir, cpid_t cpid, const TPROPVAL_ARRAY *ppropvals, IDLOUT PROBLEM_ARRAY *problems))
 EXMIDL(read_delegates, (const char *dir, uint32_t mode, IDLOUT std::vector<std::string> *userlist))
 EXMIDL(write_delegates, (const char *dir, uint32_t mode, const std::vector<std::string> &userlist))
+EXMIDL(create_store, (const char *dir, IDLOUT ec_error_t *e_result))

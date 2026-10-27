@@ -10,30 +10,38 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <memory>
+#include <new>
 #include <sqlite3.h>
 #include <string>
+#include <string_view>
 #include <unistd.h>
 #include <utility>
 #include <vector>
 #include <fmt/format.h>
 #include <libHX/io.h>
+#include <libHX/scope.hpp>
 #include <libHX/string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <gromox/algorithm.hpp>
+#include <gromox/config_file.hpp>
 #include <gromox/database.h>
+#include <gromox/dbop.h>
 #include <gromox/exmdb_common_util.hpp>
 #include <gromox/exmdb_server.hpp>
 #include <gromox/fileio.h>
-#include <gromox/config_file.hpp>
 #include <gromox/mail_func.hpp>
 #include <gromox/mapi_types.hpp>
 #include <gromox/mapidefs.h>
+#include <gromox/mapierr.hpp>
+#include <gromox/mkstore.hpp>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/tie.hpp>
 #include <gromox/usercvt.hpp>
+#include <gromox/util.hpp>
 #include "db_engine.hpp"
+#include "parser.hpp"
 
 using LLU = unsigned long long;
 using namespace std::string_literals;
@@ -1104,4 +1112,223 @@ BOOL exmdb_server::write_delegates(const char *dir, uint32_t mode,
 		return false;
 	}
 	return TRUE;
+}
+
+static bool store_dir_syntax_ok(std::string_view dir)
+{
+	/* gx_mkbasedir takes 255 bytes and "/eml/R-xx" is appended */
+	if (dir.empty() || dir[0] != '/' || dir.size() > 246)
+		return false;
+	/* midb commands cannot convey these */
+	for (unsigned char c : dir)
+		if (c < 0x21 || c == 0x7f || c == '{')
+			return false;
+	unsigned int ncomp = 0;
+	while (!dir.empty()) {
+		dir.remove_prefix(1);
+		auto comp = dir.substr(0, dir.find('/'));
+		if (comp.empty() || comp == "." || comp == "..")
+			return false;
+		dir.remove_prefix(comp.size());
+		++ncomp;
+	}
+	return ncomp >= 2;
+}
+
+static ec_error_t store_fserr(int e)
+{
+	return e == EACCES || e == EPERM || e == EROFS ? STG_E_ACCESSDENIED : ecError;
+}
+
+static bool store_dir_check(const char *dir, sql_dir_info &info,
+    ec_error_t &result)
+{
+	result = ecInvalidParam;
+	if (!store_dir_syntax_ok(dir))
+		return true;
+	auto err = mysql_adaptor_get_dir_info(dir, info);
+	if (err == ENOENT) {
+		result = ecNotFound;
+	} else if (err == ELOOP) {
+		mlog(LV_ERR, "E-2769: %s overlaps another maildir or homedir",
+			dir);
+		result = ecAccessDenied;
+	} else if (err != 0) {
+		mlog(LV_ERR, "E-2770: get_dir_info %s: %s", dir, strerror(err));
+		return false;
+	} else if (info.dir != dir) {
+		/* SQL compares by collation, the filesystem by bytes */
+		result = ecNotFound;
+	} else if (info.is_pvt != exmdb_server::is_private()) {
+		result = ecInvalidParam;
+	} else if (!info.homeserver.empty() && info.homeserver != g_host_id) {
+		mlog(LV_ERR, "E-2771: %s is served by %s, not by %s", dir,
+			info.homeserver.c_str(), g_host_id.c_str());
+		result = ecAccessDenied;
+	} else {
+		result = ecSuccess;
+	}
+	return true;
+}
+
+static std::unique_ptr<DIR, file_deleter>
+store_opendir(int dfd, const char *name)
+{
+	wrapfd fd = openat(dfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+	            O_CLOEXEC);
+	auto d = fd.get() >= 0 ? fdopendir(fd.get()) : nullptr;
+	if (d != nullptr)
+		fd.release();
+	return std::unique_ptr<DIR, file_deleter>(d);
+}
+
+static bool store_only_dirs(int dfd, const char *name)
+{
+	auto dh = store_opendir(dfd, name);
+	if (dh == nullptr)
+		return false;
+	const struct dirent *de;
+	for (errno = 0; (de = readdir(dh.get())) != nullptr; errno = 0) {
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0)
+			continue;
+		if (!store_only_dirs(dirfd(dh.get()), de->d_name))
+			return false;
+	}
+	return errno == 0;
+}
+
+static ec_error_t store_dir_vacant(const char *dir)
+{
+	struct stat sb;
+	if (lstat(dir, &sb) != 0) {
+		if (errno == ENOENT)
+			return ecSuccess;
+		auto se = errno;
+		mlog(LV_ERR, "E-2777: lstat %s: %s", dir, strerror(se));
+		return store_fserr(se);
+	}
+	if (!S_ISDIR(sb.st_mode) || !store_only_dirs(AT_FDCWD, dir))
+		return ecDuplicateName;
+	/* tables.sqlite3 could not be created later */
+	if (access(dir, W_OK | X_OK) != 0 && errno != ENOENT) {
+		auto se = errno;
+		mlog(LV_ERR, "E-2792: access %s: %s", dir, strerror(se));
+		return store_fserr(se);
+	}
+	return ecSuccess;
+}
+
+static ec_error_t store_mkdb(const char *dir, const sql_dir_info &info)
+{
+	auto exmdb_dir = dir + "/exmdb"s;
+	auto dbpath = exmdb_dir + "/exchange.sqlite3";
+	auto ret = gx_mkbasedir(dbpath.c_str(),
+	           FMODE_PRIVATE | S_IXUSR | S_IXGRP);
+	if (ret < 0) {
+		mlog(LV_ERR, "E-2772: mkbasedir %s: %s", dbpath.c_str(),
+			strerror(-ret));
+		return store_fserr(-ret);
+	}
+	gromox::tmpfile tf;
+	auto fd = tf.open_linkable(exmdb_dir.c_str(), O_RDWR | O_EXCL | O_CLOEXEC,
+	          FMODE_PRIVATE);
+	if (fd < 0) {
+		mlog(LV_ERR, "E-2773: open %s: %s", tf.m_path.c_str(), strerror(-fd));
+		return store_fserr(-fd);
+	}
+	sqlite3 *db = nullptr;
+	auto cl_0 = HX::make_scope_exit([&]() { sqlite3_close_v2(db); });
+	ret = sqlite3_open_v2(tf.m_path.c_str(), &db,
+	      SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, nullptr);
+	if (ret != SQLITE_OK) {
+		mlog(LV_ERR, "E-2774: sqlite3_open %s: %s",
+			tf.m_path.c_str(), sqlite3_errstr(ret));
+		return ecError;
+	}
+	/* No journal file that could be left behind */
+	if (gx_sql_exec(db, "PRAGMA journal_mode=MEMORY") != SQLITE_OK)
+		return ecError;
+	{
+		auto xact = gx_sql_begin(db, txn_mode::write);
+		if (!xact)
+			return ecError;
+		auto kind = info.is_pvt ? sqlite_kind::pvt : sqlite_kind::pub;
+		ret = dbop_sqlite_create(db, kind, 0);
+		if (ret == 0 && info.is_pvt)
+			ret = mkstore_private(db, info.id, info.lang.c_str(),
+			      get_data_path(), 0);
+		else if (ret == 0)
+			ret = mkstore_public(db, info.id, get_data_path(), 0);
+		if (ret != 0 || xact.commit() != SQLITE_OK)
+			return ecError;
+	}
+	sqlite3_close_v2(db);
+	db = nullptr;
+	auto err = tf.link_to_noreplace(dbpath.c_str());
+	if (err == EEXIST)
+		return ecDuplicateName;
+	if (err != 0) {
+		mlog(LV_ERR, "E-2776: link %s %s: %s", tf.m_path.c_str(),
+			dbpath.c_str(), strerror(err));
+		return ecError;
+	}
+	return ecSuccess;
+}
+
+/**
+ * The create_store call makes the mailbox directory and exmdb/exchange.sqlite3
+ * for a user or domain, like gromox-mkprivate(8) and gromox-mkpublic(8) do.
+ * The directory has to be the maildir or homedir of exactly one user or domain
+ * in the SQL database. This server must be the home server of that entry, and
+ * the directory must not lie above or below the directory of another entry.
+ * The service needs write permission on the directory above the mailbox
+ * directory.
+ *
+ * Results other than ecSuccess:
+ * - ecDuplicateName: There is something at the place of the mailbox directory.
+ * - ecBusy: The store is in use or in maintenance mode.
+ * - STG_E_ACCESSDENIED: The service lacks filesystem permissions.
+ * - ecAccessDenied: The directory overlaps with that of another user or domain
+ *   or is served by another host. create_store: the object has no mailbox.
+ * - ecInvalidParam: The directory name is malformed or of the wrong store type
+ *   for the connection.
+ * - ecNotFound: No user or domain has that directory.
+ * - ecError: Anything else. The log of the service has the reason.
+ */
+BOOL exmdb_server::create_store(const char *dir, ec_error_t *e_result) try
+{
+	sql_dir_info info;
+	if (!store_dir_check(dir, info, *e_result))
+		return false;
+	if (*e_result != ecSuccess)
+		return TRUE;
+	if (info.is_pvt && info.dtypx != DT_MAILUSER &&
+	    info.dtypx != DT_ROOM && info.dtypx != DT_EQUIPMENT) {
+		mlog(LV_ERR, "E-2791: %s: display type %xh has no mailbox",
+			dir, static_cast<unsigned int>(info.dtypx));
+		*e_result = ecAccessDenied;
+		return TRUE;
+	}
+	/* Claiming would unload a store that is there. */
+	*e_result = store_dir_vacant(dir);
+	if (*e_result != ecSuccess)
+		return TRUE;
+	if (!db_engine_claim(dir)) {
+		*e_result = ecBusy;
+		return TRUE;
+	}
+	auto cl_0 = HX::make_scope_exit([&]() { db_engine_release(dir); });
+	/* Someone else may have held the claim in between. */
+	*e_result = store_dir_vacant(dir);
+	if (*e_result != ecSuccess)
+		return TRUE;
+	*e_result = store_mkdb(dir, info);
+	if (*e_result != ecSuccess)
+		return TRUE;
+	mlog(LV_NOTICE, "I-2778: created store %s", dir);
+	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return false;
 }
