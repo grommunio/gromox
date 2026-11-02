@@ -267,6 +267,8 @@ extern void deferred_sched_arm(const char *dir, uint64_t mid_val, time_t due);
 extern void deferred_sched_cancel(const char *dir, uint64_t mid_val);
 /* Read a store's deferred_sends table and arm the scheduler for each row. */
 extern void deferred_arm_store(const char *dir);
+/* Drop the queued sends of a store that is being removed. */
+extern void deferred_cancel_store(const char *dir);
 /* Whether any deferred send is queued (keeps a split-mode worker alive). */
 extern bool deferred_pending();
 /* Implemented in message.cpp (it needs that file's static send helpers). */

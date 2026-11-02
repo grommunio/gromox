@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <memory>
 #include <new>
+#include <optional>
 #include <sqlite3.h>
 #include <string>
 #include <string_view>
@@ -49,11 +50,21 @@ using namespace gromox;
 
 namespace {
 
+struct rm_walk {
+	std::optional<dev_t> dev; /* filesystem of the top directory */
+	std::string path;
+	size_t fails = 0;
+};
+
 struct sql_del {
 	STATIC_IN_CXX23 void operator()(sqlite3 *x) CONST_BEFORE_CXX23 { sqlite3_close_v2(x); }
 };
 
 }
+
+static constexpr char store_trash_suffix[] = "@deleting";
+static constexpr const char *store_parts[] =
+	{"cid", "config", "eml", "exmdb", "ext", "tmp"};
 
 static constexpr cfg_directive oof_defaults[] = {
 	{"allow_external_oof", "0", CFG_BOOL},
@@ -1127,7 +1138,8 @@ static bool store_dir_syntax_ok(std::string_view dir)
 	while (!dir.empty()) {
 		dir.remove_prefix(1);
 		auto comp = dir.substr(0, dir.find('/'));
-		if (comp.empty() || comp == "." || comp == "..")
+		if (comp.empty() || comp == "." || comp == ".." ||
+		    comp.ends_with(store_trash_suffix))
 			return false;
 		dir.remove_prefix(comp.size());
 		++ncomp;
@@ -1327,6 +1339,232 @@ BOOL exmdb_server::create_store(const char *dir, ec_error_t *e_result) try
 	if (*e_result != ecSuccess)
 		return TRUE;
 	mlog(LV_NOTICE, "I-2778: created store %s", dir);
+	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return false;
+}
+
+static bool store_owner_deleted(const sql_dir_info &info)
+{
+	if (!info.is_pvt)
+		/* domains.domain_status has the AF_DOMAIN bits unshifted */
+		return info.status == AF_DOMAIN_DELETED >> 4;
+	return (info.status & AF_USER__MASK) == AF_USER_DELETED ||
+	       (info.status & AF_DOMAIN__MASK) == AF_DOMAIN_DELETED;
+}
+
+/* Mailboxes lie one or two levels below a domain or host directory. */
+static std::string store_find_nested(int dfd, const char *name)
+{
+	static constexpr char db[] = "/exmdb/exchange.sqlite3";
+	struct stat sb;
+	std::string sub = name;
+	if (fstatat(dfd, (sub + db).c_str(), &sb, 0) == 0)
+		return sub;
+	auto dh = store_opendir(dfd, name);
+	if (dh == nullptr)
+		return {};
+	const struct dirent *de;
+	while ((de = readdir(dh.get())) != nullptr) {
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0)
+			continue;
+		sub = name + "/"s + de->d_name;
+		if (fstatat(dfd, (sub + db).c_str(), &sb, 0) == 0)
+			return sub;
+	}
+	return {};
+}
+
+static ec_error_t store_dir_removable(const char *dir)
+{
+	struct stat sb;
+	if (lstat(dir, &sb) != 0) {
+		if (errno == ENOENT)
+			return ecSuccess;
+		auto se = errno;
+		mlog(LV_ERR, "E-2779: lstat %s: %s", dir, strerror(se));
+		return store_fserr(se);
+	}
+	if (!S_ISDIR(sb.st_mode)) {
+		mlog(LV_ERR, "E-2780: %s is not a directory", dir);
+		return ecInvalidParam;
+	}
+	auto dh = store_opendir(AT_FDCWD, dir);
+	if (dh == nullptr) {
+		if (errno == ENOENT)
+			return ecSuccess;
+		auto se = errno;
+		mlog(LV_ERR, "E-2781: open %s: %s", dir, strerror(se));
+		return store_fserr(se);
+	}
+	const struct dirent *de;
+	for (errno = 0; (de = readdir(dh.get())) != nullptr; errno = 0) {
+		std::string_view name = de->d_name;
+		bool part = std::find(std::begin(store_parts), std::end(store_parts),
+		            name) != std::end(store_parts);
+		if (name == "." || name == ".." || part ||
+		    fstatat(dirfd(dh.get()), de->d_name, &sb, AT_SYMLINK_NOFOLLOW) != 0 ||
+		    !S_ISDIR(sb.st_mode))
+			continue;
+		auto nested = store_find_nested(dirfd(dh.get()), de->d_name);
+		if (nested.empty())
+			continue;
+		mlog(LV_ERR, "E-2782: %s/%s is another mailbox",
+			dir, nested.c_str());
+		return ecInvalidParam;
+	}
+	if (errno != 0) {
+		auto se = errno;
+		mlog(LV_ERR, "E-2783: read %s: %s", dir, strerror(se));
+		return store_fserr(se);
+	}
+	return ecSuccess;
+}
+
+static void store_rm_fail(rm_walk &w, const char *op, const char *why)
+{
+	++w.fails;
+	mlog(LV_ERR, "E-2784: %s %s: %s", op, w.path.c_str(), why);
+}
+
+/* Never follows symbolic links, never leaves the first filesystem. */
+static void store_rm_entry(rm_walk &w, int dfd, const char *name)
+{
+	struct stat sb;
+	if (fstatat(dfd, name, &sb, AT_SYMLINK_NOFOLLOW) != 0) {
+		if (errno != ENOENT)
+			store_rm_fail(w, "stat", strerror(errno));
+		return;
+	}
+	if (!S_ISDIR(sb.st_mode)) {
+		if (unlinkat(dfd, name, 0) != 0 && errno != ENOENT)
+			store_rm_fail(w, "unlink", strerror(errno));
+		return;
+	}
+	if (!w.dev) {
+		w.dev = sb.st_dev;
+	} else if (sb.st_dev != *w.dev) {
+		store_rm_fail(w, "rmdir", "is on another filesystem");
+		return;
+	}
+	auto dh = store_opendir(dfd, name);
+	if (dh == nullptr) {
+		store_rm_fail(w, "open", strerror(errno));
+		return;
+	}
+	auto fails = w.fails;
+	auto plen = w.path.size();
+	const struct dirent *de;
+	for (errno = 0; (de = readdir(dh.get())) != nullptr; errno = 0) {
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0)
+			continue;
+		w.path += '/';
+		w.path += de->d_name;
+		store_rm_entry(w, dirfd(dh.get()), de->d_name);
+		w.path.resize(plen);
+	}
+	if (errno != 0)
+		store_rm_fail(w, "read", strerror(errno));
+	if (w.fails == fails && unlinkat(dfd, name, AT_REMOVEDIR) != 0 &&
+	    errno != ENOENT)
+		store_rm_fail(w, "rmdir", strerror(errno));
+}
+
+static bool store_rmtree(const std::string &path)
+{
+	rm_walk w;
+	w.path = path;
+	store_rm_entry(w, AT_FDCWD, path.c_str());
+	return w.fails == 0;
+}
+
+static bool store_rm_eph(const char *dir)
+{
+	if (exmdb_eph_prefix.empty())
+		return true;
+	bool ok = true;
+	auto leaf = exmdb_eph_prefix + "/" + dir;
+	for (const auto file : {"/tables.sqlite3", "/tablestate.sqlite3"}) {
+		for (const auto suffix : {"", "-journal", "-shm", "-wal"}) {
+			auto path = leaf + file + suffix;
+			if (unlink(path.c_str()) == 0 || errno == ENOENT)
+				continue;
+			mlog(LV_ERR, "E-2786: unlink %s: %s", path.c_str(), strerror(errno));
+			ok = false;
+		}
+	}
+	if (rmdir(leaf.c_str()) != 0 && errno != ENOENT) {
+		mlog(LV_ERR, "E-2787: rmdir %s: %s", leaf.c_str(), strerror(errno));
+		ok = false;
+	}
+	return ok;
+}
+
+/**
+ * The delete_store call removes the mailbox directory of a user or domain that
+ * is marked as deleted. The directory is renamed to <dir>@deleting and then
+ * removed with its content. Symbolic links are removed and not followed. What
+ * cannot be removed stays in <dir>@deleting, and another call tries again.
+ *
+ * - ecAccessDenied: delete_store: the user or domain is not marked as deleted.
+ * - ecInvalidParam: delete_store: it is not a directory or holds other mailboxes.
+ * - ecWarnWithErrors: The store was removed, but something is left in
+ *   dir@deleting.
+ */
+BOOL exmdb_server::delete_store(const char *dir, ec_error_t *e_result) try
+{
+	sql_dir_info info;
+	if (!store_dir_check(dir, info, *e_result))
+		return false;
+	if (*e_result != ecSuccess)
+		return TRUE;
+	if (!store_owner_deleted(info)) {
+		mlog(LV_ERR, "E-2793: %s: %s not marked as deleted, status %xh",
+			dir, info.is_pvt ? "user" : "domain", info.status);
+		*e_result = ecAccessDenied;
+		return TRUE;
+	}
+	*e_result = store_dir_removable(dir);
+	if (*e_result != ecSuccess)
+		return TRUE;
+	if (!db_engine_claim(dir)) {
+		*e_result = ecBusy;
+		return TRUE;
+	}
+	auto cl_0 = HX::make_scope_exit([&]() { db_engine_release(dir); });
+
+	struct stat sb;
+	bool gone = lstat(dir, &sb) != 0 && errno == ENOENT;
+	/* Remove the leftovers of an interrupted call first. */
+	auto trash = dir + std::string(store_trash_suffix);
+	if (!store_rmtree(trash)) {
+		*e_result = gone ? ecWarnWithErrors : ecError;
+		return TRUE;
+	}
+	bool clean = true;
+	if (!gone) {
+		if (rename(dir, trash.c_str()) != 0) {
+			auto se = errno;
+			mlog(LV_ERR, "E-2788: rename %s %s: %s", dir,
+				trash.c_str(), strerror(se));
+			*e_result = store_fserr(se);
+			return TRUE;
+		}
+		/* The store is gone. Later failures are no errors. */
+		deferred_cancel_store(dir);
+		clean = store_rmtree(trash);
+		if (clean)
+			mlog(LV_NOTICE, "I-2789: removed store %s", dir);
+		else
+			mlog(LV_WARN, "W-2790: removed store %s, but not all of %s",
+				dir, trash.c_str());
+	}
+	if (!store_rm_eph(dir))
+		clean = false;
+	*e_result = clean ? ecSuccess : ecWarnWithErrors;
 	return TRUE;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);

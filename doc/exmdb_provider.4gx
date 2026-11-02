@@ -327,6 +327,82 @@ pdu := {
 }
 .EE
 .in
+<<<<<<< HEAD
+||||||| parent of 7d9dc1398 (exmdb: add delete_store EXRPC)
+.PP
+A request with an unknown call ID is answered with response code 7 and the
+connection is closed. Servers which do that return a string for
+PR_EC_SERVER_VERSION in the autoreply_getprop call. Gromox 3.0 and later
+without that property return an error entry for it and terminate on an
+unknown call ID.
+.SS Store creation
+The create_store call makes the mailbox directory and exmdb/exchange.sqlite3
+for a user or domain, like gromox\-mkprivate(8) and gromox\-mkpublic(8) do.
+The directory has to be the maildir or homedir of exactly one user or domain
+in the SQL database. This server must be the home server of that entry, and
+the directory must not lie above or below the directory of another entry. The
+service needs write permission on the directory above the mailbox directory.
+.PP
+Results other than ecSuccess:
+.IP \(bu 4
+ecDuplicateName: There is something at the place of the mailbox directory.
+.IP \(bu 4
+ecBusy: The store is in use or in maintenance mode.
+.IP \(bu 4
+STG_E_ACCESSDENIED: The service lacks filesystem permissions.
+.IP \(bu 4
+ecAccessDenied: The directory overlaps with that of another user or domain or
+is served by another host. create_store: the object has no mailbox.
+.IP \(bu 4
+ecInvalidParam: The directory name is malformed or of the wrong store type
+for the connection.
+.IP \(bu 4
+ecNotFound: No user or domain has that directory.
+.IP \(bu 4
+ecError: Anything else. The log of the service has the reason.
+=======
+.PP
+A request with an unknown call ID is answered with response code 7 and the
+connection is closed. Servers which do that return a string for
+PR_EC_SERVER_VERSION in the autoreply_getprop call. Gromox 3.0 and later
+without that property return an error entry for it and terminate on an
+unknown call ID.
+.SS Store creation and removal
+The create_store call makes the mailbox directory and exmdb/exchange.sqlite3
+for a user or domain, like gromox\-mkprivate(8) and gromox\-mkpublic(8) do.
+The directory has to be the maildir or homedir of exactly one user or domain
+in the SQL database. This server must be the home server of that entry, and
+the directory must not lie above or below the directory of another entry. The
+service needs write permission on the directory above the mailbox directory.
+.PP
+The delete_store call removes the mailbox directory of a user or domain that
+is marked as deleted. The directory is renamed to \fIdir\fP@deleting and then
+removed with its content. Symbolic links are removed and not followed. What
+cannot be removed stays in \fIdir\fP@deleting, and another call tries again.
+.PP
+Results other than ecSuccess:
+.IP \(bu 4
+ecDuplicateName: There is something at the place of the mailbox directory.
+.IP \(bu 4
+ecBusy: The store is in use or in maintenance mode.
+.IP \(bu 4
+STG_E_ACCESSDENIED: The service lacks filesystem permissions.
+.IP \(bu 4
+ecAccessDenied: The directory overlaps with that of another user or domain or
+is served by another host. create_store: the object has no mailbox.
+delete_store: the user or domain is not marked as deleted.
+.IP \(bu 4
+ecInvalidParam: The directory name is malformed or of the wrong store type
+for the connection. delete_store: it is not a directory or holds other
+mailboxes.
+.IP \(bu 4
+ecNotFound: No user or domain has that directory.
+.IP \(bu 4
+ecWarnWithErrors: The store was removed, but something is left in
+\fIdir\fP@deleting.
+.IP \(bu 4
+ecError: Anything else. The log of the service has the reason.
+>>>>>>> 7d9dc1398 (exmdb: add delete_store EXRPC)
 .SH Files
 .IP \(bu 4
 \fIdata_file_path\fP/mail_bounce/

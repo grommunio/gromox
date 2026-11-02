@@ -86,6 +86,17 @@ void deferred_sched_cancel(const char *dir, uint64_t mid_val)
 	g_cv.notify_one();
 }
 
+void deferred_cancel_store(const char *dir)
+{
+	{
+		std::lock_guard lk(g_lock);
+		std::erase_if(g_queue, [&](const decltype(g_queue)::value_type &e) {
+			return e.second.dir == dir;
+		});
+	}
+	g_cv.notify_one();
+}
+
 /* Read one store's deferred_sends table and arm each row. */
 static size_t defer_arm_store_i(const char *dir)
 {
