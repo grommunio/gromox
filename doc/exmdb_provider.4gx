@@ -40,6 +40,12 @@ disables the dump.
 .br
 Default: (empty)
 .TP
+\fBexmdb_listen\fP
+A space-separated list of bind address specifiers to expose the exmdb service
+on.
+.br
+Default: \fB[::1]:5000\fP
+.TP
 \fBexmdb_optimize_stm\fP
 A debug knob to turn on/off a specific subset of the SQLite prepared
 statements with extended lifetimes used in the vincinity of property retrieval
@@ -121,9 +127,7 @@ deprecates the /etc/gromox/exmdb_acl.txt file used before Gromox 2.8.
 Default: \fI::1\fP
 .TP
 \fBexmdb_listen_port\fP
-The TCP port number for exposing the timer service on.
-.br
-Default: \fI5000\fP
+Deprecated in favor of gromox.cfg:exmdb_listen.
 .TP
 \fBexmdb_pf_read_per_user\fP
 Keep public folder read states per user (1) or keep one state for all
@@ -213,10 +217,7 @@ exchange_emsmdb(4gx). Note the daemon log level needs to be "debug" (6), too.
 Default: \fI0\fP
 .TP
 \fBlisten_ip\fP
-The IPv6 socket address for exposing the exmdb service on. The address must
-conform to gromox(7) \(sc "Host addresses".
-.br
-Default: \fI::1\fP
+Deprecated in favor of gromox.cfg:exmdb_listen.
 .TP
 \fBmax_ext_rule_number\fP
 Run at most this many extended rules of a folder on a delivered message, in
