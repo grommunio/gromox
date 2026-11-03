@@ -19,6 +19,11 @@ Behavior changes:
 
 Enhancements:
 
+* exmdb: new create_store/delete_store EXRPCs. This allows grommunio-admin-api
+  to trigger store creation across hosts in a cluster without direct filesystem
+  access.
+* midb autocreates the ``midb.sqlite3`` file now, so that invoking
+  /usr/sbin/gromox-mkmidb is no longer needed for new mailboxes.
 * mbck: new check that reports stored PR_SOURCE_KEY/PR_PARENT_SOURCE_KEY rows
   and, with ``-p``, deletes them.
 * ruleproc: the TwoStep processor now reports failed rules with deferred error
