@@ -157,7 +157,7 @@ struct message_object {
 	BOOL b_new = false, b_writable = false, b_touched = false;
 	uint64_t change_num = 0;
 	eid_t message_id{}, folder_id{};
-	cpid_t cpid = CP_ACP;
+	cpid_t cpid = CP_UTF8;
 	uint32_t instance_id = 0, tag_access = 0;
 	attachment_object *pembedding = nullptr;
 	std::shared_ptr<ics_state> pstate;

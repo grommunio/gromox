@@ -116,7 +116,7 @@ BOOL exmdb_client_check_message_owner(const char *dir,
 	EXT_PULL ext_pull;
 	EMSAB_ENTRYID ab_entryid;
 	
-	if (!exmdb_client_get_message_property(dir, nullptr, CP_ACP, message_id,
+	if (!exmdb_client_get_message_property(dir, nullptr, CP_UTF8, message_id,
 	    PR_CREATOR_ENTRYID, reinterpret_cast<void **>(&pbin)))
 		return FALSE;
 	if (NULL == pbin) {

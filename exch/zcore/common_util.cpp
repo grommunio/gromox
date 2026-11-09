@@ -1724,12 +1724,12 @@ cu_load_folder_messages(store_object &store, eid_t folder_id,
 	uint32_t row_count;
 	TARRAY_SET tmp_set;
 	
-	if (!exmdb_client->load_content_table(store.get_dir(), CP_ACP,
+	if (!exmdb_client->load_content_table(store.get_dir(), CP_UTF8,
 	    folder_id, username, TABLE_FLAG_NONOTIFICATIONS,
 	    nullptr, nullptr, &table_id, &row_count))
 		return {};
 	static constexpr proptag_t tmp_proptag[] = {PidTagMid};
-	if (!exmdb_client->query_table(store.get_dir(), nullptr, CP_ACP,
+	if (!exmdb_client->query_table(store.get_dir(), nullptr, CP_UTF8,
 	    table_id, tmp_proptag, 0, row_count, &tmp_set))
 		return {};
 	exmdb_client->unload_table(store.get_dir(), table_id);
@@ -1758,7 +1758,7 @@ ec_error_t cu_remote_copy_folder(store_object &src_store, eid_t folder_id,
 	if (!exmdb_client->get_folder_all_proptags(src_store.get_dir(),
 	    folder_id, &tmp_proptags))
 		return ecError;
-	if (!exmdb_client->get_folder_properties(src_store.get_dir(), CP_ACP,
+	if (!exmdb_client->get_folder_properties(src_store.get_dir(), CP_UTF8,
 	    folder_id, tmp_proptags, &tmp_propvals))
 		return ecError;
 	if (new_name != nullptr) {
@@ -1795,7 +1795,7 @@ ec_error_t cu_remote_copy_folder(store_object &src_store, eid_t folder_id,
 		return ecError;
 
 	static constexpr proptag_t xb_proptag[] = {PidTagFolderId};
-	if (!exmdb_client->query_table(src_store.get_dir(), nullptr, CP_ACP,
+	if (!exmdb_client->query_table(src_store.get_dir(), nullptr, CP_UTF8,
 	    table_id, xb_proptag, 0, row_count, &tmp_set))
 		return ecError;
 	exmdb_client->unload_table(src_store.get_dir(), table_id);
@@ -2069,7 +2069,7 @@ void *cu_read_storenamedprop(const char *dir, const GUID &guid,
 		return nullptr;
 	auto proptag = PROP_TAG(proptype, name_rsp[0]);
 	TPROPVAL_ARRAY values{};
-	if (!exmdb_client->get_store_properties(dir, CP_ACP,
+	if (!exmdb_client->get_store_properties(dir, CP_UTF8,
 	    {&proptag, 1}, &values))
 		return nullptr;
 	return values.getval(proptag);
@@ -2099,7 +2099,7 @@ errno_t cu_write_storenamedprop(const char *dir, const GUID &guid,
 	}
 	TPROPVAL_ARRAY values = {1, &pv};
 	PROBLEM_ARRAY prob;
-	if (!exmdb_client->set_store_properties(dir, CP_ACP, &values, &prob))
+	if (!exmdb_client->set_store_properties(dir, CP_UTF8, &values, &prob))
 		return EINVAL;
 	return 0;
 }

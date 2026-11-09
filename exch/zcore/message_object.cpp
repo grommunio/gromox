@@ -106,7 +106,7 @@ ec_error_t message_object::check_original_touched(BOOL *pb_touched)
 	}
 	if (0 != pmessage->message_id) {
 		if (!exmdb_client_get_message_property(pmessage->pstore->get_dir(),
-		    nullptr, CP_ACP, pmessage->message_id, PidTagChangeNumber,
+		    nullptr, CP_UTF8, pmessage->message_id, PidTagChangeNumber,
 		    reinterpret_cast<void **>(&pchange_num)))
 			return ecRpcFailed;
 	} else {
@@ -1048,7 +1048,7 @@ ec_error_t message_object::set_readflag(uint8_t read_flag, BOOL *pb_changed)
 			    pmessage->instance_id, PR_READ_RECEIPT_REQUESTED,
 			    &result))
 				return ecRpcFailed;
-			if (exmdb_client_get_message_property(dir, username, CP_ACP,
+			if (exmdb_client_get_message_property(dir, username, CP_UTF8,
 			    pmessage->message_id, PR_READ_RECEIPT_REQUESTED,
 			    &pvalue) && pvb_enabled(pvalue) &&
 			    !exmdb_client_remove_message_property(dir,
@@ -1061,7 +1061,7 @@ ec_error_t message_object::set_readflag(uint8_t read_flag, BOOL *pb_changed)
 			    pmessage->instance_id, PR_NON_RECEIPT_NOTIFICATION_REQUESTED,
 			    &result))
 				return ecRpcFailed;
-			if (exmdb_client_get_message_property(dir, username, CP_ACP,
+			if (exmdb_client_get_message_property(dir, username, CP_UTF8,
 			    pmessage->message_id, PR_NON_RECEIPT_NOTIFICATION_REQUESTED,
 			    &pvalue) && pvb_enabled(pvalue) &&
 			    !exmdb_client_remove_message_property(dir,
@@ -1118,7 +1118,7 @@ ec_error_t message_object::set_readflag(uint8_t read_flag, BOOL *pb_changed)
 		    pmessage->instance_id, &propvals, &problems))
 			return ecRpcFailed;
 		if (!exmdb_client->set_message_properties(dir, username,
-		    CP_ACP, pmessage->message_id, &propvals, &problems))
+		    CP_UTF8, pmessage->message_id, &propvals, &problems))
 			return ecRpcFailed;
 	}
 	return ecSuccess;

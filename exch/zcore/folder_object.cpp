@@ -188,7 +188,7 @@ static ec_error_t folder_object_get_calculated_property(folder_object *pfolder,
 		return *ppvalue != nullptr ? ecSuccess : ecError;
 	case PR_PARENT_ENTRYID:
 		if (!exmdb_client_get_folder_property(pfolder->pstore->get_dir(),
-		    CP_ACP, pfolder->folder_id, PidTagParentFolderId, &pvalue))
+		    CP_UTF8, pfolder->folder_id, PidTagParentFolderId, &pvalue))
 			return ecRpcFailed;
 		if (pvalue == nullptr)
 			return ecNotFound;
@@ -213,7 +213,7 @@ static ec_error_t folder_object_get_calculated_property(folder_object *pfolder,
 			}
 		}
 		if (!exmdb_client_get_folder_property(pfolder->pstore->get_dir(),
-		    CP_ACP, pfolder->folder_id, PidTagParentFolderId, &pvalue))
+		    CP_UTF8, pfolder->folder_id, PidTagParentFolderId, &pvalue))
 			return ecRpcFailed;
 		if (pvalue == nullptr)
 			return ecNotFound;
@@ -276,7 +276,7 @@ static ec_error_t folder_object_get_calculated_property(folder_object *pfolder,
 		    1, PRIVATE_FID_ROOT))
 			return ecNotFound;
 		if (!exmdb_client_get_folder_property(pfolder->pstore->get_dir(),
-		    CP_ACP, eid_t(1, PRIVATE_FID_INBOX),
+		    CP_UTF8, eid_t(1, PRIVATE_FID_INBOX),
 		    PR_REM_ONLINE_ENTRYID, &pvalue))
 			return ecRpcFailed;
 		if (pvalue == nullptr)
@@ -287,7 +287,7 @@ static ec_error_t folder_object_get_calculated_property(folder_object *pfolder,
 		if (!pfolder->pstore->b_private || !toplevel(pfolder->folder_id))
 			return ecNotFound;
 		if (!exmdb_client_get_folder_property(pfolder->pstore->get_dir(),
-		    CP_ACP, eid_t(1, PRIVATE_FID_INBOX),
+		    CP_UTF8, eid_t(1, PRIVATE_FID_INBOX),
 		    PR_ADDITIONAL_REN_ENTRYIDS, &pvalue))
 			return ecRpcFailed;
 		if (NULL != pvalue) {
@@ -335,7 +335,7 @@ static ec_error_t folder_object_get_calculated_property(folder_object *pfolder,
 		if (!pfolder->pstore->b_private || !toplevel(pfolder->folder_id))
 			return ecNotFound;
 		if (!exmdb_client_get_folder_property(pfolder->pstore->get_dir(),
-		    CP_ACP, eid_t(1, PRIVATE_FID_INBOX),
+		    CP_UTF8, eid_t(1, PRIVATE_FID_INBOX),
 		    PR_ADDITIONAL_REN_ENTRYIDS_EX, &pvalue))
 			return ecRpcFailed;
 		if (NULL != pvalue) {
@@ -367,7 +367,7 @@ static ec_error_t folder_object_get_calculated_property(folder_object *pfolder,
 		if (!pfolder->pstore->b_private || !toplevel(pfolder->folder_id))
 			return ecNotFound;
 		if (!exmdb_client_get_folder_property(pfolder->pstore->get_dir(),
-		    CP_ACP, eid_t(1, PRIVATE_FID_INBOX),
+		    CP_UTF8, eid_t(1, PRIVATE_FID_INBOX),
 		    PR_FREEBUSY_ENTRYIDS, &pvalue))
 			return ecRpcFailed;
 		if (NULL != pvalue) {
@@ -475,7 +475,7 @@ ec_error_t folder_object::set_props(const TPROPVAL_ARRAY *ppropvals)
 	tmp_propvals.ppropval[tmp_propvals.count].proptag = PidTagChangeNumber;
 	tmp_propvals.ppropval[tmp_propvals.count++].pvalue = &change_num;
 	if (!exmdb_client_get_folder_property(pfolder->pstore->get_dir(),
-	    CP_ACP, pfolder->folder_id, PR_PREDECESSOR_CHANGE_LIST,
+	    CP_UTF8, pfolder->folder_id, PR_PREDECESSOR_CHANGE_LIST,
 	    reinterpret_cast<void **>(&pbin_pcl)))
 		return ecRpcFailed;
 	auto pbin_changekey = cu_xid_to_bin({pfolder->pstore->guid(), change_num});
@@ -531,7 +531,7 @@ ec_error_t folder_object::remove_props(proptag_cspan pproptags)
 	if (!exmdb_client->allocate_cn(pfolder->pstore->get_dir(), &change_num))
 		return ecWarnWithErrors;
 	if (!exmdb_client_get_folder_property(pfolder->pstore->get_dir(),
-	    CP_ACP, pfolder->folder_id, PR_PREDECESSOR_CHANGE_LIST,
+	    CP_UTF8, pfolder->folder_id, PR_PREDECESSOR_CHANGE_LIST,
 	    reinterpret_cast<void **>(&pbin_pcl)))
 		return ecWarnWithErrors;
 	propval_buff[0].proptag = PidTagChangeNumber;
@@ -549,7 +549,7 @@ ec_error_t folder_object::remove_props(proptag_cspan pproptags)
 	propval_buff[2].pvalue = pbin_pcl;
 	propval_buff[3].proptag = PR_LAST_MODIFICATION_TIME;
 	propval_buff[3].pvalue = &last_time;
-	if (!exmdb_client->set_folder_properties(pfolder->pstore->get_dir(), CP_ACP,
+	if (!exmdb_client->set_folder_properties(pfolder->pstore->get_dir(), CP_UTF8,
 	    pfolder->folder_id, &tmp_propvals, &tmp_problems))
 		return ecWarnWithErrors;
 	return ecSuccess;
@@ -570,7 +570,7 @@ ec_error_t folder_object::get_perms(PERMISSION_SET *pperm_set)
 	if (!exmdb_client->load_permission_table(dir,
 	    pfolder->folder_id, flags, &table_id, &row_num))
 		return ecRpcFailed;
-	if (!exmdb_client->query_table(dir, nullptr, CP_ACP,
+	if (!exmdb_client->query_table(dir, nullptr, CP_UTF8,
 	    table_id, proptag_buff, 0, row_num, &permission_set)) {
 		exmdb_client->unload_table(dir, table_id);
 		return ecRpcFailed;
@@ -609,7 +609,7 @@ ec_error_t folder_object::set_perms(const PERMISSION_SET *pperm_set)
 	    pfolder->folder_id, 0, &table_id, &row_num))
 		return ecRpcFailed;
 	static constexpr proptag_t proptag_buff[] = {PR_ENTRYID, PR_MEMBER_ID};
-	if (!exmdb_client->query_table(dir, nullptr, CP_ACP,
+	if (!exmdb_client->query_table(dir, nullptr, CP_UTF8,
 	    table_id, proptag_buff, 0, row_num, &permission_set)) {
 		exmdb_client->unload_table(dir, table_id);
 		return ecRpcFailed;

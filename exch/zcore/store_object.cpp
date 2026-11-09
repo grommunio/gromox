@@ -80,7 +80,7 @@ std::unique_ptr<store_object> store_object::create(BOOL b_private,
 	static constexpr proptag_t proptag = PR_STORE_RECORD_KEY;
 	TPROPVAL_ARRAY propvals;
 	
-	if (!exmdb_client->get_store_properties(dir, CP_ACP,
+	if (!exmdb_client->get_store_properties(dir, CP_UTF8,
 	    {&proptag, 1}, &propvals)) {
 		mlog(LV_ERR, "get_store_properties %s: failed", dir);
 		return NULL;	
@@ -868,7 +868,7 @@ static BOOL store_object_set_folder_name(store_object *pstore,
 		return FALSE;
 	tmp_propvals.ppropval[1].proptag = PidTagChangeNumber;
 	tmp_propvals.ppropval[1].pvalue = &change_num;
-	if (!exmdb_client_get_folder_property(pstore->dir, CP_ACP, folder_id,
+	if (!exmdb_client_get_folder_property(pstore->dir, CP_UTF8, folder_id,
 	    PR_PREDECESSOR_CHANGE_LIST, reinterpret_cast<void **>(&pbin_pcl)))
 		return FALSE;
 	auto pbin_changekey = cu_xid_to_bin({rop_util_make_user_guid(pstore->account_id), change_num});
@@ -884,7 +884,7 @@ static BOOL store_object_set_folder_name(store_object *pstore,
 	tmp_propvals.ppropval[3].pvalue = pbin_pcl;
 	tmp_propvals.ppropval[4].proptag = PR_LAST_MODIFICATION_TIME;
 	tmp_propvals.ppropval[4].pvalue = &last_time;
-	return exmdb_client->set_folder_properties(pstore->dir, CP_ACP,
+	return exmdb_client->set_folder_properties(pstore->dir, CP_UTF8,
 	       folder_id, &tmp_propvals, &tmp_problems);
 }
 
@@ -1042,7 +1042,7 @@ static ec_error_t store_object_get_folder_permissions(store_object *pstore,
 	if (!exmdb_client->load_permission_table(
 	    pstore->dir, folder_id, 0, &table_id, &row_num))
 		return ecRpcFailed;
-	if (!exmdb_client->query_table(pstore->dir, nullptr, CP_ACP, table_id,
+	if (!exmdb_client->query_table(pstore->dir, nullptr, CP_UTF8, table_id,
 	    proptag_buff, 0, row_num, &permission_set)) {
 		exmdb_client->unload_table(pstore->dir, table_id);
 		return ecRpcFailed;
@@ -1098,7 +1098,7 @@ ec_error_t store_object::get_perms(PERMISSION_SET *pperm_set)
 	    NULL, &table_id, &row_num))
 		return ecRpcFailed;
 	static constexpr proptag_t tmp_proptag[] = {PidTagFolderId};
-	if (!exmdb_client->query_table(pstore->dir, nullptr, CP_ACP, table_id,
+	if (!exmdb_client->query_table(pstore->dir, nullptr, CP_UTF8, table_id,
 	    tmp_proptag, 0, row_num, &tmp_set))
 		return ecRpcFailed;
 	pperm_set->count = 0;

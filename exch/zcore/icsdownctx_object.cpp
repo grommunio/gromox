@@ -195,7 +195,7 @@ ec_error_t icsdownctx_object::sync_message_change(bool *pb_found, bool *pb_new,
 		}
 		message_id = (*pchg_eids)[eid_pos++];
 		if (!exmdb_client_get_message_property(pctx->pstore->get_dir(),
-		    nullptr, CP_ACP, message_id, PidTagChangeNumber, &pvalue))
+		    nullptr, CP_UTF8, message_id, PidTagChangeNumber, &pvalue))
 			return ecRpcFailed;
 	} while (NULL == pvalue);
 	*pb_new = !ct_contains(*pupdated_eids, message_id);
@@ -249,7 +249,7 @@ ec_error_t icsdownctx_object::sync_folder_change(bool *pb_found,
 	static constexpr gromox::proptag_t proptag_buff[] =
 		{PidTagParentFolderId, PR_DISPLAY_NAME, PR_CONTAINER_CLASS,
 		PR_ATTR_HIDDEN, PR_EXTENDED_FOLDER_FLAGS, PidTagChangeNumber};
-	if (!exmdb_client->get_folder_properties(pctx->pstore->get_dir(), CP_ACP,
+	if (!exmdb_client->get_folder_properties(pctx->pstore->get_dir(), CP_UTF8,
 	    fid, proptag_buff, &tmp_propvals))
 		return ecRpcFailed;
 	auto lnum = tmp_propvals.get<const eid_t>(PidTagChangeNumber);

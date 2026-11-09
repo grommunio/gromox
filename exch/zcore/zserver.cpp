@@ -337,7 +337,7 @@ void zs_notification_proc(const char *dir, BOOL b_table, uint32_t notify_id,
 		if (pnew_mail->pparentid->empty())
 			return;
 		static constexpr proptag_t proptag_buff[] = {PR_MESSAGE_CLASS, PR_MESSAGE_FLAGS};
-		if (!exmdb_client->get_message_properties(dir, nullptr, CP_ACP,
+		if (!exmdb_client->get_message_properties(dir, nullptr, CP_UTF8,
 		    message_id, proptag_buff, &propvals))
 			return;
 		auto str = propvals.get<char>(PR_MESSAGE_CLASS);
@@ -919,7 +919,7 @@ static ec_error_t zs_openstoreentry_0(store_object &store, eid_t folder_id,
 			return ecNotFound;
 	}
 	void *pvalue = nullptr;
-	if (!exmdb_client_get_folder_property(store.get_dir(), CP_ACP,
+	if (!exmdb_client_get_folder_property(store.get_dir(), CP_UTF8,
 	    folder_id, PR_FOLDER_TYPE, &pvalue) || pvalue == nullptr)
 		return ecError;
 	auto folder_type = *static_cast<uint32_t *>(pvalue);
@@ -1739,7 +1739,7 @@ ec_error_t zs_deletemessages(GUID hsession, uint32_t hfolder,
 		static constexpr proptag_t proptag_buff[] =
 			{PR_NON_RECEIPT_NOTIFICATION_REQUESTED, PR_READ};
 		if (!exmdb_client->get_message_properties(pstore->get_dir(),
-		    nullptr, CP_ACP, i_eid, proptag_buff, &tmp_propvals))
+		    nullptr, CP_UTF8, i_eid, proptag_buff, &tmp_propvals))
 			return ecError;
 		pbrief = NULL;
 		auto flag = tmp_propvals.get<const uint8_t>(PR_NON_RECEIPT_NOTIFICATION_REQUESTED);
@@ -1810,7 +1810,7 @@ static ec_error_t zs_copymessages_other(const BINARY_ARRAY &entryids,
 		if (!src_store.owner_mode()) {
 			void *pvparent = nullptr;
 			if (!exmdb_client_get_message_property(src_store.get_dir(),
-			    nullptr, CP_ACP, message_id, PidTagParentFolderId, &pvparent))
+			    nullptr, CP_UTF8, message_id, PidTagParentFolderId, &pvparent))
 				return ecError;
 			if (pvparent == nullptr)
 				continue;
@@ -1943,14 +1943,14 @@ ec_error_t zs_setreadflags(GUID hsession, uint32_t hfolder,
 		res_prop.proptag = PR_READ;
 		res_prop.propval.proptag = PR_READ;
 		res_prop.propval.pvalue = deconst(&fake_false);
-		if (!exmdb_client->load_content_table(pstore->get_dir(), CP_ACP,
+		if (!exmdb_client->load_content_table(pstore->get_dir(), CP_UTF8,
 		    pfolder->folder_id, username, TABLE_FLAG_NONOTIFICATIONS,
 		    &restriction, nullptr, &table_id, &row_count))
 			return ecRpcFailed;
 
 		static constexpr proptag_t tmp_proptag[] = {PR_ENTRYID};
 		if (!exmdb_client->query_table(pstore->get_dir(), username,
-		    CP_ACP, table_id, tmp_proptag, 0, row_count, &tmp_set)) {
+		    CP_UTF8, table_id, tmp_proptag, 0, row_count, &tmp_set)) {
 			exmdb_client->unload_table(pstore->get_dir(), table_id);
 			return ecRpcFailed;
 		}
@@ -1981,7 +1981,7 @@ ec_error_t zs_setreadflags(GUID hsession, uint32_t hfolder,
 		b_changed = FALSE;
 		if (flags & rfClearReadFlag) {
 			if (!exmdb_client_get_message_property(pstore->get_dir(),
-			    username, CP_ACP, message_id, PR_READ, &pvalue))
+			    username, CP_UTF8, message_id, PR_READ, &pvalue))
 				return ecRpcFailed;
 			if (pvb_enabled(pvalue)) {
 				tmp_byte = 0;
@@ -1989,13 +1989,13 @@ ec_error_t zs_setreadflags(GUID hsession, uint32_t hfolder,
 			}
 		} else {
 			if (!exmdb_client_get_message_property(pstore->get_dir(),
-			    username, CP_ACP, message_id, PR_READ, &pvalue))
+			    username, CP_UTF8, message_id, PR_READ, &pvalue))
 				return ecRpcFailed;
 			if (pvb_disabled(pvalue)) {
 				tmp_byte = 1;
 				b_changed = TRUE;
 				if (!exmdb_client_get_message_property(pstore->get_dir(),
-				    username, CP_ACP, message_id,
+				    username, CP_UTF8, message_id,
 				    PR_READ_RECEIPT_REQUESTED, &pvalue))
 					return ecRpcFailed;
 				if (pvb_enabled(pvalue))
@@ -2020,7 +2020,7 @@ ec_error_t zs_setreadflags(GUID hsession, uint32_t hfolder,
 		propval_buff[1].proptag = PR_NON_RECEIPT_NOTIFICATION_REQUESTED;
 		propval_buff[1].pvalue = deconst(&fake_false);
 		if (!exmdb_client->set_message_properties(pstore->get_dir(), username,
-		    CP_ACP, message_id, &propvals, &problems))
+		    CP_UTF8, message_id, &propvals, &problems))
 			return ecRpcFailed;
 	}
 	return ecSuccess;
@@ -2070,7 +2070,7 @@ ec_error_t zs_createfolder(GUID hsession, uint32_t hparent_folder,
 	    pparent->folder_id, folder_name, &folder_id))
 		return ecError;
 	if (0 != folder_id) {
-		if (!exmdb_client_get_folder_property(pstore->get_dir(), CP_ACP,
+		if (!exmdb_client_get_folder_property(pstore->get_dir(), CP_UTF8,
 		    folder_id, PR_FOLDER_TYPE, &pvalue) || pvalue == nullptr)
 			return ecError;
 		if (!(flags & OPEN_IF_EXISTS) ||
@@ -2210,7 +2210,7 @@ ec_error_t zs_deletefolder(GUID hsession,
 		 */
 		flags |= DEL_ASSOCIATED;
 	if (pstore->b_private) {
-		if (!exmdb_client_get_folder_property(pstore->get_dir(), CP_ACP,
+		if (!exmdb_client_get_folder_property(pstore->get_dir(), CP_UTF8,
 		    folder_id, PR_FOLDER_TYPE, &pvalue))
 			return ecError;
 		if (pvalue == nullptr)
@@ -4410,7 +4410,7 @@ ec_error_t zs_importmessage(GUID hsession, uint32_t hctx,
 	if (!b_new) {
 		void *pvalue = nullptr;
 		if (!exmdb_client_get_message_property(pstore->get_dir(),
-		    nullptr, CP_ACP, message_id, PR_ASSOCIATED, &pvalue))
+		    nullptr, CP_UTF8, message_id, PR_ASSOCIATED, &pvalue))
 			return ecError;
 		bool orig_is_fai = pvb_enabled(pvalue);
 		if (b_fai != orig_is_fai)
@@ -4511,7 +4511,7 @@ ec_error_t zs_importfolder(GUID hsession,
 				return ecAccessDenied;
 		}
 		parent_id1 = rop_util_make_eid(1, tmp_xid.local_to_gc());
-		if (!exmdb_client_get_folder_property(pstore->get_dir(), CP_ACP,
+		if (!exmdb_client_get_folder_property(pstore->get_dir(), CP_UTF8,
 		    parent_id1, PR_FOLDER_TYPE, &pvalue))
 			return ecError;
 		if (pvalue == nullptr)
@@ -4606,7 +4606,7 @@ ec_error_t zs_importfolder(GUID hsession,
 		if (!(permission & frightsOwner))
 			return ecAccessDenied;
 	}
-	if (!exmdb_client_get_folder_property(pstore->get_dir(), CP_ACP,
+	if (!exmdb_client_get_folder_property(pstore->get_dir(), CP_UTF8,
 	    folder_id, PidTagParentFolderId, &pvalue) || pvalue == nullptr)
 		return ecError;
 	auto parent_id = *static_cast<uint64_t *>(pvalue);
@@ -4769,7 +4769,7 @@ ec_error_t zs_importdeletion(GUID hsession,
 		} else {
 			if (pstore->b_private) {
 				if (!exmdb_client_get_folder_property(pstore->get_dir(),
-				    CP_ACP, eid, PR_FOLDER_TYPE, &pvalue))
+				    CP_UTF8, eid, PR_FOLDER_TYPE, &pvalue))
 					return ecError;
 				if (pvalue == nullptr)
 					return ecSuccess;
@@ -4849,7 +4849,7 @@ ec_error_t zs_importreadstates(GUID hsession,
 		}
 		static constexpr proptag_t proptag_buff[] = {PR_ASSOCIATED, PR_READ};
 		if (!exmdb_client->get_message_properties(pstore->get_dir(),
-		    nullptr, CP_ACP, message_id, proptag_buff, &tmp_propvals))
+		    nullptr, CP_UTF8, message_id, proptag_buff, &tmp_propvals))
 			return ecError;
 		auto flag = tmp_propvals.get<const uint8_t>(PR_ASSOCIATED);
 		if (flag != nullptr && *flag != 0)
