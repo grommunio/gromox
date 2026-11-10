@@ -314,6 +314,7 @@ class EWSContext {
 	uint32_t getAccountId(const std::string&, bool) const;
 	std::string getDir(const Structures::sFolderSpec&) const;
 	std::string storeOwner(const std::string &) const;
+	std::string storeEntryId(const std::string &) const;
 	bool actsAsOwner(const std::string &) const;
 	bool onSendAsList(const std::string &) const;
 	std::vector<TAGGED_PROPVAL> meetingIdentity(const std::string &) const;

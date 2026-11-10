@@ -4974,6 +4974,7 @@ decltype(tFieldURI::specialMap) tFieldURI::specialMap = {{
 	{"item:MimeContent", sShape::MimeContent},
 	{"item:Preview", sShape::Preview},
 	{"item:ResponseObjects", sShape::ResponseObjects},
+	{"item:StoreEntryId", sShape::StoreEntryId},
 	{"item:TextBody", sShape::TextBody},
 	{"item:UniqueBody", sShape::UniqueBody},
 	{"meeting:AssociatedCalendarItemId", sShape::AssociatedCalendarItemId},
