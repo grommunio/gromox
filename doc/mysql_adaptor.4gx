@@ -104,7 +104,7 @@ working. However, there may be some caches, e.g. in the zcore(8gx) address book
 that could remain empty until the refresh timer expires or a manual reload is
 triggered.
 .PP
-Default: \fIhost:(system_hostname)\fP
+Default: (unset). The result is the same as for "any other value".
 .RE
 .SH Signals
 Upon receipt of SIGHUP, configuration files are re-read, but only a few select
