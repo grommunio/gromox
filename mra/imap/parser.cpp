@@ -84,12 +84,12 @@ static std::unique_ptr<std::mutex[]> g_ssl_mutex_buf;
  * Every so often, look at all IMAP sessions to see if, maybe, some stores
  * should to be pinged.
  */
-static time_duration SCAN_INTERVAL = std::chrono::hours{1};
+static time_duration SCAN_INTERVAL = std::chrono::minutes{1};
 /*
  * All the IMAP sessions that have been in SELECT state for this many
  * seconds will trigger a store ping and rebroadcast of select state.
  */
-static time_duration SELECT_INTERVAL = std::chrono::minutes{20};
+static time_duration SELECT_INTERVAL = std::chrono::minutes{10};
 
 void imap_parser_init(int context_num,
     time_duration timeout, time_duration autologout_time, int max_auth_times,
