@@ -66,6 +66,7 @@ BOOL common_util_essdn_to_ids(const char *pessdn,
 	int *pdomain_id, int *puser_id);
 BINARY* common_util_username_to_addressbook_entryid(
 	const char *username);
+extern BINARY *cu_username_to_oneoff(const char *username, const char *dispname);
 extern BOOL common_util_essdn_to_entryid(const char *essdn, BINARY *pbin, unsigned int etyp = DT_MAILUSER);
 extern BOOL common_util_build_environment();
 extern void common_util_free_environment();
