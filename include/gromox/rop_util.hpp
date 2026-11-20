@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cstdint>
 #include <ctime>
+#include <string>
 #include <gromox/clock.hpp>
 #include <gromox/mapi_types.hpp>
 
@@ -47,6 +48,7 @@ extern GX_EXPORT void rop_util_free_binary(BINARY *pbin);
 namespace gromox {
 
 extern GX_EXPORT uint64_t apptime_to_nttime_approx(double);
+extern GX_EXPORT bool cvidx_child(const BINARY *, mapitime_t nt_time, std::string &out);
 extern GX_EXPORT uint64_t props_to_defer_interval(const TPROPVAL_ARRAY &);
 extern GX_EXPORT ec_error_t make_inet_msgid(char *, size_t, uint32_t);
 extern GX_EXPORT time_t timegm_dststd_start(const int, const SYSTEMTIME *);

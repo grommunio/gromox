@@ -8,6 +8,7 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <string>
 #include <libHX/endian.h>
 #include <gromox/ext_buffer.hpp>
 #include <gromox/ical.hpp>

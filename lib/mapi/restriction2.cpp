@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2022–2025 grommunio GmbH
+// SPDX-FileCopyrightText: 2022–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <cstdarg>
 #include <cstdio>
@@ -7,6 +7,7 @@
 #include <string_view>
 #include <utility>
 #include <fmt/format.h>
+#include <libHX/endian.h>
 #include <libHX/string.h>
 #include <gromox/element_data.hpp>
 #include <gromox/mapidefs.h>
@@ -784,6 +785,32 @@ std::string guid2name(const FLATUID le)
 	char txt[39];
 	he.to_str(txt, std::size(txt), 38);
 	return txt;
+}
+
+static uint32_t cvidx_make_delta(mapitime_t oldtime, mapitime_t now)
+{
+	auto delta = now - oldtime;
+	return delta >= (1ULL << 48) ?
+	       (delta >> 23) | (1ULL << 31) :
+	       (delta >> 18) & ~(1ULL << 31);
+}
+
+/**
+ * Produce the PR_CONVERSATION_INDEX value for a (new) message.
+ * @bin:     Conversation index from the old/existing message
+ * @nt_time: Timestamp of the new message
+ */
+bool cvidx_child(const BINARY *bin, mapitime_t nt_time, std::string &out)
+{
+	if (bin == nullptr || bin->cb < 22)
+		return false;
+	out = *bin;
+	out.resize(bin->cb + 5);
+	/* Well that's just great, Y2057 problem */
+	auto oldtime = be64p_to_cpu(&out[1]) & 0xffffffffff000000ULL;
+	cpu_to_be32p(&out[bin->cb], cvidx_make_delta(oldtime, nt_time));
+	out[bin->cb+4] = gromox::rand();
+	return true;
 }
 
 }

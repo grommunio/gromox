@@ -653,6 +653,24 @@ static int t_eidcvt()
 	return EXIT_SUCCESS;
 }
 
+static int t_cvidx()
+{
+	char raw[22] = {1, 0x01, static_cast<char>(0xd9), 0, 0, 0};
+	BINARY parent{sizeof(raw), {raw}};
+	uint64_t then = 0x01d9000000000000ULL;
+	std::string c;
+	assert(cvidx_child(&parent, then + (5ULL << 18), c));
+	assert(c.size() == 27 && memcmp(c.data(), raw, 22) == 0);
+	assert(memcmp(&c[22], "\0\0\0\5", 4) == 0);
+	/* differences from 2^48 on drop 23 bits and set the top one */
+	assert(cvidx_child(&parent, then + (1ULL << 48), c));
+	assert(c.size() == 27 && memcmp(&c[22], "\x82\0\0\0", 4) == 0);
+	parent.cb = 21;
+	assert(!cvidx_child(&parent, then, c));
+	assert(!cvidx_child(nullptr, then, c));
+	return EXIT_SUCCESS;
+}
+
 static int t_bin2cstr()
 {
 	static constexpr char input[] = "\1""0\10""0\100""0";
@@ -1184,7 +1202,7 @@ static int runner()
 		t_interval, t_id1, t_id2, t_id3, t_id4, t_id5, t_id6,
 		t_id7, t_id8, t_id9, t_seq,
 		t_cmp_binary, t_cmp_guid, t_cmp_svreid, t_cmp_icaltime,
-		t_wildcard, t_utf8_prefix, t_eidcvt, t_bin2cstr, t_log_escape,
+		t_wildcard, t_utf8_prefix, t_eidcvt, t_cvidx, t_bin2cstr, t_log_escape,
 		t_string, t_midstr, t_unfold, t_time, t_tzdef, t_floating_dt, t_essdn, t_fb_recur,
 		t_res_mvprop, t_srchkey_words, t_array_growth, t_rfc822_years, t_stream_skip,
 	};
