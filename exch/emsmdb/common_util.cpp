@@ -1516,6 +1516,255 @@ static bool cu_deposit_repr_copy(logon_object &logon,
 	return false;
 }
 
+namespace {
+
+/* A recipient a meeting request was forwarded to */
+struct mfn_target {
+	std::string addr, name;
+	uint32_t type = MAPI_TO;
+};
+
+/* Named properties of a forward notification, copied from mfn_copy on */
+enum { mfn_attendeecritchg, mfn_fwdrcpts, mfn_copy };
+
+}
+
+/**
+ * @rq: The meeting
+ *
+ * Convert a meeting's Sendable Recipients (definition in MS-OXOCAL v22.1 p.14)
+ * into mfn_target structs. Cf. §3.1.4.10.1 for what data should go into MFNs.
+ */
+static std::vector<mfn_target> cu_make_mfn_targets(const MESSAGE_CONTENT &rq)
+{
+	std::vector<mfn_target> targets;
+	if (rq.children.prcpts == nullptr)
+		return targets;
+	for (const auto &rcpt : *rq.children.prcpts) {
+		auto flags = rcpt.get<const uint32_t>(PR_RECIPIENT_FLAGS);
+		if (flags != nullptr && !(*flags & recipSendable))
+			continue;
+		std::vector<std::string> one;
+		if (cu_rcpt_to_list(rcpt, g_emsmdb_org_name, one,
+		    mysql_adaptor_userid_to_name, false) != ecSuccess ||
+		    one.empty())
+			continue;
+
+		std::string &t_addr = one.front();
+		std::string t_name;
+		auto s_name = rcpt.get<const char>(PR_DISPLAY_NAME);
+		t_name = s_name == nullptr || *s_name == '\0' ? t_addr : s_name;
+		unsigned int t_type = 0;
+		if (auto s_type = rcpt.get<const uint32_t>(PR_RECIPIENT_TYPE))
+			t_type = *s_type & ~MAPI_SUBMITTED;
+
+		targets.emplace_back(std::move(t_addr), std::move(t_name), t_type);
+	}
+	return targets;
+}
+
+/**
+ * Produce a bit of body text for a MFN.
+ *
+ * @actor:      Identity of the forwarder
+ * @actor_name: Display Name of the forwarder
+ * @targets:    New attendees that were added by the forwarder
+ */
+static std::string cu_make_mfn_body(const char *actor, const char *actor_name,
+    const char *subject, const std::vector<mfn_target> &targets)
+{
+	std::string body = "Your meeting was forwarded.\r\n\r\n";
+	body += actor_name + " <"s + actor + ">";
+	body += " has forwarded your meeting request to additional recipients.\r\n\r\n";
+	body += "Meeting:\r\n"s + znul(subject) + "\r\n\r\nRecipients:\r\n";
+	for (const auto &t : targets)
+		body += t.name + " <" + t.addr + ">\r\n";
+	return body;
+}
+
+/**
+ *
+ * @rq:      The meeting
+ * @actor:   The forwarder
+ * @lang:    The organizer mailbox's language setting
+ * @targets: New attendees added by the forwarder
+ *
+ * Produce the property list of the MFN. (Cf. MS-OXOCAL v22.1 §3.1.4.10.1)
+ */
+static ec_error_t cu_set_mfn_props(const char *dir, const MESSAGE_CONTENT &rq,
+    const char *actor, const char *lang, std::vector<mfn_target> &&target_list,
+    TPROPVAL_ARRAY &props)
+{
+	const struct {
+		PROPERTY_NAME name;
+		proptype_t type;
+	} xn[] = {
+		{{MNID_ID, PSETID_Meeting, PidLidAttendeeCriticalChange}, PT_SYSTIME},
+		{{MNID_ID, PSETID_Appointment, PidLidForwardNotificationRecipients}, PT_BINARY},
+		{{MNID_ID, PSETID_Appointment, PidLidLocation}, PT_UNICODE},
+		{{MNID_ID, PSETID_Meeting, PidLidWhere}, PT_UNICODE},
+		{{MNID_ID, PSETID_Appointment, PidLidAppointmentSequence}, PT_LONG},
+		{{MNID_ID, PSETID_Meeting, PidLidOwnerCriticalChange}, PT_SYSTIME},
+		{{MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole}, PT_SYSTIME},
+		{{MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole}, PT_SYSTIME},
+		{{MNID_ID, PSETID_Meeting, PidLidGlobalObjectId}, PT_BINARY},
+		{{MNID_ID, PSETID_Meeting, PidLidCleanGlobalObjectId}, PT_BINARY},
+		{{MNID_ID, PSETID_Meeting, PidLidIsException}, PT_BOOLEAN},
+		/* those of a series */
+		{{MNID_ID, PSETID_Appointment, PidLidTimeZoneStruct}, PT_BINARY},
+		{{MNID_ID, PSETID_Appointment, PidLidAppointmentRecur}, PT_BINARY},
+		{{MNID_ID, PSETID_Appointment, PidLidAppointmentTimeZoneDefinitionRecur}, PT_BINARY},
+		{{MNID_ID, PSETID_Meeting, PidLidIsRecurring}, PT_BOOLEAN},
+		{{MNID_ID, PSETID_Meeting, PidLidTimeZone}, PT_LONG},
+		{{MNID_ID, PSETID_Appointment, PidLidTimeZoneDescription}, PT_UNICODE},
+	};
+	std::vector<PROPERTY_NAME> names;
+	for (const auto &x : xn)
+		names.emplace_back(x.name);
+	const PROPNAME_ARRAY pna = {static_cast<uint16_t>(names.size()), names.data()};
+	PROPID_ARRAY ids;
+	if (!exmdb_client->get_named_propids(dir, true, &pna, &ids) ||
+	    ids.size() != names.size() ||
+	    std::find(ids.cbegin(), ids.cend(), 0) != ids.cend())
+		return ecRpcFailed;
+	auto copy = [&](proptag_t tag) {
+		auto v = rq.proplist.getval(tag);
+		return v != nullptr ? props.set(tag, v) : ecSuccess;
+	};
+	static constexpr proptag_t plain[] = {
+		PR_NORMALIZED_SUBJECT, PR_CONVERSATION_TOPIC, PR_START_DATE,
+		PR_END_DATE, PR_OWNER_APPT_ID, PR_SENSITIVITY,
+		PR_RESPONSE_REQUESTED,
+	};
+	for (const auto tag : plain)
+		if (auto err = copy(tag); err != ecSuccess)
+			return err;
+	for (size_t i = mfn_copy; i < std::size(xn); ++i)
+		if (auto err = copy(PROP_TAG(xn[i].type, ids[i])); err != ecSuccess)
+			return err;
+
+	tarray_set_ptr rows(tarray_set_init());
+	if (rows == nullptr)
+		return ecServerOOM;
+	for (size_t i = 0; i < target_list.size(); ++i) {
+		auto &target = target_list[i];
+		auto row = rows->emplace();
+		if (row == nullptr)
+			return ecServerOOM;
+		auto err = make_fwd_notif_rcpt_row(*row, i, target.type,
+		           target.addr.c_str(), target.name.c_str());
+		if (err != ecSuccess)
+			return err;
+	}
+
+	EXT_PUSH ep;
+	if (!ep.init(nullptr, 0, EXT_FLAG_UTF16))
+		return ecServerOOM;
+	auto pr = ep.p_rcpt_stream(*rows);
+	if (pr != pack_result::ok)
+		return pr == pack_result::alloc ? ecServerOOM : ecError;
+	BINARY fwd_rcpts;
+	fwd_rcpts.cb = ep.m_offset;
+	fwd_rcpts.pv = ep.m_vdata;
+
+	std::string actor_name;
+	if (!mysql_adaptor_get_user_displayname(actor, actor_name) || actor_name.empty())
+		actor_name = actor;
+	auto norm     = rq.proplist.get<const char>(PR_NORMALIZED_SUBJECT);
+	auto prefix   = meeting_subject_prefix(lang, "fwdnotify");
+	auto subject  = prefix + std::string(znul(norm));
+	auto body     = cu_make_mfn_body(actor, actor_name.c_str(), norm, target_list);
+	auto nt_time  = rop_util_current_nttime();
+	uint32_t icon = MAIL_ICON_MEETING_FORWARDED;
+	ec_error_t err;
+	if ((err = props.set(PR_MESSAGE_CLASS, "IPM.Schedule.Meeting.Notification.Forward")) != ecSuccess ||
+	    (err = props.set(PR_SUBJECT_PREFIX, prefix)) != ecSuccess ||
+	    (err = props.set(PR_SUBJECT, subject.c_str())) != ecSuccess ||
+	    (err = props.set(PR_BODY, body.c_str())) != ecSuccess ||
+	    (err = props.set(PR_ICON_INDEX, &icon)) != ecSuccess ||
+	    (err = props.set(PROP_TAG(PT_SYSTIME, ids[mfn_attendeecritchg]), &nt_time)) != ecSuccess ||
+	    (err = props.set(PROP_TAG(PT_BINARY, ids[mfn_fwdrcpts]), &fwd_rcpts)) != ecSuccess ||
+	    (err = props.set(PR_CLIENT_SUBMIT_TIME, &nt_time)) != ecSuccess ||
+	    (err = props.set(PR_SENDER_ADDRTYPE, "SMTP")) != ecSuccess ||
+	    (err = props.set(PR_SENDER_EMAIL_ADDRESS, actor)) != ecSuccess ||
+	    (err = props.set(PR_SENDER_SMTP_ADDRESS, actor)) != ecSuccess ||
+	    (err = props.set(PR_SENDER_NAME, actor_name.c_str())) != ecSuccess ||
+	    (err = props.set(PR_SENT_REPRESENTING_ADDRTYPE, "SMTP")) != ecSuccess ||
+	    (err = props.set(PR_SENT_REPRESENTING_EMAIL_ADDRESS, actor)) != ecSuccess ||
+	    (err = props.set(PR_SENT_REPRESENTING_SMTP_ADDRESS, actor)) != ecSuccess ||
+	    (err = props.set(PR_SENT_REPRESENTING_NAME, actor_name.c_str())) != ecSuccess)
+		return err;
+	std::string cvidx;
+	if (!cvidx_child(rq.proplist.get<const BINARY>(PR_CONVERSATION_INDEX),
+	    nt_time, cvidx))
+		return ecSuccess;
+	return props.set_bin(PR_CONVERSATION_INDEX, cvidx);
+}
+
+/**
+ * Send a Meeting Forward Notification.
+ *
+ * @rq:        The meeting
+ * @actor:     The forwarder
+ * @organizer: The (original) organizer of the meeting
+ * @log_id:    Message id for logging
+ *
+ * Sends a MFN to the organizer of a meeting. When Outlook is used with servers
+ * of version >= 8, the server is supposed to do the sending (MS-OXOCAL v22.1
+ * §3.1.4.10.1). Only local organizers are notified.
+ */
+static ec_error_t cu_send_mfn(const char *dir, const MESSAGE_CONTENT &rq,
+    const char *actor, const char *organizer, const char *log_id) try
+{
+	auto cls = rq.proplist.get<const char>(PR_MESSAGE_CLASS);
+	if (cls == nullptr || strcasecmp(cls, "IPM.Schedule.Meeting.Request") != 0)
+		return ecSuccess;
+	sql_meta_result mres;
+	if (mysql_adaptor_meta(organizer, WANTPRIV_METAONLY, mres) != 0)
+		return ecSuccess;
+	auto targets = cu_make_mfn_targets(rq);
+	if (targets.empty())
+		return ecSuccess;
+	message_content_ptr mfn(message_content_init());
+	if (mfn == nullptr)
+		return ecServerOOM;
+	auto err = cu_set_mfn_props(dir, rq, actor, mres.lang.c_str(),
+	           std::move(targets), mfn->proplist);
+	if (err != ecSuccess)
+		return err;
+	auto rcpts = mfn->children.prcpts = tarray_set_init();
+	if (rcpts == nullptr)
+		return ecServerOOM;
+	auto row = rcpts->emplace();
+	if (row == nullptr)
+		return ecServerOOM;
+	auto org_name = rq.proplist.get<const char>(PR_SENT_REPRESENTING_NAME);
+	if (org_name == nullptr)
+		org_name = mres.username.c_str();
+	uint32_t rcpt_type = MAPI_TO;
+	if ((err = row->set(PR_RECIPIENT_TYPE, &rcpt_type)) != ecSuccess ||
+	    (err = row->set(PR_ADDRTYPE, "SMTP")) != ecSuccess ||
+	    (err = row->set(PR_EMAIL_ADDRESS, mres.username.c_str())) != ecSuccess ||
+	    (err = row->set(PR_SMTP_ADDRESS, mres.username.c_str())) != ecSuccess ||
+	    (err = row->set(PR_DISPLAY_NAME, org_name)) != ecSuccess)
+		return err;
+
+	common_util_set_dir(dir);
+	oxcmail_converter cvt;
+	cvt.log_id = log_id;
+	cvt.alloc = common_util_alloc;
+	cvt.get_propids = common_util_get_propids;
+	cvt.get_propname = common_util_get_propname;
+	auto vmail = vmime::make_shared<vmime::message>();
+	err = cvt.mapi_to_inet(*mfn, vmail);
+	if (err != ecSuccess)
+		return err;
+	return ems_send_vmail(std::move(vmail), actor, {mres.username});
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return ecServerOOM;
+}
+
 /**
  * @actor:	account owning the store the message is submitted from
  * @delegator:	identity being represented (equal to @actor if none)
@@ -1617,6 +1866,13 @@ ec_error_t cu_send_message(logon_object &logon, message_object &msg,
 	auto flag = pmsgctnt->proplist.get<const uint8_t>(PR_DELETE_AFTER_SUBMIT);
 	BOOL b_delete = flag != nullptr && *flag != 0 ? TRUE : false;
 	common_util_remove_propvals(&pmsgctnt->proplist, PidTagSentMailSvrEID);
+	/* A forward by an attendee, admitted by pass_scheduling */
+	if (grant < repr_grant::send_on_behalf) {
+		auto mfn_err = cu_send_mfn(dir, *pmsgctnt, actor, delegator, log_id.c_str());
+		if (mfn_err != ecSuccess)
+			mlog2(LV_WARN, "W-1260: no forward notification for %s sent to <%s>: %s",
+				log_id.c_str(), delegator, mapi_strerror(mfn_err));
+	}
 	/*
 	 * Do the copy before the branches below, all of which have early
 	 * exits, and on the unmodified content. The delegator's copy is not
