@@ -327,10 +327,9 @@ static const std::string *prefix_lookup(const char *locale, const char *key)
 
 /**
  * @locale:	user language, e.g. users.lang or the EWS MailboxCulture
- * @key:	accepted, tentative, declined, newtime, canceled or forward
+ * @key:	String from the left-hand side of the '=' from data/meeting_prefixes.txt
  *
- * Returns the subject prefix of a meeting response or cancellation that
- * MS-OXOCAL v22.1 §2.2.7.2 and §2.2.8.2 call localized.
+ * Returns the subject prefix for an item action.
  *
  * Re must not be translated because it is a magic string at this
  * point (RFC 5322 §3.6.5 p. 28), the same can be said about Fwd, and
@@ -345,6 +344,7 @@ const char *meeting_subject_prefix(const char *locale, const char *key) try
 		{"accepted", "Accepted: "}, {"tentative", "Tentative: "},
 		{"declined", "Declined: "}, {"newtime", "New Time Proposed: "},
 		{"canceled", "Canceled: "}, {"forward", "Fwd: "},
+		{"fwdnotify", "Meeting Forward Notification: "},
 	};
 	for (const auto &[k, v] : builtin)
 		if (strcmp(k, key) == 0)
