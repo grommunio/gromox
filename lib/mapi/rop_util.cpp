@@ -10,9 +10,11 @@
 #include <limits>
 #include <string>
 #include <libHX/endian.h>
+#include <libHX/string.h>
 #include <gromox/ext_buffer.hpp>
 #include <gromox/ical.hpp>
 #include <gromox/mapidefs.h>
+#include <gromox/mapitags.hpp>
 #include <gromox/pcl.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
