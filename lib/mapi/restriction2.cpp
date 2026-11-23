@@ -900,7 +900,7 @@ void tlog(const char *fmt, ...)
 }
 
 void gi_print(unsigned int depth, const TAGGED_PROPVAL &tp,
-    const PROPERTY_XNAME *(*get_propname)(uint16_t))
+    const PROPERTY_XNAME *(*get_propname)(propid_t))
 {
 	if (!g_show_props) {
 		tlog("%08xh,", tp.proptag);
@@ -938,7 +938,7 @@ void gi_print(unsigned int depth, const TAGGED_PROPVAL &tp,
 }
 
 void gi_print(unsigned int depth, const TPROPVAL_ARRAY &iprops,
-    const PROPERTY_XNAME *(*get_propname)(uint16_t))
+    const PROPERTY_XNAME *(*get_propname)(propid_t))
 {
 	if (iprops.count == 0)
 		return;
@@ -973,7 +973,7 @@ void gi_print(unsigned int depth, const TPROPVAL_ARRAY &iprops,
 }
 
 void gi_print(unsigned int depth, const tarray_set &tset,
-    const PROPERTY_XNAME *(*get_propname)(uint16_t))
+    const PROPERTY_XNAME *(*get_propname)(propid_t))
 {
 	for (size_t i = 0; i < tset.count; ++i) {
 		tree(depth);
@@ -983,7 +983,7 @@ void gi_print(unsigned int depth, const tarray_set &tset,
 }
 
 void gi_print(unsigned int depth, const message_content &ctnt,
-    const PROPERTY_XNAME *(*get_propname)(uint16_t))
+    const PROPERTY_XNAME *(*get_propname)(propid_t))
 {
 	gi_print(depth, ctnt.proplist, get_propname);
 	auto &r = ctnt.children.prcpts;

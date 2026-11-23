@@ -756,7 +756,7 @@ static_assert(static_cast<unsigned int>(ALLOCATED_EID_RANGE) > static_cast<unsig
 
 using GET_PROPIDS = std::function<BOOL(const PROPNAME_ARRAY *, PROPID_ARRAY *)>;
 /* if it returns TRUE, PROPERTY_NAME must be available */
-using GET_PROPNAME = std::function<BOOL (uint16_t, PROPERTY_NAME **)>;
+using GET_PROPNAME = std::function<BOOL(gromox::propid_t, PROPERTY_NAME **)>;
 using GET_USER_IDS = bool (*)(const char *, unsigned int *, unsigned int *, enum display_type *);
 using GET_DOMAIN_IDS = bool (*)(const char *, unsigned int *, unsigned int *);
 using GET_USERNAME = ec_error_t (*)(unsigned int, std::string &);
