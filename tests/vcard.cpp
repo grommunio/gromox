@@ -364,7 +364,7 @@ static int t_clip_one(const char *dtstart, const char *rrule,
 	};
 	const PROPNAME_ARRAY pna = {std::size(names), names};
 	PROPID_ARRAY ids;
-	assert(ee_get_propids(&pna, &ids) && ids.size() == 2);
+	assert(ee_get_propids(pna, &ids) && ids.size() == 2);
 	auto cs = msg->proplist.get<const uint64_t>(PROP_TAG(PT_SYSTIME, ids[0]));
 	auto ce = msg->proplist.get<const uint64_t>(PROP_TAG(PT_SYSTIME, ids[1]));
 	assert(cs != nullptr && ce != nullptr);

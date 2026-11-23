@@ -97,11 +97,11 @@ static void terse_help()
 	fprintf(stderr, "Documentation: man gromox-eml2mt\n");
 }
 
-static BOOL do_get_propids(const PROPNAME_ARRAY *names, PROPID_ARRAY *ids) try
+static bool do_get_propids(const PROPNAME_ARRAY &names, PROPID_ARRAY *ids) try
 {
-	ids->resize(names->count);
-	for (size_t i = 0; i < names->count; ++i) {
-		auto [le_id, added] = static_namedprop_map.emplace_2(0, names->ppropname[i]);
+	ids->resize(names.count);
+	for (size_t i = 0; i < names.count; ++i) {
+		auto [le_id, added] = static_namedprop_map.emplace_2(0, names.ppropname[i]);
 		(*ids)[i] = le_id;
 		if (!added)
 			continue;
@@ -114,7 +114,7 @@ static BOOL do_get_propids(const PROPNAME_ARRAY *names, PROPID_ARRAY *ids) try
 		    ep.p_uint64(proptag) != pack_result::success ||
 		    ep.p_uint32(0) != pack_result::success ||
 		    ep.p_uint64(0) != pack_result::success ||
-		    ep.p_propname(names->ppropname[i]) != pack_result::success)
+		    ep.p_propname(names.ppropname[i]) != pack_result::success)
 			throw YError("PG-1150");
 		uint64_t xsize = cpu_to_le64(ep.m_offset);
 		if (HXio_fullwrite(STDOUT_FILENO, &xsize, sizeof(xsize)) < 0)
@@ -122,7 +122,7 @@ static BOOL do_get_propids(const PROPNAME_ARRAY *names, PROPID_ARRAY *ids) try
 		if (HXio_fullwrite(STDOUT_FILENO, ep.m_vdata, ep.m_offset) < 0)
 			throw YError("PG-1152: %s", strerror(errno));
 	}
-	return TRUE;
+	return true;
 } catch (const std::bad_alloc &) {
 	gromox::mlog(LV_ERR, "E-2335: ENOMEM");
 	return false;

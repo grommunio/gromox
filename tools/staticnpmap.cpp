@@ -48,13 +48,13 @@ namedprop_bimap::emplace_2(gromox::propid_t desired_propid,
 	return {desired_propid, true};
 }
 
-static BOOL ee_get_propids(const PROPNAME_ARRAY *names, PROPID_ARRAY *ids) __attribute__((unused));
-static BOOL ee_get_propids(const PROPNAME_ARRAY *names, PROPID_ARRAY *ids) try
+static bool ee_get_propids(const PROPNAME_ARRAY &names, PROPID_ARRAY *ids) __attribute__((unused));
+static bool ee_get_propids(const PROPNAME_ARRAY &names, PROPID_ARRAY *ids) try
 {
-	ids->resize(names->count);
-	for (size_t i = 0; i < names->count; ++i)
-		(*ids)[i] = static_namedprop_map.emplace(0, names->ppropname[i]);
-	return TRUE;
+	ids->resize(names.count);
+	for (size_t i = 0; i < names.count; ++i)
+		(*ids)[i] = static_namedprop_map.emplace(0, names.ppropname[i]);
+	return true;
 } catch (const std::bad_alloc &) {
 	gromox::mlog(LV_ERR, "E-2237: ENOMEM");
 	return false;

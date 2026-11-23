@@ -656,7 +656,7 @@ static GX_WUR ec_error_t omv_export_mail_head(const message_content &mct,
 	static_assert(l_flagreq + 1 == std::size(namequeries));
 	const PROPNAME_ARRAY propnames = {std::size(namequeries), deconst(namequeries)};
 	PROPID_ARRAY propids;
-	if (!get_propids(&propnames, &propids) || propids.size() != propnames.size())
+	if (!get_propids(propnames, &propids) || propids.size() != propnames.size())
 		return ecRpcFailed;
 
 	auto ostr = omv_export_content_class(mct, skel.pmessage_class, propids[l_infopath]);

@@ -1768,9 +1768,9 @@ std::string EWSContext::exportContent(const std::string& dir, const MESSAGE_CONT
 	cvt.imcea_domain = at != owner.npos ? &owner[at+1] : nullptr;
 	cvt.log_id = log_id.c_str();
 	cvt.alloc = alloc;
-	cvt.get_propids = [&](const PROPNAME_ARRAY *names, PROPID_ARRAY *ids) {
-	                  	*ids = getNamedPropIds(dir, *names);
-	                  	return TRUE;
+	cvt.get_propids = [&](const PROPNAME_ARRAY &names, PROPID_ARRAY *ids) {
+	                  	*ids = getNamedPropIds(dir, names);
+	                  	return true;
 	                  };
 	cvt.get_propname = [&](propid_t id, PROPERTY_NAME **name) {
 	                   	*name = getPropertyName(dir, id);
@@ -5595,9 +5595,9 @@ void EWSContext::send(const std::string &dir, uint64_t log_msg_id,
 	std::string log_id;
 	auto mail = vmime::make_shared<vmime::message>();
 	oxcmail_converter cvt;
-	cvt.get_propids = [&](const PROPNAME_ARRAY *names, PROPID_ARRAY *ids) {
-	                  	*ids = getNamedPropIds(dir, *names);
-	                  	return TRUE;
+	cvt.get_propids = [&](const PROPNAME_ARRAY &names, PROPID_ARRAY *ids) {
+	                  	*ids = getNamedPropIds(dir, names);
+	                  	return true;
 	                  };
 	cvt.get_propname = [&](propid_t id, PROPERTY_NAME **name) {
 	                   	*name = getPropertyName(dir, id);
@@ -6869,9 +6869,9 @@ message_content_ptr EWSContext::toContent(const std::string &dir,
 		throw EWSError::ItemCorrupt(E3123);
 	oxcmail_converter cvt;
 	cvt.alloc = EWSContext::alloc;
-	cvt.get_propids = [&](const PROPNAME_ARRAY *names, PROPID_ARRAY *ids) {
-	                  	*ids = getNamedPropIds(dir, *names, true);
-	                  	return TRUE;
+	cvt.get_propids = [&](const PROPNAME_ARRAY &names, PROPID_ARRAY *ids) {
+	                  	*ids = getNamedPropIds(dir, names, true);
+	                  	return true;
 	                  };
 	auto cnt = cvt.inet_to_mapi(mail);
 	if (!cnt)

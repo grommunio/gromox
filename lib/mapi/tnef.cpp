@@ -1531,7 +1531,7 @@ static MESSAGE_CONTENT* tnef_deserialize_internal(const void *pbuff,
 	}
 	phash.clear();
 	
-	if (!get_propids(&propnames, &propids1) || propids1.size() != propnames.size())
+	if (!get_propids(propnames, &propids1) || propids1.size() != propnames.size())
 		return NULL;
 	propididmap_t phash1;
 	for (size_t i = 0; i < propids.size(); ++i)

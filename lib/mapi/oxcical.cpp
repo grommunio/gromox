@@ -1890,7 +1890,7 @@ static bool oxcical_fetch_propname(MESSAGE_CONTENT *pmsg, namemap &phash,
 		propids.emplace_back(pair.first);
 		propnames.ppropname[propnames.count++] = pair.second;
 	}
-	if (!get_propids(&propnames, &propids1) ||
+	if (!get_propids(propnames, &propids1) ||
 	    propids1.size() != propnames.size())
 		return false;
 	propididmap_t phash1;
@@ -2983,7 +2983,7 @@ static ec_error_t oxcical_import_todo(const ical &pical,
 	static_assert(l_completeflag + 1 == std::size(namequeries));
 	const PROPNAME_ARRAY propnames = {std::size(namequeries), deconst(namequeries)};
 	PROPID_ARRAY propids;
-	if (!get_propids(&propnames, &propids) || propids.size() != propnames.size()) {
+	if (!get_propids(propnames, &propids) || propids.size() != propnames.size()) {
 		errstr = E_2201;
 		return ecRpcFailed;
 	}
@@ -3992,7 +3992,7 @@ static const char *oxcical_export_uid(const MESSAGE_CONTENT &msg,
 	const PROPNAME_ARRAY propnames = {1, deconst(&propname)};
 	PROPID_ARRAY propids;
 
-	if (!get_propids(&propnames, &propids) || propids.size() != 1)
+	if (!get_propids(propnames, &propids) || propids.size() != 1)
 		return E_2201;
 	auto bin = msg.proplist.get<BINARY>(PROP_TAG(PT_BINARY, propids[0]));
 	if (bin == nullptr)
@@ -4066,7 +4066,7 @@ static const char *oxcical_export_recid(const MESSAGE_CONTENT &msg,
 		const PROPNAME_ARRAY propnames = {std::size(namequeries), deconst(namequeries)};
 		PROPID_ARRAY propids;
 
-		if (!get_propids(&propnames, &propids) || propids.size() != propnames.size())
+		if (!get_propids(propnames, &propids) || propids.size() != propnames.size())
 			return E_2201;
 		auto flag = msg.proplist.get<const uint8_t>(PROP_TAG(PT_BOOLEAN, propids[l_is_except]));
 		auto bin = msg.proplist.get<BINARY>(PROP_TAG(PT_BINARY, propids[l_goid]));
@@ -4138,7 +4138,7 @@ static const char *oxcical_export_task(const MESSAGE_CONTENT &msg,
 	const PROPNAME_ARRAY propnames = {std::size(namequeries), deconst(namequeries)};
 	PROPID_ARRAY propids;
 
-	if (!get_propids(&propnames, &propids) || propids.size() != propnames.size())
+	if (!get_propids(propnames, &propids) || propids.size() != propnames.size())
 		return E_2201;
 	auto num = msg.proplist.get<uint32_t>(PROP_TAG(PT_LONG, propids[l_taskstatus]));
 	if (num != nullptr)
@@ -4218,7 +4218,7 @@ static std::string oxcical_export_valarm(const MESSAGE_CONTENT &msg,
 	const PROPNAME_ARRAY propnames = {std::size(namequeries), deconst(namequeries)};
 	PROPID_ARRAY propids;
 
-	if (!get_propids(&propnames, &propids) || propids.size() != propnames.size())
+	if (!get_propids(propnames, &propids) || propids.size() != propnames.size())
 		return E_2201;
 	auto flag = msg.proplist.get<uint8_t>(PROP_TAG(PT_BOOLEAN, propids[l_remset]));
 	if (flag == nullptr || *flag == 0)
@@ -4284,7 +4284,7 @@ static std::string oxcical_export_internal(const char *method, const char *tzid,
 	APPOINTMENT_RECUR_PAT apprecurr;
 
 	const PROPNAME_ARRAY pna = {std::size(namequeries), deconst(namequeries)};
-	if (!get_propids(&pna, &propids) || propids.size() != pna.size())
+	if (!get_propids(pna, &propids) || propids.size() != pna.size())
 		return E_2201;
 
 	auto pmsg = &msg;

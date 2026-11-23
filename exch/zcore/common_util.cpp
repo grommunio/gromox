@@ -998,20 +998,18 @@ static const char* common_util_get_dir()
 	return g_dir_key;
 }
 
-static BOOL common_util_get_propids(
-	const PROPNAME_ARRAY *ppropnames,
+static bool common_util_get_propids(const PROPNAME_ARRAY &names,
 	PROPID_ARRAY *ppropids)
 {
-	return exmdb_client->get_named_propids(
-			common_util_get_dir(), FALSE,
-			ppropnames, ppropids);
+	return exmdb_client->get_named_propids(common_util_get_dir(),
+	       false, &names, ppropids);
 }
 
-static BOOL common_util_get_propids_create(const PROPNAME_ARRAY *names,
+static bool common_util_get_propids_create(const PROPNAME_ARRAY &names,
     PROPID_ARRAY *ids)
 {
 	return exmdb_client->get_named_propids(common_util_get_dir(),
-	       TRUE, names, ids);
+	       TRUE, &names, ids);
 }
 
 static BOOL common_util_get_propname(propid_t propid, PROPERTY_NAME **pppropname) try

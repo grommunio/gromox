@@ -125,8 +125,7 @@ static BOOL oxvcard_check_compatible(const vcard *pvcard)
 	return b_version ? TRUE : FALSE;
 }
 
-static BOOL oxvcard_get_propids(PROPID_ARRAY *ppropids,
-	GET_PROPIDS get_propids)
+static bool oxvcard_get_propids(PROPID_ARRAY *ppropids, GET_PROPIDS get_propids)
 {
 	const PROPERTY_NAME bf[25] = {
 	/* 0x0 */
@@ -159,8 +158,8 @@ static BOOL oxvcard_get_propids(PROPID_ARRAY *ppropids,
 	/* 0x18 */
 		{MNID_ID, PSETID_Address, PidLidFileUnderId},
 	};
-	const PROPNAME_ARRAY propnames  {std::size(bf), deconst(bf)};
-	return get_propids(&propnames, ppropids);
+	const PROPNAME_ARRAY propnames = {std::size(bf), deconst(bf)};
+	return get_propids(propnames, ppropids);
 }
 
 static bool is_photo(const char *t)

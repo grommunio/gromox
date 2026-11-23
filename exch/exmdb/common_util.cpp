@@ -5029,9 +5029,10 @@ bool cu_copy_message(const db_conn &db, uint64_t message_id, uint64_t folder_id,
 	return timeindex_insert(psqlite, folder_id, *pdst_mid);
 }
 
-BOOL common_util_get_named_propids(sqlite3 *psqlite, BOOL b_create,
-    const PROPNAME_ARRAY *ppropnames, PROPID_ARRAY *ppropids) try
+bool common_util_get_named_propids(sqlite3 *psqlite, bool b_create,
+    const PROPNAME_ARRAY &names, PROPID_ARRAY *ppropids) try
 {
+	auto ppropnames = &names;
 	auto &propids = *ppropids;
 	char sql_string[128];
 	
@@ -5098,7 +5099,7 @@ BOOL common_util_get_named_propids(sqlite3 *psqlite, BOOL b_create,
 			propids[i] = 0;
 		}
 	}
-	return TRUE;
+	return true;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
 	return false;
@@ -5663,7 +5664,7 @@ propid_t cu_acceptlang_propid(sqlite3 *db)
 	const PROPERTY_NAME arr[] = {{MNID_STRING, PS_INTERNET_HEADERS, 0, deconst("Accept-Language")}};
 	const PROPNAME_ARRAY pn = {std::size(arr), deconst(arr)};
 	PROPID_ARRAY ids{};
-	return common_util_get_named_propids(db, false, &pn, &ids) &&
+	return common_util_get_named_propids(db, false, pn, &ids) &&
 	       ids.size() > 0 ? ids.front() : 0;
 }
 
