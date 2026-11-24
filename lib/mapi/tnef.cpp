@@ -128,37 +128,33 @@ struct REND_DATA {
 };
 
 struct TNEF_PROPVAL {
-	proptype_t proptype;
-	propid_t propid;
-	PROPERTY_NAME *ppropname;
-	void *pvalue;
+	proptype_t proptype{};
+	propid_t propid{};
+	PROPERTY_XNAME propname{};
+	void *pvalue = nullptr;
 };
 
-struct TNEF_PROPLIST {
-	uint32_t count;
-	TNEF_PROPVAL *ppropval;
+class TNEF_PROPLIST : public std::vector<TNEF_PROPVAL> {
+	private:
+	using base_t = std::vector<TNEF_PROPVAL>;
 
+	public:
 	void emplace_back(proptag_t tag, const void *d) {
-		ppropval[count++] = TNEF_PROPVAL{static_cast<proptype_t>(PROP_TYPE(tag)),
-		                    static_cast<propid_t>(PROP_ID(tag)),
-		                    nullptr, deconst(d)};
+		base_t::emplace_back(PROP_TYPE(tag), PROP_ID(tag)).pvalue = deconst(d);
 	}
 	bool emplace_back(proptag_t tag, const void *d, GET_PROPNAME);
 };
 
-struct TNEF_PROPSET {
-	uint32_t count;
-	TNEF_PROPLIST **pplist;
-};
+using TNEF_PROPSET = std::vector<TNEF_PROPLIST>;
 
 struct tnef_pull : public EXT_PULL {
-	pack_result g_propname(PROPERTY_NAME *);
+	pack_result g_propname(PROPERTY_XNAME *);
 	pack_result g_propval(TNEF_PROPVAL *);
 	pack_result g_attr(TNEF_ATTRIBUTE *);
 };
 
 struct tnef_push : public EXT_PUSH {
-	pack_result p_propname(const PROPERTY_NAME &);
+	pack_result p_propname(const PROPERTY_XNAME &);
 	pack_result p_propval(const TNEF_PROPVAL &);
 	pack_result p_attr(uint8_t level, uint32_t attr_id, const void *value);
 
@@ -174,13 +170,14 @@ static BOOL tnef_serialize_internal(tnef_push &, const char *log_id, BOOL b_embe
 
 bool TNEF_PROPLIST::emplace_back(proptag_t tag, const void *d, GET_PROPNAME gpn)
 {
-	auto propid = ppropval[count].propid = PROP_ID(tag);
-	ppropval[count].proptype = PROP_TYPE(tag);
-	if (!is_nameprop_id(propid))
-		ppropval[count].ppropname = nullptr;
-	else if (!gpn(propid, &ppropval[count].ppropname))
+	auto propid = PROP_ID(tag);
+	PROPERTY_NAME *oldstyle = nullptr;
+	if (is_nameprop_id(propid) && !gpn(propid, &oldstyle))
 		return false;
-	ppropval[count++].pvalue = deconst(d);
+	auto &el = base_t::emplace_back(PROP_TYPE(tag), propid);
+	if (oldstyle != nullptr)
+		el.propname = *oldstyle;
+	el.pvalue = deconst(d);
 	return true;
 }
 
@@ -219,7 +216,7 @@ static uint8_t tnef_align(uint32_t length)
     return ((length + 3) & ~3) - length;
 }
 
-pack_result tnef_pull::g_propname(PROPERTY_NAME *r)
+pack_result tnef_pull::g_propname(PROPERTY_XNAME *r)
 {
 	auto pext = this;
 	auto &ext = *pext;
@@ -234,7 +231,7 @@ pack_result tnef_pull::g_propname(PROPERTY_NAME *r)
 		r->kind = MNID_STRING;
 		TRY(pext->g_uint32(&tmp_int));
 		uint32_t offset = ext.m_offset + tmp_int;
-		TRY(pext->g_wstr(&r->pname));
+		TRY(pext->g_wstr(&r->name));
 		if (ext.m_offset > offset)
 			return pack_result::format;
 		ext.m_offset = offset;
@@ -252,15 +249,13 @@ pack_result tnef_pull::g_propval(TNEF_PROPVAL *r)
 	
 	TRY(pext->g_uint16(&r->proptype));
 	TRY(pext->g_uint16(&r->propid));
-	r->ppropname = NULL;
 	if (r->propid == PROP_ID_INVALID)
 		mlog(LV_WARN, "W-1273: TNEF with PROP_ID_INVALID seen");
-	if (is_nameprop_id(r->propid)) {
-		r->ppropname = pext->anew<PROPERTY_NAME>();
-		if (r->ppropname == nullptr)
-			return pack_result::alloc;
-		TRY(g_propname(r->ppropname));
-	}
+	if (is_nameprop_id(r->propid))
+		TRY(g_propname(&r->propname));
+	else
+		r->propname.clear();
+
 	switch (r->proptype) {
 	case PT_SHORT:
 		r->pvalue = pext->anew<uint16_t>();
@@ -605,7 +600,7 @@ pack_result tnef_pull::g_propval(TNEF_PROPVAL *r)
 	return pack_result::bad_switch;
 }
 
-pack_result tnef_pull::g_attr(TNEF_ATTRIBUTE *r)
+pack_result tnef_pull::g_attr(TNEF_ATTRIBUTE *r) try
 {
 	auto pext = this;
 	auto &ext = *pext;
@@ -783,62 +778,35 @@ pack_result tnef_pull::g_attr(TNEF_ATTRIBUTE *r)
 		break;
 	case ATTRIBUTE_ID_MSGPROPS:
 	case ATTRIBUTE_ID_ATTACHMENT: {
-		r->pvalue = pext->anew<TNEF_PROPLIST>();
-		if (r->pvalue == nullptr)
-			return pack_result::alloc;
-		auto tf = static_cast<TNEF_PROPLIST *>(r->pvalue);
-		TRY(pext->g_uint32(&tf->count));
-		if (tf->count > 0xFFFF)
+		auto tf = std::make_unique<TNEF_PROPLIST>();
+		uint32_t count = 0;
+		TRY(pext->g_uint32(&count));
+		if (count > 0xFFFF)
 			return pack_result::format;
-		if (tf->count == 0) {
-			tf->ppropval = nullptr;
-		} else {
-			tf->ppropval = pext->anew<TNEF_PROPVAL>(tf->count);
-			if (tf->ppropval == nullptr) {
-				tf->count = 0;
-				return pack_result::alloc;
-			}
-		}
-		for (size_t i = 0; i < tf->count; ++i)
-			TRY(g_propval(&tf->ppropval[i]));
+		tf->resize(count);
+		for (size_t i = 0; i < count; ++i)
+			TRY(g_propval(&(*tf)[i]));
+		r->pvalue = tf.release();
 		break;
 	}
 	case ATTRIBUTE_ID_RECIPTABLE: {
-		r->pvalue = pext->anew<TNEF_PROPSET>();
-		if (r->pvalue == nullptr)
-			return pack_result::alloc;
-		auto tf = static_cast<TNEF_PROPSET *>(r->pvalue);
-		TRY(pext->g_uint32(&tf->count));
-		if (tf->count > 0xFFFF)
+		auto tf = std::make_unique<TNEF_PROPSET>();
+		uint32_t nrows = 0;
+		TRY(pext->g_uint32(&nrows));
+		if (nrows > 0xFFFF)
 			return pack_result::format;
-		if (tf->count == 0) {
-			tf->pplist = nullptr;
-		} else {
-			tf->pplist = pext->anew<TNEF_PROPLIST *>(tf->count);
-			if (tf->pplist == nullptr) {
-				tf->count = 0;
-				return pack_result::alloc;
-			}
-		}
-		for (size_t i = 0; i < tf->count; ++i) {
-			tf->pplist[i] = pext->anew<TNEF_PROPLIST>();
-			if (tf->pplist[i] == nullptr)
-				return pack_result::alloc;
-			TRY(pext->g_uint32(&tf->pplist[i]->count));
-			if (tf->pplist[i]->count > 0xFFFF)
+		tf->resize(nrows);
+		for (size_t i = 0; i < nrows; ++i) {
+			auto &row = (*tf)[i];
+			uint32_t ncols = 0;
+			TRY(pext->g_uint32(&ncols));
+			if (ncols > 0xFFFF)
 				return pack_result::format;
-			if (tf->pplist[i]->count == 0) {
-				tf->pplist[i]->ppropval = nullptr;
-			} else {
-				tf->pplist[i]->ppropval = pext->anew<TNEF_PROPVAL>(tf->pplist[i]->count);
-				if (tf->pplist[i]->ppropval == nullptr) {
-					tf->pplist[i]->count = 0;
-					return pack_result::alloc;
-				}
-			}
-			for (size_t j = 0; j < tf->pplist[i]->count; ++j)
-				TRY(g_propval(&tf->pplist[i]->ppropval[j]));
+			row.resize(ncols);
+			for (size_t j = 0; j < ncols; ++j)
+				TRY(g_propval(&row[j]));
 		}
+		r->pvalue = tf.release();
 		break;
 	}
 	case ATTRIBUTE_ID_OWNER:
@@ -915,6 +883,8 @@ pack_result tnef_pull::g_attr(TNEF_ATTRIBUTE *r)
 	ext.m_offset = offset + len;
 	TRY(pext->g_uint16(&checksum));
 	return pack_result::ok;
+} catch (const std::bad_alloc &) {
+	return pack_result::alloc;
 }
 
 static const char *tnef_to_msgclass(const char *s)
@@ -952,14 +922,14 @@ static BOOL tnef_set_attribute_address(TPROPVAL_ARRAY *pproplist,
 	       pproplist->set(proptag3, ptr) == ecSuccess ? TRUE : false;
 }
 
-static void propname_to_packed(const PROPERTY_NAME &name, std::string &dst)
+static void propname_to_packed(const PROPERTY_XNAME &name, std::string &dst)
 {
 	char guid[GUIDSTR_SIZE];
 	name.guid.to_str(guid, std::size(guid));
 	if (name.kind == MNID_ID)
 		dst = guid + ":lid:"s + std::to_string(name.lid);
 	else
-		dst = guid + ":name:"s + name.pname;
+		dst = guid + ":name:"s + name.name;
 	HX_strlower(dst.data());
 }
 
@@ -1112,10 +1082,10 @@ static void tnef_message_to_unicode(cpid_t cpid, MESSAGE_CONTENT *pmsg)
 static bool rec_namedprop(propmap_t &map, uint16_t &last_propid,
     TNEF_PROPVAL *tnef_pv) try
 {
-	if (tnef_pv->ppropname == nullptr)
+	if (tnef_pv->propname.kind == KIND_NONE)
 		return true;
 	std::string ts;
-	propname_to_packed(*tnef_pv->ppropname, ts);
+	propname_to_packed(tnef_pv->propname, ts);
 	auto iter = map.find(ts);
 	if (iter != map.end()) {
 		tnef_pv->propid = iter->second;
@@ -1193,7 +1163,6 @@ static MESSAGE_CONTENT* tnef_deserialize_internal(const void *pbuff,
 	PROPNAME_ARRAY propnames;
 	TNEF_ATTRIBUTE attribute;
 	const char *message_class;
-	TNEF_PROPLIST *ptnef_proplist;
 	ATTACHMENT_LIST *pattachments;
 	ATTACHMENT_CONTENT *pattachment = nullptr;
 	tnef_pull ext_pull;
@@ -1260,10 +1229,10 @@ static MESSAGE_CONTENT* tnef_deserialize_internal(const void *pbuff,
 		}
 		switch (attribute.attr_id) {
 		case ATTRIBUTE_ID_MSGPROPS: {
-			auto tf = static_cast<TNEF_PROPLIST *>(attribute.pvalue);
-			auto count = tf->count;
+			auto &tf = *static_cast<TNEF_PROPLIST *>(attribute.pvalue);
+			auto count = tf.size();
 			for (size_t i = 0; i < count; ++i) {
-				auto ptnef_propval = &tf->ppropval[i];
+				auto ptnef_propval = &tf[i];
 				if (!rec_namedprop(phash, last_propid, ptnef_propval) ||
 				    pmsg->proplist.set(PROP_TAG(ptnef_propval->proptype,
 				    ptnef_propval->propid), ptnef_propval->pvalue) != ecSuccess)
@@ -1399,14 +1368,14 @@ static MESSAGE_CONTENT* tnef_deserialize_internal(const void *pbuff,
 			if (prcpts == nullptr)
 				return NULL;
 			pmsg->set_rcpts_internal(prcpts);
-			auto tf = static_cast<TNEF_PROPSET *>(attribute.pvalue);
-			for (size_t i = 0; i < tf->count; ++i) {
-				ptnef_proplist = tf->pplist[i];
+			auto &tf = *static_cast<TNEF_PROPSET *>(attribute.pvalue);
+			for (size_t i = 0; i < tf.size(); ++i) {
+				auto &pl = tf[i];
 				auto pproplist = prcpts->emplace();
 				if (pproplist == nullptr)
 					return NULL;
-				for (size_t j = 0; j < ptnef_proplist->count; ++j) {
-					auto ptnef_propval = ptnef_proplist->ppropval + j;
+				for (size_t j = 0; j < pl.size(); ++j) {
+					auto ptnef_propval = &tf[i][j];
 					if (!rec_namedprop(phash, last_propid, ptnef_propval) ||
 					    pproplist->set(PROP_TAG(ptnef_propval->proptype,
 					    ptnef_propval->propid), ptnef_propval->pvalue) != ecSuccess)
@@ -1466,10 +1435,10 @@ static MESSAGE_CONTENT* tnef_deserialize_internal(const void *pbuff,
 		}
 		switch (attribute.attr_id) {
 		case ATTRIBUTE_ID_ATTACHMENT: {
-			auto tf = static_cast<TNEF_PROPLIST *>(attribute.pvalue);
-			auto count = tf->count;
+			auto &tf = *static_cast<TNEF_PROPLIST *>(attribute.pvalue);
+			auto count = tf.size();
 			for (size_t i = 0; i < count; ++i) {
-				auto ptnef_propval = &tf->ppropval[i];
+				auto ptnef_propval = &tf[i];
 				if (!rec_namedprop(phash, last_propid, ptnef_propval))
 					return nullptr;
 				auto r = rec_ptobj(alloc, get_propids, username_to_entryid,
@@ -1597,7 +1566,7 @@ MESSAGE_CONTENT* tnef_deserialize(const void *pbuff,
 	       alloc, std::move(get_propids), username_to_entryid, 0);
 }
 
-pack_result tnef_push::p_propname(const PROPERTY_NAME &rr)
+pack_result tnef_push::p_propname(const PROPERTY_XNAME &rr)
 {
 	auto pext = this;
 	auto &ext = *pext;
@@ -1612,7 +1581,7 @@ pack_result tnef_push::p_propname(const PROPERTY_NAME &rr)
 	} else if (r->kind == MNID_STRING) {
 		uint32_t offset = ext.m_offset;
 		TRY(pext->advance(sizeof(uint32_t)));
-		TRY(pext->p_wstr(r->pname));
+		TRY(pext->p_wstr(r->name.c_str()));
 		uint32_t offset1 = ext.m_offset;
 		uint32_t tmp_int = offset1 - (offset + sizeof(uint32_t));
 		ext.m_offset = offset;
@@ -1632,8 +1601,9 @@ pack_result tnef_push::p_propval(const TNEF_PROPVAL &rr)
 	
 	TRY(pext->p_uint16(r->proptype));
 	TRY(pext->p_uint16(r->propid));
-	if (r->ppropname != nullptr)
-		TRY(p_propname(*r->ppropname));
+	if (rr.propname.kind != KIND_NONE)
+		TRY(p_propname(rr.propname));
+
 	switch (r->proptype) {
 	case PT_SHORT:
 		TRY(pext->p_uint16(*static_cast<uint16_t *>(r->pvalue)));
@@ -1878,19 +1848,22 @@ pack_result tnef_push::p_attr(uint8_t level, uint32_t attr_id, const void *value
 		break;
 	case ATTRIBUTE_ID_MSGPROPS:
 	case ATTRIBUTE_ID_ATTACHMENT: {
-		auto tf = static_cast<const TNEF_PROPLIST *>(value);
-		TRY(pext->p_uint32(tf->count));
-		for (size_t i = 0; i < tf->count; ++i)
-			TRY(p_propval(tf->ppropval[i]));
+		auto &tf = *static_cast<const TNEF_PROPLIST *>(value);
+		auto count = std::min(tf.size(), static_cast<size_t>(UINT32_MAX));
+		TRY(pext->p_uint32(count));
+		for (size_t i = 0; i < count; ++i)
+			TRY(p_propval(tf[i]));
 		break;
 	}
 	case ATTRIBUTE_ID_RECIPTABLE: {
-		auto tf = static_cast<const TNEF_PROPSET *>(value);
-		TRY(pext->p_uint32(tf->count));
-		for (size_t i = 0; i < tf->count; ++i) {
-			TRY(pext->p_uint32(tf->pplist[i]->count));
-			for (size_t j = 0; j < tf->pplist[i]->count; ++j)
-				TRY(p_propval(tf->pplist[i]->ppropval[j]));
+		auto &tf = *static_cast<const TNEF_PROPSET *>(value);
+		auto nrows = std::min(tf.size(), static_cast<size_t>(UINT32_MAX));
+		TRY(pext->p_uint32(nrows));
+		for (size_t i = 0; i < nrows; ++i) {
+			auto ncols = std::min(tf[i].size(), static_cast<size_t>(UINT32_MAX));
+			TRY(pext->p_uint32(ncols));
+			for (size_t j = 0; j < ncols; ++j)
+				TRY(p_propval(tf[i][j]));
 		}
 		break;
 	}
@@ -1961,24 +1934,16 @@ static const char* tnef_from_msgclass(const char *s)
 	return s;
 }
 
-static TNEF_PROPLIST* tnef_convert_recipient(TPROPVAL_ARRAY *pproplist,
+static std::optional<TNEF_PROPLIST> tnef_convert_recipient(TPROPVAL_ARRAY *pproplist,
 	EXT_BUFFER_ALLOC alloc, GET_PROPNAME get_propname)
 {
 	int i;
 	BINARY tmp_bin;
 	uint8_t tmp_buff[1280];
-	
-	auto ptnef_proplist = static_cast<TNEF_PROPLIST *>(alloc(sizeof(TNEF_PROPLIST)));
-	if (ptnef_proplist == nullptr)
-		return NULL;
-	ptnef_proplist->count = 0;
 	const char *psmtp = nullptr, *pdisplay_name = nullptr;
-	if (0 == pproplist->count) {
-		ptnef_proplist->ppropval = NULL;
-	} else {
-		ptnef_proplist->ppropval = static_cast<TNEF_PROPVAL *>(alloc(sizeof(TNEF_PROPVAL) * (pproplist->count + 1)));
-		if (ptnef_proplist->ppropval == nullptr)
-			return NULL;
+	TNEF_PROPLIST pl;
+
+	if (pproplist->count != 0) {
 		psmtp = pproplist->get<char>(PR_SMTP_ADDRESS);
 		pdisplay_name = pproplist->get<char>(PR_DISPLAY_NAME);
 	}
@@ -1986,25 +1951,25 @@ static TNEF_PROPLIST* tnef_convert_recipient(TPROPVAL_ARRAY *pproplist,
 		auto &v = pproplist->ppropval[i];
 		if (psmtp != nullptr && v.proptag == PR_ENTRYID)
 			continue;
-		if (!ptnef_proplist->emplace_back(v.proptag, v.pvalue, get_propname))
-			return nullptr;
+		if (!pl.emplace_back(v.proptag, v.pvalue, get_propname))
+			return {};
 	}
 	if (NULL != psmtp) {
 		auto pbin = static_cast<BINARY *>(alloc(sizeof(BINARY)));
 		if (pbin == nullptr)
-			return NULL;
+			return {};
 		tmp_bin.cb = 0;
 		tmp_bin.pb = tmp_buff;
 		if (!tnef_username_to_oneoff(psmtp, pdisplay_name, &tmp_bin))
-			return NULL;
+			return {};
 		pbin->cb = tmp_bin.cb;
 		pbin->pv = alloc(tmp_bin.cb);
 		if (pbin->pv == nullptr)
-			return NULL;
+			return {};
 		memcpy(pbin->pb, tmp_bin.pv, tmp_bin.cb);
-		ptnef_proplist->emplace_back(PR_ENTRYID, pbin);
+		pl.emplace_back(PR_ENTRYID, pbin);
 	}
-	return ptnef_proplist;
+	return std::move(pl);
 }
 
 static bool serialize_rcpt(tnef_push &ep, const MESSAGE_CONTENT &msg,
@@ -2239,23 +2204,16 @@ static BOOL tnef_serialize_internal(tnef_push &ext, const char *log_id,
 	/* do not generate this attribute for top-level message */
 	if (b_embedded && pmsg->children.prcpts != nullptr) {
 		TNEF_PROPSET tnef_propset;
-		tnef_propset.count = 0;
-		if (0 != pmsg->children.prcpts->count) {
-			tnef_propset.pplist = static_cast<TNEF_PROPLIST **>(alloc(sizeof(TNEF_PROPLIST *) *
-			                      pmsg->children.prcpts->count));
-			if (tnef_propset.pplist == nullptr)
-				return FALSE;
-
+		if (pmsg->children.prcpts->count > 0) {
 			for (auto &msg_rcpt : *pmsg->children.prcpts) {
 				num = msg_rcpt.get<uint32_t>(PR_RECIPIENT_TYPE);
 				/* BCC recipients must be excluded */
 				if (num != nullptr && *num == MAPI_BCC)
 					continue;
-				tnef_propset.pplist[tnef_propset.count] =
-					tnef_convert_recipient(&msg_rcpt, alloc, get_propname);
-				if (tnef_propset.pplist[tnef_propset.count] == nullptr)
+				auto tnef_rcpt = tnef_convert_recipient(&msg_rcpt, alloc, get_propname);
+				if (!tnef_rcpt)
 					return FALSE;
-				tnef_propset.count++;
+				tnef_propset.emplace_back(std::move(*tnef_rcpt));
 			}
 		}
 		if (ext.p_attr(LVL_MESSAGE, ATTRIBUTE_ID_RECIPTABLE,
@@ -2266,11 +2224,6 @@ static BOOL tnef_serialize_internal(tnef_push &ext, const char *log_id,
 	b_key = FALSE;
 	BINARY key_bin, tmp_bin;
 	TNEF_PROPLIST tnef_proplist;
-	tnef_proplist.count = 0;
-	tnef_proplist.ppropval = static_cast<TNEF_PROPVAL *>(alloc(sizeof(TNEF_PROPVAL) *
-	                         (pmsg->proplist.count + 1)));
-	if (tnef_proplist.ppropval == nullptr)
-		return FALSE;
 	for (size_t i = 0; i < pmsg->proplist.count; ++i) {
 		auto tag = pmsg->proplist.ppropval[i].proptag;
 		if (tmp_proptags.has(tag))
@@ -2291,7 +2244,7 @@ static BOOL tnef_serialize_internal(tnef_push &ext, const char *log_id,
 			tnef_proplist.emplace_back(PR_TNEF_CORRELATION_KEY, &key_bin);
 		}
 	}
-	if (tnef_proplist.count > 0 &&
+	if (tnef_proplist.size() > 0 &&
 	    ext.p_attr(LVL_MESSAGE, ATTRIBUTE_ID_MSGPROPS,
 	    &tnef_proplist) != pack_result::ok)
 			return FALSE;
@@ -2393,11 +2346,7 @@ static BOOL tnef_serialize_internal(tnef_push &ext, const char *log_id,
 		/* ATTRIBUTE_ID_ATTACHMENT */
 		if (pattachment->proplist.count == 0)
 			continue;
-		tnef_proplist.count = 0;
-		tnef_proplist.ppropval = static_cast<TNEF_PROPVAL *>(alloc(sizeof(TNEF_PROPVAL) *
-		                         pattachment->proplist.count + 1));
-		if (tnef_proplist.ppropval == nullptr)
-			return FALSE;
+		tnef_proplist.clear();
 		for (size_t j = 0; j < pattachment->proplist.count; ++j) {
 			auto tag = pattachment->proplist.ppropval[j].proptag;
 			if (tmp_proptags.has(tag))
