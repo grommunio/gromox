@@ -268,6 +268,24 @@ static constexpr char tbl_pvt_folders_10[] =
 static constexpr char tbl_pvt_folders_move10[] =
 "INSERT INTO folders SELECT folder_id, parent_id, change_number, is_search, search_flags, search_criteria, cur_eid, max_eid, 0 AS is_deleted FROM u0";
 
+static constexpr char tbl_pvt_folders_33[] =
+"CREATE TABLE folders ("
+"  folder_id INTEGER PRIMARY KEY,"
+"  parent_id INTEGER,"
+"  change_number INTEGER UNIQUE NOT NULL,"
+"  is_search INTEGER DEFAULT 0,"
+"  search_flags INTEGER DEFAULT NULL,"
+"  search_criteria BLOB DEFAULT NULL,"
+"  cur_eid INTEGER NOT NULL,"
+"  max_eid INTEGER NOT NULL,"
+"  `is_deleted` INTEGER DEFAULT 0,"
+"  FOREIGN KEY (parent_id) REFERENCES folders (folder_id) ON DELETE CASCADE ON UPDATE CASCADE);"
+"CREATE INDEX search_index10 ON folders(is_search);"
+"CREATE INDEX folder_parent_index33 ON folders(parent_id, folder_id, is_deleted);";
+
+static constexpr char tbl_pvt_folderparentindex_33[] =
+"CREATE INDEX IF NOT EXISTS folder_parent_index33 ON folders(parent_id, folder_id, is_deleted)";
+
 static constexpr char tbl_pvt_msgs_0[] =
 "CREATE TABLE messages ("
 "  message_id INTEGER PRIMARY KEY,"
@@ -544,7 +562,7 @@ static constexpr tbl_init tbl_pvt_init_top[] = {
 	{"replguidmap", tbl_replguidmap_14},
 	{"attachments", tbl_attach_0},
 	{"attachment_properties", tbl_atxprops_6},
-	{"folders", tbl_pvt_folders_10},
+	{"folders", tbl_pvt_folders_33},
 	{"messages", tbl_pvt_msgs_8},
 	{"receive_table", tbl_pvt_recvfld_0},
 	{"search_scopes", tbl_pvt_searchscopes_0},
@@ -794,6 +812,7 @@ static constexpr tblite_upgradefn tbl_pvt_upgrade_list[] = {
 	{30, tbl_msgtimemidindex_30},
 	{31, tbl_deferredsends_31},
 	{32, tbl_dropsourcekeys_32},
+	{33, tbl_pvt_folderparentindex_33},
 	/* advance schema numbers in lockstep with public stores */
 	TABLE_END,
 };

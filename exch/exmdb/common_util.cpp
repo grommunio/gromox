@@ -1025,13 +1025,19 @@ BOOL common_util_get_folder_by_name(
 	sqlite3 *psqlite, uint64_t parent_id,
 	const char *str_name, uint64_t *pfolder_id)
 {
-	char sql_string[196];
+	char sql_string[216];
 	
+	/*
+	 * Some locales give two default folders of one parent the same name.
+	 * The first match wins. Private stores list such siblings in the order
+	 * their name rows were written, public ones in folder_id order.
+	 */
 	snprintf(sql_string, std::size(sql_string),
 		"SELECT fp.folder_id, fp.propval FROM folders AS f INNER JOIN"
 		" folder_properties AS fp ON f.parent_id=%llu AND f.is_deleted=0"
-		" AND f.folder_id=fp.folder_id AND fp.proptag=%u",
-		LLU{parent_id}, PR_DISPLAY_NAME);
+		" AND f.folder_id=fp.folder_id AND fp.proptag=%u%s",
+		LLU{parent_id}, PR_DISPLAY_NAME,
+		exmdb_server::is_private() ? " ORDER BY fp.rowid" : "");
 	/*
 	 * folder_properties.propval is BLOB, so... not sure if COLLATE NOCASE
 	 * would reliably(!) perform as expected.

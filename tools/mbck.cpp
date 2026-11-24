@@ -84,6 +84,7 @@ static ssize_t ck_indices_present(sqlite3 *db)
 		"autoreply_ts.sqlite_autoindex_autoreply_ts_1",
 		"folder_properties.folder_property_index3",
 		"folder_properties.fid_properties_index3",
+		"folders.folder_parent_index33",
 		"folders.search_index10",
 		"folders.sqlite_autoindex_folders_1",
 		"message_changes.mid_changes_index",
