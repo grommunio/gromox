@@ -5583,6 +5583,9 @@ decltype(tItemResponseShape::namedTagsAllProperties) tItemResponseShape::namedTa
 	{&NtMeetingWorkspaceUrl, PT_UNICODE},
 	{&NtNetShowUrl, PT_UNICODE},
 	{&NtMeetingDoNotForward, PT_BOOLEAN},
+	{&NtReminderTime, PT_SYSTIME},
+	{&NtReminderSet, PT_BOOLEAN},
+	{&NtReminderDelta, PT_LONG},
 }};
 
 /**

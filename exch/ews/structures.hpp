@@ -2610,7 +2610,7 @@ struct tItemResponseShape {
 		PR_LAST_MODIFIER_NAME, PR_IN_REPLY_TO_ID,
 		PR_READ_RECEIPT_REQUESTED};
 	static const std::array<std::pair<const PROPERTY_NAME *, proptype_t>, 42> namedTagsDefault;
-	static const std::array<std::pair<const PROPERTY_NAME *, proptype_t>, 10> namedTagsAllProperties;
+	static const std::array<std::pair<const PROPERTY_NAME *, proptype_t>, 13> namedTagsAllProperties;
 };
 
 /**
