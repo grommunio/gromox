@@ -52,7 +52,7 @@ std::unique_ptr<message_object> message_object::create(store_object *pstore,
 	pmessage->pstore = pstore;
 	pmessage->b_new = b_new;
 	pmessage->cpid = cpid;
-	pmessage->message_id = eid_t{message_id};
+	pmessage->message_id = message_id;
 	pmessage->tag_access = tag_access;
 	pmessage->b_writable = b_writable;
 	pmessage->pstate = std::move(pstate);

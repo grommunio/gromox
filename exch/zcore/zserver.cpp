@@ -2222,7 +2222,7 @@ ec_error_t zs_emptyfolder(GUID hsession, uint32_t hfolder, uint32_t flags)
 	if (mapi_type != zs_objtype::folder)
 		return ecNotSupported;
 	auto pstore = pfolder->pstore;
-	auto fid_val = eid_t(pfolder->folder_id).gcv();
+	auto fid_val = pfolder->folder_id.gcv();
 	if (pstore->b_private) {
 		if (fid_val == PRIVATE_FID_ROOT || fid_val == PRIVATE_FID_IPMSUBTREE)
 			return ecAccessDenied;
@@ -2380,8 +2380,6 @@ ec_error_t zs_entryidfromsourcekey(GUID hsession, uint32_t hstore,
 	BINARY *pbin;
 	uint16_t replid;
 	zs_objtype mapi_type;
-	uint64_t folder_id;
-	uint64_t message_id;
 	
 	if (folder_key.cb != 22 || (pmessage_key != nullptr && pmessage_key->cb != 22))
 		return ecInvalidParam;
@@ -2395,6 +2393,8 @@ ec_error_t zs_entryidfromsourcekey(GUID hsession, uint32_t hstore,
 		return ecNotSupported;
 	if (!common_util_binary_to_xid(&folder_key, &tmp_xid))
 		return ecNotSupported;
+
+	eid_t folder_id{}, message_id{};
 	if (pstore->b_private) {
 		auto tmp_guid = rop_util_make_user_guid(pstore->account_id);
 		if (tmp_guid != tmp_xid.guid)
@@ -4410,7 +4410,6 @@ ec_error_t zs_importfolder(GUID hsession,
 	uint64_t tmp_fid;
 	zs_objtype mapi_type;
 	uint32_t tmp_type;
-	uint64_t folder_id;
 	uint64_t parent_id1;
 	uint64_t change_num;
 	uint32_t permission;
@@ -4486,6 +4485,8 @@ ec_error_t zs_importfolder(GUID hsession,
 		return ecInvalidParam;
 	if (!common_util_binary_to_xid(pbin, &tmp_xid))
 		return ecError;
+
+	eid_t folder_id{};
 	if (pstore->b_private) {
 		auto tmp_guid = rop_util_make_user_guid(pstore->account_id);
 		if (tmp_guid != tmp_xid.guid)
@@ -4577,7 +4578,7 @@ ec_error_t zs_importfolder(GUID hsession,
 		within public mailbox is not supported */
 		if (!pstore->b_private)
 			return ecNotSupported;
-		if (eid_t(folder_id).gcv() < CUSTOM_EID_BEGIN)
+		if (folder_id.gcv() < CUSTOM_EID_BEGIN)
 			return ecAccessDenied;
 		if (!pstore->owner_mode()) {
 			if (!exmdb_client->get_folder_perm(pstore->get_dir(),

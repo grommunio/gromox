@@ -1830,7 +1830,7 @@ ec_error_t cu_remote_copy_folder(store_object &src_store, eid_t folder_id,
 		return ecError;
 	exmdb_client->unload_table(src_store.get_dir(), table_id);
 	for (size_t i = 0; i < tmp_set.count; ++i) {
-		auto pfolder_id = tmp_set.pparray[i]->get<uint64_t>(PidTagFolderId);
+		auto pfolder_id = tmp_set.pparray[i]->get<const eid_t>(PidTagFolderId);
 		if (pfolder_id == nullptr)
 			return ecError;
 		err = cu_remote_copy_folder(src_store, *pfolder_id, dst_store,

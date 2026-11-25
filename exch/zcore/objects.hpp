@@ -58,7 +58,7 @@ struct folder_object {
 	folder_object() = default;
 
 	public:
-	static std::unique_ptr<folder_object> create(store_object *, uint64_t folder_id, uint8_t type, uint32_t tag_access);
+	static std::unique_ptr<folder_object> create(store_object *, eid_t folder_id, uint8_t type, uint32_t tag_access);
 	ec_error_t get_all_proptags(PROPTAG_ARRAY *);
 	bool is_readonly_prop(gromox::proptag_t) const;
 	ec_error_t get_props(proptag_cspan, TPROPVAL_ARRAY *);
@@ -69,7 +69,7 @@ struct folder_object {
 	ec_error_t updaterules(uint32_t flags, RULE_LIST *);
 
 	store_object *pstore = nullptr;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	uint8_t type = 0;
 	uint32_t tag_access = 0;
 };
@@ -87,7 +87,7 @@ struct icsdownctx_object final {
 
 	uint8_t sync_type = 0;
 	store_object *pstore = nullptr;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	std::unique_ptr<ics_state> pstate;
 	BOOL b_started = false;
 	uint64_t last_changenum = 0, last_readcn = 0;
@@ -107,10 +107,10 @@ struct icsupctx_object final {
 	BINARY *get_state() { return pstate->serialize(); }
 	store_object *get_store() const { return pstore; }
 	uint8_t get_type() const { return sync_type; }
-	uint64_t get_parent_folder_id() const { return folder_id; }
+	constexpr eid_t get_parent_folder_id() const { return folder_id; }
 
 	store_object *pstore = nullptr;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	std::shared_ptr<ics_state> pstate; /* public member */
 	uint8_t sync_type = 0;
 };

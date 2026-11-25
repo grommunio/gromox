@@ -131,7 +131,7 @@ ec_error_t icsdownctx_object::make_hierarchy(const BINARY &state,
 	}
 	pchg_eids.emplace();
 	for (const auto &chg : fldchgs) {
-		auto pvalue = chg.get<const uint64_t>(PidTagFolderId);
+		auto pvalue = chg.get<const eid_t>(PidTagFolderId);
 		if (pvalue == nullptr)
 			return ecNotFound;
 		pchg_eids->emplace_back(*pvalue);
@@ -213,8 +213,8 @@ ec_error_t icsdownctx_object::sync_message_change(bool *pb_found, bool *pb_new,
 		return ecError;
 	*pb_found = TRUE;
 	if (!pctx->pstate->pgiven->append(message_id) ||
-	    !pctx->pstate->pseen->append(*static_cast<uint64_t *>(pvalue)) ||
-	    !pctx->pstate->pseen_fai->append(*static_cast<uint64_t *>(pvalue)))
+	    !pctx->pstate->pseen->append(*static_cast<eid_t *>(pvalue)) ||
+	    !pctx->pstate->pseen_fai->append(*static_cast<eid_t *>(pvalue)))
 		return ecServerOOM;
 	return ecSuccess;
 }
@@ -252,13 +252,13 @@ ec_error_t icsdownctx_object::sync_folder_change(bool *pb_found,
 	if (!exmdb_client->get_folder_properties(pctx->pstore->get_dir(), CP_ACP,
 	    fid, proptag_buff, &tmp_propvals))
 		return ecRpcFailed;
-	auto lnum = tmp_propvals.get<const uint64_t>(PidTagChangeNumber);
+	auto lnum = tmp_propvals.get<const eid_t>(PidTagChangeNumber);
 	if (lnum == nullptr) {
 		*pb_found = FALSE;
 		return ecSuccess;
 	}
 	auto change_num = *lnum;
-	lnum = tmp_propvals.get<uint64_t>(PidTagParentFolderId);
+	lnum = tmp_propvals.get<const eid_t>(PidTagParentFolderId);
 	if (lnum != nullptr) {
 		auto parent_fid = *lnum;
 		pvalue = cu_fid_to_sk(*pctx->pstore, parent_fid);

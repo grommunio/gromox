@@ -29,7 +29,7 @@ using namespace std::string_literals;
 using namespace gromox;
 
 std::unique_ptr<folder_object> folder_object::create(store_object *pstore,
-	uint64_t folder_id, uint8_t type, uint32_t tag_access)
+    eid_t folder_id, uint8_t type, uint32_t tag_access)
 {
 	std::unique_ptr<folder_object> pfolder;
 	try {
@@ -44,7 +44,7 @@ std::unique_ptr<folder_object> folder_object::create(store_object *pstore,
 	return pfolder;
 }
 
-static bool toplevel(uint64_t f)
+static bool toplevel(eid_t f)
 {
 	return f == eid_t(1, PRIVATE_FID_ROOT) ||
 	       f == eid_t(1, PRIVATE_FID_INBOX);
@@ -164,10 +164,10 @@ static ec_error_t folder_object_get_calculated_property(folder_object *pfolder,
 		       static_cast<uint32_t *>(*ppvalue)) ? ecSuccess : ecRpcFailed;
 	}
 	case PidTagFolderId:
-		*ppvalue = cu_alloc<uint64_t>();
+		*ppvalue = cu_alloc<eid_t>();
 		if (*ppvalue == nullptr)
 			return ecServerOOM;
-		*static_cast<uint64_t *>(*ppvalue) = pfolder->folder_id;
+		*static_cast<eid_t *>(*ppvalue) = pfolder->folder_id;
 		return ecSuccess;
 	case PR_RIGHTS: {
 		*ppvalue = cu_alloc<uint32_t>();
@@ -193,7 +193,7 @@ static ec_error_t folder_object_get_calculated_property(folder_object *pfolder,
 		if (pvalue == nullptr)
 			return ecNotFound;
 		*ppvalue = cu_fid_to_entryid(*pfolder->pstore,
-		           *static_cast<uint64_t *>(pvalue));
+		           *static_cast<eid_t *>(pvalue));
 		return *ppvalue != nullptr ? ecSuccess : ecError;
 	case PR_SOURCE_KEY:
 		*ppvalue = cu_fid_to_sk(*pfolder->pstore, pfolder->folder_id);
@@ -218,7 +218,7 @@ static ec_error_t folder_object_get_calculated_property(folder_object *pfolder,
 		if (pvalue == nullptr)
 			return ecNotFound;
 		*ppvalue = cu_fid_to_sk(*pfolder->pstore,
-		           *static_cast<uint64_t *>(pvalue));
+		           *static_cast<eid_t *>(pvalue));
 		return *ppvalue != nullptr ? ecSuccess : ecError;
 	case PR_STORE_RECORD_KEY:
 		*ppvalue = common_util_guid_to_binary(pfolder->pstore->mailbox_guid);
