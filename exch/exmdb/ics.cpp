@@ -29,11 +29,6 @@ struct ENUM_PARAM {
 	BOOL b_result;
 };
 
-struct REPLID_ARRAY {
-	unsigned int count;
-	uint16_t replids[1024];
-};
-
 }
 
 static std::mutex ics_log_mtx;
@@ -631,9 +626,7 @@ static void ics_enum_hierarchy_idset(void *vparam, uint64_t folder_id) try
 
 static void ics_enum_hierarchy_replist(void *vpar, uint16_t replid)
 {
-	auto preplids = static_cast<REPLID_ARRAY *>(vpar);
-	if (preplids->count < 1024)
-		preplids->replids[preplids->count++] = replid;
+	static_cast<std::vector<uint16_t> *>(vpar)->emplace_back(replid);
 }
 
 /**
@@ -695,7 +688,7 @@ static BOOL ics_load_folder_changes(sqlite3 *psqlite, uint64_t folder_id,
 BOOL exmdb_server::get_hierarchy_sync(const char *dir,
     uint64_t folder_id, const char *username, const idset *pgiven,
     const idset *pseen, FOLDER_CHANGES *pfldchgs, uint64_t *plast_cn,
-	EID_ARRAY *pgiven_fids, EID_ARRAY *pdeleted_fids)
+    EID_ARRAY *pgiven_fids, EID_ARRAY *pdeleted_fids) try
 {
 	sqlite3 *psqlite;
 	
@@ -832,17 +825,16 @@ BOOL exmdb_server::get_hierarchy_sync(const char *dir,
 
 	/* Query section 5 */
 	{
-	REPLID_ARRAY replids;
-	replids.count = 0;
-	const_cast<idset *>(pgiven)->enum_replist(&replids, ics_enum_hierarchy_replist);
+	std::vector<uint16_t> all_replids;
+	const_cast<idset *>(pgiven)->enum_replist(&all_replids, ics_enum_hierarchy_replist);
 	ENUM_PARAM enum_param;
 	enum_param.stm_exist = gx_sql_prep(psqlite, "SELECT folder_id"
 	                       " FROM existence WHERE folder_id=?");
 	if (enum_param.stm_exist == nullptr)
 		return FALSE;
 	enum_param.b_result = TRUE;
-	for (size_t i = 0; i < replids.count; ++i)
-		if (!const_cast<idset *>(pgiven)->enum_repl(replids.replids[i],
+	for (auto replid : all_replids)
+		if (!const_cast<idset *>(pgiven)->enum_repl(replid,
 		    &enum_param, ics_enum_hierarchy_idset))
 			return FALSE;	
 
@@ -880,4 +872,7 @@ BOOL exmdb_server::get_hierarchy_sync(const char *dir,
 		fprintf(lf, "%llxh,", fid);
 	fprintf(lf, "}\nlastcn=%llxh\n", LLU{*plast_cn});
 	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return false;
 }
