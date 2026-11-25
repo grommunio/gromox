@@ -1603,36 +1603,6 @@ static pack_result exmdb_push(EXT_PUSH &x, const exreq_unlink_message &d)
 	return x.p_uint64(d.message_id);
 }
 
-static pack_result exmdb_pull(EXT_PULL &x, exreq_rule_new_message &d)
-{
-	uint8_t tmp_byte;
-	char *unused = nullptr;
-	
-	TRY(x.g_uint8(&tmp_byte));
-	if (tmp_byte == 0)
-		d.username = nullptr;
-	else
-		TRY(x.g_str(&d.username));
-	TRY(x.g_str(&unused));
-	TRY(x.g_nlscp(&d.cpid));
-	TRY(x.g_uint64(&d.folder_id));
-	return x.g_uint64(&d.message_id);
-}
-
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_rule_new_message &d)
-{
-	if (d.username == nullptr) {
-		TRY(x.p_uint8(0));
-	} else {
-		TRY(x.p_uint8(1));
-		TRY(x.p_str(d.username));
-	}
-	TRY(x.p_str("unused@localhost"));
-	TRY(x.p_uint32(d.cpid));
-	TRY(x.p_uint64(d.folder_id));
-	return x.p_uint64(d.message_id);
-}
-
 static pack_result exmdb_pull(EXT_PULL &x, exreq_empty_folder_permission &d)
 {
 	return x.g_uint64(&d.folder_id);

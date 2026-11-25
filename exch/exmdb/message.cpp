@@ -2848,9 +2848,3 @@ BOOL exmdb_server::read_message(const char *dir, const char *username,
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
 	return false;
 }
-
-BOOL exmdb_server::rule_new_message(const char *dir, const char *username,
-    cpid_t cpid, uint64_t folder_id, uint64_t message_id)
-{
-	return false;
-}
