@@ -332,6 +332,35 @@ static constexpr char tbl_pvt_msgs_8[] =
 static constexpr char tbl_pvt_msgs_move8[] =
 "INSERT INTO messages SELECT message_id, parent_fid, parent_attid, 0 AS is_deleted, is_associated, change_number, read_cn, read_state, message_size, group_id, timer_id, mid_string FROM u0";
 
+static constexpr char tbl_pvt_msgs_34[] =
+"CREATE TABLE messages ("
+"  message_id INTEGER PRIMARY KEY,"
+"  parent_fid INTEGER,"
+"  parent_attid INTEGER,"
+"  is_deleted INTEGER DEFAULT 0,"
+"  is_associated INTEGER,"
+"  change_number INTEGER UNIQUE NOT NULL,"
+"  read_cn INTEGER UNIQUE DEFAULT NULL,"
+"  read_state INTEGER DEFAULT 0,"
+"  message_size INTEGER NOT NULL,"
+"  group_id INTEGER DEFAULT NULL,"
+"  timer_id INTEGER DEFAULT NULL,"
+"  mid_string TEXT DEFAULT NULL,"
+"  FOREIGN KEY (parent_fid) REFERENCES folders (folder_id) ON DELETE CASCADE ON UPDATE CASCADE,"
+"  FOREIGN KEY (parent_attid) REFERENCES attachments (attachment_id) ON DELETE CASCADE ON UPDATE CASCADE);"
+"CREATE INDEX pid_messages_index8 ON messages(parent_fid);"
+"CREATE INDEX attid_messages_index8 ON messages(parent_attid);"
+"CREATE INDEX assoc_index8 ON messages(is_associated);"
+"CREATE INDEX parent_assoc_index34 ON messages(parent_fid, is_associated, message_id, is_deleted, message_size);"
+"CREATE INDEX parent_read_assoc_index34 ON messages(parent_fid, read_state, is_associated, message_id, is_deleted);";
+
+/* Creation order of indices matters. The query planner uses it as a tiebreaker. */
+static constexpr char tbl_pvt_msgindex_34[] =
+"DROP INDEX IF EXISTS parent_assoc_index8;"
+"DROP INDEX IF EXISTS parent_read_assoc_index8;"
+"CREATE INDEX IF NOT EXISTS parent_assoc_index34 ON messages(parent_fid, is_associated, message_id, is_deleted, message_size);"
+"CREATE INDEX IF NOT EXISTS parent_read_assoc_index34 ON messages(parent_fid, read_state, is_associated, message_id, is_deleted);";
+
 static constexpr char tbl_pvt_recvfld_0[] =
 "CREATE TABLE receive_table ("
 "  class TEXT COLLATE NOCASE UNIQUE NOT NULL,"
@@ -563,7 +592,7 @@ static constexpr tbl_init tbl_pvt_init_top[] = {
 	{"attachments", tbl_attach_0},
 	{"attachment_properties", tbl_atxprops_6},
 	{"folders", tbl_pvt_folders_33},
-	{"messages", tbl_pvt_msgs_8},
+	{"messages", tbl_pvt_msgs_34},
 	{"receive_table", tbl_pvt_recvfld_0},
 	{"search_scopes", tbl_pvt_searchscopes_0},
 	{"search_result", tbl_pvt_searchresult_0},
@@ -813,6 +842,7 @@ static constexpr tblite_upgradefn tbl_pvt_upgrade_list[] = {
 	{31, tbl_deferredsends_31},
 	{32, tbl_dropsourcekeys_32},
 	{33, tbl_pvt_folderparentindex_33},
+	{34, tbl_pvt_msgindex_34},
 	/* advance schema numbers in lockstep with public stores */
 	TABLE_END,
 };
