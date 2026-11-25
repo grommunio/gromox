@@ -1803,10 +1803,9 @@ static ec_error_t zs_copymessages_other(const BINARY_ARRAY &entryids,
 					continue;
 			}
 			BOOL b_partial = false;
-			const EID_ARRAY ids = {1, &message_id};
 			if (!exmdb_client->delete_messages(src_store.get_dir(),
 			    CP_UTF8, nullptr, src_folder.folder_id,
-			    ids, false, &b_partial))
+			    {&message_id, 1}, false, &b_partial))
 				return ecError;
 		}
 	}

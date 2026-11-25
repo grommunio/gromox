@@ -12,6 +12,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
+#include <optional>
 #include <pthread.h>
 #include <string>
 #include <string_view>
@@ -1288,9 +1289,8 @@ ec_error_t cu_send_message(store_object &store, message_object &msg,
 		 * request. Ahead of PR_TARGET_ENTRYID for the reason given in
 		 * the emsmdb twin.
 		 */
-		const EID_ARRAY sole_ids = {1, &message_id};
 		if (!exmdb_client->delete_messages(store.get_dir(), CP_UTF8,
-		    nullptr, parent_id, sole_ids, TRUE, &b_partial) || b_partial)
+		    nullptr, parent_id, {&message_id, 1}, TRUE, &b_partial) || b_partial)
 			/* ignore, as in the PR_DELETE_AFTER_SUBMIT branch below */;
 		return ecSuccess;
 	}
@@ -1307,9 +1307,8 @@ ec_error_t cu_send_message(store_object &store, message_object &msg,
 			return ecWarnWithErrors;
 		return ecSuccess;
 	} else if (b_delete) {
-		const EID_ARRAY ids = {1, &message_id};
 		if (!exmdb_client->delete_messages(store.get_dir(), CP_UTF8,
-		    nullptr, parent_id, ids, TRUE, &b_partial) || b_partial)
+		    nullptr, parent_id, {&message_id, 1}, TRUE, &b_partial) || b_partial)
 			/* ignore */;
 		return ecSuccess;
 	}
@@ -1321,9 +1320,9 @@ ec_error_t cu_send_message(store_object &store, message_object &msg,
 	    &b_private, &account_id, &folder_id))
 		folder_id = eid_t(1, PRIVATE_FID_SENT_ITEMS);
 
-	const EID_ARRAY ids = {1, &message_id};
 	if (!exmdb_client->movecopy_messages(store.get_dir(), CP_UTF8, false,
-	    STORE_OWNER_GRANTED, parent_id, folder_id, false, ids, &b_partial) || b_partial)
+	    STORE_OWNER_GRANTED, parent_id, folder_id, false, {&message_id, 1},
+	    &b_partial) || b_partial)
 		return ecWarnWithErrors;
 	return ecSuccess;
 } catch (const std::bad_alloc &) {

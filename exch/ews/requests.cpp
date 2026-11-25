@@ -2027,11 +2027,10 @@ void process(mDeleteItemRequest &&request, XMLElement *response, const EWSContex
 		} else {
 			auto eid = meid.messageId();
 			auto fid = meid.folderId();
-			EID_ARRAY eids{1, &eid};
 			BOOL hardDelete = request.DeleteType == Enum::HardDelete ? TRUE : false;
 			BOOL partial = false;
 			if (!ctx.plugin().exmdb.delete_messages(dir.c_str(),
-			    CP_ACP, ctx.effectiveUser(parent), fid, eids,
+			    CP_ACP, ctx.effectiveUser(parent), fid, {&eid, 1},
 			    hardDelete, &partial) || partial)
 				throw EWSError::CannotDeleteObject(E3134);
 
@@ -3866,10 +3865,9 @@ void process(mDeleteUserConfigurationRequest &&request,
 			throw EWSError::ItemNotFound(E3402);
 
 		eid_t eid = *mid;
-		EID_ARRAY eids{1, &eid};
 		BOOL partial;
 		if (!exmdb.delete_messages(dir.c_str(), CP_ACP,
-		    username, folder.folderId, eids, TRUE,
+		    username, folder.folderId, {&eid, 1}, TRUE,
 		    &partial) || partial)
 			throw EWSError::CannotDeleteObject(E3447);
 
@@ -4782,10 +4780,9 @@ void process(mSendItemRequest &&request, XMLElement *response, const EWSContext 
 		auto username = ctx.effectiveUser(folder);
 		if (!request.SaveItemToFolder) {
 			auto eid = meid.messageId();
-			EID_ARRAY eids{1, &eid};
 			BOOL partial = false;
 			if (!ctx.plugin().exmdb.delete_messages(dir.c_str(),
-			    CP_ACP, username, folder.folderId, eids, false,
+			    CP_ACP, username, folder.folderId, {&eid, 1}, false,
 			    &partial) || partial)
 				throw EWSError::CannotDeleteObject(E3497);
 		} else {
@@ -5336,10 +5333,9 @@ static void process_upditem_2(mUpdateItemRequest &request, const EWSContext &ctx
 	} else {
 		auto eid = mid.messageId();
 		auto fid = mid.folderId();
-		EID_ARRAY eids{1, &eid};
 		BOOL partial = false;
 		if (!ctx.plugin().exmdb.delete_messages(dir.c_str(),
-		    CP_ACP, username, fid, eids, false, &partial) ||
+		    CP_ACP, username, fid, {&eid, 1}, false, &partial) ||
 		    partial)
 			throw EWSError::CannotDeleteObject(E3469);
 	}

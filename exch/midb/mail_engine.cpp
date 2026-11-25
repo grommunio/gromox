@@ -2512,12 +2512,6 @@ static int me_minst(std::span<char *> argv, int sockd) try
 static int me_mdele(std::span<char *> argv, int sockd)
 {
 	BOOL b_partial;
-	EID_ARRAY message_ids;
-
-	message_ids.count = 0;
-	message_ids.pids = cu_alloc<eid_t>(argv.size() - 3);
-	if (message_ids.pids == nullptr)
-		return MIDB_E_NO_MEMORY;
 	auto pidb = me_get_idb(argv[1]);
 	if (pidb == nullptr)
 		return MIDB_E_HASHTABLE_FULL;
@@ -2532,15 +2526,15 @@ static int me_mdele(std::span<char *> argv, int sockd)
 	if (pstmt == nullptr)
 		return MIDB_E_SQLPREP;
 
-	/* Translate midb-MIDs into Exch-MIDs. */
+	/* Translate midb GCVs into Exch-MIDs (glossary.rst:MID). */
+	std::vector<eid_t> message_ids;
 	for (size_t i = 3; i < argv.size(); ++i) {
 		sqlite3_reset(pstmt);
 		sqlite3_bind_text(pstmt, 1, argv[i], -1, SQLITE_STATIC);
 		if (SQLITE_ROW != pstmt.step() ||
 		    gx_sql_col_uint64(pstmt, 1) != folder_id)
 			continue;
-		message_ids.pids[message_ids.count++] =
-			eid_t(1, sqlite3_column_int64(pstmt, 0));
+		message_ids.emplace_back(eid_t(1, pstmt.col_uint64(0)));
 	}
 	pstmt.finalize();
 	if (!exmdb_client->delete_messages(argv[1], CP_ACP, nullptr,

@@ -1093,12 +1093,9 @@ static ec_error_t op_copy_other(rxparam &par, const rule_node &rule,
 		return ecSuccess;
 
 	/* Copy done, delete original message object */
-	EID_ARRAY del_mids{};
-	del_mids.count = 1;
-	del_mids.pids  = &par.cur.mid;
 	BOOL partial = false;
 	if (!exmdb_client->delete_messages(par.cur.dirc(), CP_UTF8, nullptr,
-	    par.cur.fid, del_mids, true, &partial))
+	    par.cur.fid, {&par.cur.mid, 1}, true, &partial))
 		mlog(LV_ERR, "ruleproc: OP_MOVE del_msg %s:%llxh failed",
 			par.cur.dirc(), LLU{par.cur.mid.gcv()});
 	par.cur.dir = newdir;
@@ -4747,10 +4744,9 @@ ec_error_t rxparam::run_rules()
 	if (!del)
 		make_dams();
 	if (del && !moved_out) {
-		const EID_ARRAY ids = {1, &cur.mid};
 		BOOL partial;
 		if (!exmdb_client->delete_messages(cur.dirc(), CP_ACP, nullptr,
-		    cur.fid, ids, true/*hard*/, &partial))
+		    cur.fid, {&cur.mid, 1}, true/*hard*/, &partial))
 			mlog(LV_DEBUG, "ruleproc: deletion unsuccessful");
 	}
 	return ecSuccess;

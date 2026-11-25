@@ -1518,7 +1518,7 @@ ec_error_t exmdb_execute_deferred_send(const char *dir, uint64_t mid_val) try
 
 	auto del_after = ctnt->proplist.get<const uint8_t>(PR_DELETE_AFTER_SUBMIT);
 	eid_t mid_eid = eid_t(1, mid_val);
-	EID_ARRAY ids = {1, &mid_eid};
+	std::span<const eid_t> ids = {&mid_eid, 1};
 	BOOL partial = false;
 	if (del_after != nullptr && *del_after != 0) {
 		if (!exmdb_server::delete_messages(dir, CP_ACP, nullptr,

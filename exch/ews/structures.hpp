@@ -520,7 +520,7 @@ struct sSyncState {
 
 	void convert();
 	void init(const std::string&);
-	void update(const EID_ARRAY&, const EID_ARRAY&, uint64_t);
+	void update(std::span<const eid_t>, std::span<const eid_t>, uint64_t);
 	std::string serialize();
 
 	gromox::idset given; ///< Set of known IDs
