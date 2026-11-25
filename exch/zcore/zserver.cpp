@@ -1642,11 +1642,9 @@ ec_error_t zs_createmessage(GUID hsession,
 }
 
 ec_error_t zs_deletemessages(GUID hsession, uint32_t hfolder,
-    const BINARY_ARRAY *pentryids, uint32_t flags)
+    const BINARY_ARRAY *pentryids, uint32_t flags) try
 {
 	BOOL b_owner;
-	EID_ARRAY ids;
-	EID_ARRAY ids1;
 	int account_id;
 	BOOL b_private;
 	BOOL b_partial;
@@ -1678,10 +1676,8 @@ ec_error_t zs_deletemessages(GUID hsession, uint32_t hfolder,
 		else
 			return ecNotFound;
 	}
-	ids.count = 0;
-	ids.pids  = cu_alloc<eid_t>(pentryids->count);
-	if (ids.pids == nullptr)
-		return ecServerOOM;
+
+	std::vector<eid_t> ids;
 	for (size_t i = 0; i < pentryids->count; ++i) {
 		if (!cu_entryid_to_mid(pentryids->pbin[i],
 		    &b_private, &account_id, &folder_id, &message_id))
@@ -1690,7 +1686,7 @@ ec_error_t zs_deletemessages(GUID hsession, uint32_t hfolder,
 		    account_id != pstore->account_id ||
 		    folder_id != pfolder->folder_id)
 			continue;
-		ids.pids[ids.count++] = message_id;
+		ids.emplace_back(message_id);
 	}
 	BOOL b_hard = (flags & DELETE_HARD_DELETE) ? TRUE : false;
 	if (!notify_non_read) {
@@ -1700,10 +1696,8 @@ ec_error_t zs_deletemessages(GUID hsession, uint32_t hfolder,
 			return ecError;
 		return ecSuccess;
 	}
-	ids1.count = 0;
-	ids1.pids  = cu_alloc<eid_t>(ids.count);
-	if (ids1.pids == nullptr)
-		return ecServerOOM;
+
+	std::vector<eid_t> ids1;
 	for (auto i_eid : ids) {
 		if (username != STORE_OWNER_GRANTED) {
 			if (!exmdb_client_check_message_owner(pstore->get_dir(),
@@ -1726,7 +1720,7 @@ ec_error_t zs_deletemessages(GUID hsession, uint32_t hfolder,
 			    CP_UTF8, i_eid, &pbrief))
 				return ecError;
 		}
-		ids1.pids[ids1.count++] = i_eid;
+		ids1.emplace_back(i_eid);
 		if (pbrief != nullptr)
 			common_util_notify_receipt(*pstore,
 				NOTIFY_RECEIPT_NON_READ, *pbrief);
@@ -1734,6 +1728,9 @@ ec_error_t zs_deletemessages(GUID hsession, uint32_t hfolder,
 	return exmdb_client->delete_messages(pstore->get_dir(), CP_UTF8,
 	       username, pfolder->folder_id, ids1, b_hard, &b_partial) ?
 	       ecSuccess : ecError;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return ecServerOOM;
 }
 
 static ec_error_t zs_copymessages_other(const BINARY_ARRAY &entryids,
@@ -1817,7 +1814,7 @@ static ec_error_t zs_copymessages_other(const BINARY_ARRAY &entryids,
 }
 
 ec_error_t zs_copymessages(GUID hsession, uint32_t hsrcfolder,
-    uint32_t hdstfolder, const BINARY_ARRAY *pentryids, uint32_t flags)
+    uint32_t hdstfolder, const BINARY_ARRAY *pentryids, uint32_t flags) try
 {
 	if (pentryids->count == 0)
 		return ecSuccess;
@@ -1841,11 +1838,7 @@ ec_error_t zs_copymessages(GUID hsession, uint32_t hsrcfolder,
 		return zs_copymessages_other(*pentryids, *src_store, *psrc_folder,
 		       *dst_store, *pdst_folder, *pinfo, flags);
 
-	EID_ARRAY ids;
-	ids.count = 0;
-	ids.pids  = cu_alloc<eid_t>(pentryids->count);
-	if (ids.pids == nullptr)
-		return ecServerOOM;
+	std::vector<eid_t> ids;
 	for (size_t i = 0; i < pentryids->count; ++i) {
 		eid_t folder_id{}, message_id{};
 		BOOL b_private = true;
@@ -1858,7 +1851,7 @@ ec_error_t zs_copymessages(GUID hsession, uint32_t hsrcfolder,
 		    account_id != src_store->account_id ||
 		    folder_id != psrc_folder->folder_id)
 			continue;
-		ids.pids[ids.count++] = message_id;
+		ids.emplace_back(message_id);
 	}
 	bool b_guest = false;
 	if (!src_store->owner_mode()) {
@@ -1876,6 +1869,9 @@ ec_error_t zs_copymessages(GUID hsession, uint32_t hsrcfolder,
 	       psrc_folder->folder_id, pdst_folder->folder_id,
 	       (flags & MAPI_MOVE) ? false : TRUE, ids,
 	       &b_partial) ? ecSuccess : ecError;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return ecServerOOM;
 }
 
 ec_error_t zs_setreadflags(GUID hsession, uint32_t hfolder,
@@ -4623,7 +4619,7 @@ ec_error_t zs_importfolder(GUID hsession,
 }
 
 ec_error_t zs_importdeletion(GUID hsession,
-	uint32_t hctx, uint32_t flags, const BINARY_ARRAY *pbins)
+    uint32_t hctx, uint32_t flags, const BINARY_ARRAY *pbins) try
 {
 	XID tmp_xid;
 	void *pvalue;
@@ -4634,7 +4630,6 @@ ec_error_t zs_importdeletion(GUID hsession,
 	uint16_t replid;
 	zs_objtype mapi_type;
 	uint32_t permission;
-	EID_ARRAY message_ids;
 	
 	auto pinfo = zs_query_session(hsession);
 	if (pinfo == nullptr)
@@ -4663,12 +4658,8 @@ ec_error_t zs_importdeletion(GUID hsession,
 		else if (!(permission & frightsDeleteOwned))
 			return ecAccessDenied;
 	}
-	if (SYNC_TYPE_CONTENTS == sync_type) {
-		message_ids.count = 0;
-		message_ids.pids  = cu_alloc<eid_t>(pbins->count);
-		if (message_ids.pids == nullptr)
-			return ecServerOOM;
-	}
+
+	std::vector<eid_t> message_ids;
 	for (size_t i = 0; i < pbins->count; ++i) {
 		if (pbins->pbin[i].cb != 22)
 			return ecInvalidParam;
@@ -4733,7 +4724,7 @@ ec_error_t zs_importdeletion(GUID hsession,
 			}
 		}
 		if (SYNC_TYPE_CONTENTS == sync_type) {
-			message_ids.pids[message_ids.count++] = eid;
+			message_ids.emplace_back(eid);
 		} else {
 			if (pstore->b_private) {
 				if (!exmdb_client_get_folder_property(pstore->get_dir(),
@@ -4758,11 +4749,14 @@ ec_error_t zs_importdeletion(GUID hsession,
 				return ecError;
 		}
 	}
-	if (sync_type == SYNC_TYPE_CONTENTS && message_ids.count > 0 &&
+	if (sync_type == SYNC_TYPE_CONTENTS && message_ids.size() > 0 &&
 	    (!exmdb_client->delete_messages(pstore->get_dir(), CP_UTF8,
 	    nullptr, folder_id, message_ids, b_hard, &b_partial) || b_partial))
 		return ecError;
 	return ecSuccess;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return ecServerOOM;
 }
 
 ec_error_t zs_importreadstates(GUID hsession,
@@ -4871,7 +4865,7 @@ ec_error_t zs_getsearchcriteria(GUID hsession,
 }
 
 ec_error_t zs_setsearchcriteria(GUID hsession, uint32_t hfolder, uint32_t flags,
-    const BINARY_ARRAY *pfolder_array, const RESTRICTION *prestriction)
+    const BINARY_ARRAY *pfolder_array, const RESTRICTION *prestriction) try
 {
 	int db_id;
 	BOOL b_result;
@@ -4879,7 +4873,6 @@ ec_error_t zs_setsearchcriteria(GUID hsession, uint32_t hfolder, uint32_t flags,
 	zs_objtype mapi_type;
 	uint32_t permission;
 	uint32_t search_status;
-	EID_ARRAY folder_ids;
 	
 	if (!(flags & (RESTART_SEARCH | STOP_SEARCH)))
 		/* make the default search_flags */
@@ -4915,28 +4908,31 @@ ec_error_t zs_setsearchcriteria(GUID hsession, uint32_t hfolder, uint32_t flags,
 		    pfolder_array->count == 0)
 			return ecSuccess;
 	}
-	folder_ids.count = pfolder_array->count;
-	folder_ids.pids  = cu_alloc<eid_t>(folder_ids.count);
-	if (folder_ids.pids == nullptr)
-		return ecServerOOM;
+
+	std::vector<eid_t> folder_ids;
 	for (size_t i = 0; i < pfolder_array->count; ++i) {
+		eid_t fld{};
 		if (!cu_entryid_to_fid(pfolder_array->pbin[i],
-		    &b_private, &db_id, &folder_ids.pids[i]))
+		    &b_private, &db_id, &fld))
 			return ecError;
 		if (!b_private || db_id != pstore->account_id)
 			return ecSearchFolderScopeViolation;
 		if (!pstore->owner_mode()) {
 			if (!exmdb_client->get_folder_perm(pstore->get_dir(),
-			    folder_ids.pids[i], pinfo->get_username(), &permission))
+			    fld, pinfo->get_username(), &permission))
 				return ecError;
 			if (!(permission & (frightsOwner | frightsReadAny)))
 				return ecAccessDenied;
 		}
+		folder_ids.emplace_back(fld);
 	}
 	if (!exmdb_client->set_search_criteria(pstore->get_dir(), CP_UTF8,
 	    pfolder->folder_id, flags, prestriction, folder_ids, &b_result))
 		return ecError;
 	return b_result ? ecSuccess : ecSearchFolderScopeViolation;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return ecServerOOM;
 }
 
 ec_error_t zs_messagetorfc822(GUID hsession, uint32_t hmessage, BINARY *peml_bin)
@@ -5138,7 +5134,7 @@ ec_error_t zs_setpasswd(const char *username,
 }
 
 ec_error_t zs_link_messages(GUID hsession, BINARY search_entryid,
-    const BINARY_ARRAY *msg_eids)
+    const BINARY_ARRAY *msg_eids) try
 {
 	if (msg_eids == nullptr || msg_eids->count == 0)
 		return ecSuccess;
@@ -5173,11 +5169,7 @@ ec_error_t zs_link_messages(GUID hsession, BINARY search_entryid,
 			return ecAccessDenied;
 	}
 
-	EID_ARRAY ids;
-	ids.count = 0;
-	ids.pids  = cu_alloc<eid_t>(msg_eids->count);
-	if (ids.pids == nullptr)
-		return ecServerOOM;
+	std::vector<eid_t> ids;
 	for (size_t i = 0; i < msg_eids->count; ++i) {
 		if (common_util_get_messaging_entryid_type(msg_eids->pbin[i]) != eitLTPrivateMessage ||
 		    !cu_entryid_to_mid(msg_eids->pbin[i], &b_private1,
@@ -5185,16 +5177,19 @@ ec_error_t zs_link_messages(GUID hsession, BINARY search_entryid,
 		    b_private1 != TRUE || account_id != account_id1)
 			/* Skip entries that are not private messages of this store. */
 			continue;
-		ids.pids[ids.count++] = message_id;
+		ids.emplace_back(message_id);
 	}
 
+	if (ids.empty())
+		return ecSuccess;
 	std::string maildir = store->get_dir();
 	info.reset();
-	if (ids.count == 0)
-		return ecSuccess;
 	BOOL b_partial = false;
 	return exmdb_client->link_messages(maildir.c_str(), CP_UTF8, folder_id,
 	       ids, &b_partial) ? ecSuccess : ecError;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return ecServerOOM;
 }
 
 ec_error_t zs_essdn_to_username(const char *essdn, char **username)

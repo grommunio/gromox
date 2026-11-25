@@ -1741,37 +1741,32 @@ static ec_error_t cu_create_folder(store_object &store, eid_t parent_id,
 	return ecSuccess;
 }
 
-static EID_ARRAY *cu_load_folder_messages(store_object &store,
-    uint64_t folder_id, const char *username)
+static std::optional<std::vector<eid_t>>
+cu_load_folder_messages(store_object &store, eid_t folder_id,
+    const char *username)
 {
 	uint32_t table_id;
 	uint32_t row_count;
 	TARRAY_SET tmp_set;
-	EID_ARRAY *pmessage_ids;
 	
 	if (!exmdb_client->load_content_table(store.get_dir(), CP_ACP,
 	    folder_id, username, TABLE_FLAG_NONOTIFICATIONS,
 	    nullptr, nullptr, &table_id, &row_count))
-		return NULL;	
+		return {};
 	static constexpr proptag_t tmp_proptag[] = {PidTagMid};
 	if (!exmdb_client->query_table(store.get_dir(), nullptr, CP_ACP,
 	    table_id, tmp_proptag, 0, row_count, &tmp_set))
-		return NULL;	
+		return {};
 	exmdb_client->unload_table(store.get_dir(), table_id);
-	pmessage_ids = cu_alloc<EID_ARRAY>();
-	if (pmessage_ids == nullptr)
-		return NULL;
-	pmessage_ids->count = 0;
-	pmessage_ids->pids = cu_alloc<eid_t>(tmp_set.count);
-	if (pmessage_ids->pids == nullptr)
-		return NULL;
+
+	std::vector<eid_t> message_ids;
 	for (size_t i = 0; i < tmp_set.count; ++i) {
 		auto pmid = tmp_set.pparray[i]->get<eid_t>(PidTagMid);
 		if (pmid == nullptr)
-			return NULL;
-		pmessage_ids->pids[pmessage_ids->count++] = *pmid;
+			return {};
+		message_ids.emplace_back(*pmid);
 	}
-	return pmessage_ids;
+	return std::move(message_ids);
 }
 
 ec_error_t cu_remote_copy_folder(store_object &src_store, eid_t folder_id,
@@ -1782,7 +1777,6 @@ ec_error_t cu_remote_copy_folder(store_object &src_store, eid_t folder_id,
 	uint32_t row_count;
 	TARRAY_SET tmp_set;
 	uint32_t permission;
-	EID_ARRAY *pmessage_ids;
 	PROPTAG_ARRAY tmp_proptags;
 	TPROPVAL_ARRAY tmp_propvals;
 	
@@ -1810,8 +1804,9 @@ ec_error_t cu_remote_copy_folder(store_object &src_store, eid_t folder_id,
 		if (!(permission & (frightsReadAny | frightsOwner)))
 			return ecAccessDenied;
 	}
-	pmessage_ids = cu_load_folder_messages(src_store, folder_id, username);
-	if (pmessage_ids == nullptr)
+
+	auto pmessage_ids = cu_load_folder_messages(src_store, folder_id, username);
+	if (!pmessage_ids)
 		return ecError;
 	for (auto mid : *pmessage_ids) {
 		err = cu_remote_copy_message(src_store, mid, dst_store, new_fid);
