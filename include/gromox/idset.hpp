@@ -41,11 +41,11 @@ class GX_EXPORT idset {
 	BOOL register_mapping(void *logon_obj, REPLICA_MAPPING);
 	void clear() { repl_list.clear(); }
 	bool empty() const { return repl_list.empty(); }
-	BOOL append(uint64_t eid);
+	BOOL append(eid_t);
 	BOOL append_range(uint16_t replid, uint64_t low_value, uint64_t high_value);
-	void remove(uint64_t eid);
+	void remove(eid_t);
 	BOOL concatenate(const idset *set_src);
-	bool contains(uint64_t eid) const;
+	bool contains(eid_t) const;
 	BINARY *serialize();
 	BINARY *serialize_replid() const;
 	BINARY *serialize_replguid();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
-// SPDX-FileCopyrightText: 2021–2025 grommunio GmbH
+// SPDX-FileCopyrightText: 2021–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <algorithm>
 #include <cassert>
@@ -46,10 +46,10 @@ BOOL idset::register_mapping(void *p, REPLICA_MAPPING m)
 	return TRUE;
 }
 
-BOOL idset::append(uint64_t eid)
+BOOL idset::append(eid_t eid)
 {
-	auto x = rop_util_get_gc_value(eid);
-	return append_range(eid_t(eid).replid(), x, x);
+	auto x = eid.gcv();
+	return append_range(eid.replid(), x, x);
 }
 
 BOOL idset::append_range(uint16_t replid,
@@ -68,12 +68,12 @@ BOOL idset::append_range(uint16_t replid,
 	return false;
 }
 
-void idset::remove(uint64_t eid) try
+void idset::remove(eid_t eid) try
 {
 	if (packed())
 		return;
-	auto replid = eid_t(eid).replid();
-	auto value = rop_util_get_gc_value(eid);
+	auto replid = eid.replid();
+	auto value  = eid.gcv();
 	auto prepl_node = std::find_if(repl_list.begin(), repl_list.end(),
 	                  [&](const repl_node &n) { return n.replid == replid; });
 	if (prepl_node == repl_list.end())
@@ -97,14 +97,14 @@ BOOL idset::concatenate(const idset *pset_src)
 	return TRUE;
 }
 
-bool idset::contains(uint64_t eid) const
+bool idset::contains(eid_t eid) const
 {
 	auto pset = this;
 	
 	if (pset->repl_type == idset::type::guid_packed)
 		return FALSE;	
-	auto replid = eid_t(eid).replid();
-	auto value = rop_util_get_gc_value(eid);
+	auto replid = eid.replid();
+	auto value  = eid.gcv();
 	auto prepl_node = std::find_if(repl_list.begin(), repl_list.end(),
 	                  [&](const repl_node &n) { return n.replid == replid; });
 	if (prepl_node == repl_list.end())

@@ -541,8 +541,8 @@ std::string MOVECOPY_ACTION::repr() const
 			s += bin2hex(eid.pbin->pb, eid.pbin->cb);
 			s += ",";
 		}
-		s += "fid=" + fmt::format("0x{:x}", rop_util_get_gc_value(eid.folder_id));
-		s += ",mid=" + fmt::format("0x{:x}", rop_util_get_gc_value(eid.message_id));
+		s += "fid=" + fmt::format("0x{:x}", eid_t(eid.folder_id).gcv());
+		s += ",mid=" + fmt::format("0x{:x}", eid_t(eid.message_id).gcv());
 		s += ",inst=" + std::to_string(eid.instance) + "}";
 	} else {
 		auto bv = static_cast<const BINARY *>(pfolder_eid);

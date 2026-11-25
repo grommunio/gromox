@@ -605,7 +605,7 @@ ec_error_t get_freebusy(const char *username, const char *dir, const char *org,
 
 	for (size_t i = 0; i < rows.count; ++i) {
 		message_content *ctnt = nullptr;
-		auto msgid = rows.pparray[i]->get<const uint64_t>(PidTagMid);
+		auto msgid = rows.pparray[i]->get<const eid_t>(PidTagMid);
 		if (msgid == nullptr ||
 		    !exmdb_client->read_message(dir, nullptr, CP_ACP, *msgid, &ctnt) ||
 		    ctnt == nullptr)
@@ -700,7 +700,7 @@ ec_error_t get_freebusy(const char *username, const char *dir, const char *org,
 			if (!tzcom.has_value())
 				mlog(LV_WARN, "W-2748: %s: message %llu: unusable "
 					"PidLidTimeZoneStruct, expanding in UTC", dir,
-					LLU{rop_util_get_gc_value(*msgid)});
+					LLU{msgid->gcv()});
 		}
 
 		bin = ctnt->proplist.get<BINARY>(ptag.apptrecur);
@@ -713,7 +713,7 @@ ec_error_t get_freebusy(const char *username, const char *dir, const char *org,
 		if (ext_pull.g_apptrecpat(&apprecurr) != pack_result::ok) {
 			mlog(LV_WARN, "W-2747: %s: message %llu: unreadable "
 				"PidLidAppointmentRecur, reporting the series span as busy",
-				dir, LLU{rop_util_get_gc_value(*msgid)});
+				dir, LLU{msgid->gcv()});
 			/* ClipEnd is the local midnight of the last day */
 			auto clip = rows.pparray[i]->get<const uint64_t>(ptag.clipend);
 			auto last = end_whole;
