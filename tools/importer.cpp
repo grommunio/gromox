@@ -302,7 +302,7 @@ static int exm_create_folder(uint64_t parent_fld, TPROPVAL_ARRAY *props,
 		return -EEXIST;
 	} else if (g_verbose_create) {
 		fprintf(stderr, "exm: Created folder \"%s\" (fid=0x%llx)\n", dn,
-			LLU{rop_util_get_gc_value(*new_fld_id)});
+			LLU{eid_t(*new_fld_id).gcv()});
 	}
 	return 0;
 }
@@ -385,7 +385,7 @@ static int exm_folder(const ob_desc &obd, TPROPVAL_ARRAY &props,
 	return 0;
 }
 
-static int exm_create_msg(uint64_t parent_fld, MESSAGE_CONTENT *ctnt,
+static int exm_create_msg(eid_t parent_fld, MESSAGE_CONTENT *ctnt,
     const std::string &im_repr, Json::Value &digest)
 {
 	uint64_t msg_id = 0, change_num = 0;
@@ -442,8 +442,8 @@ static int exm_create_msg(uint64_t parent_fld, MESSAGE_CONTENT *ctnt,
 		return -EIO;
 	} else if (g_verbose_create) {
 		fprintf(stderr, "Created new message f%llu:m%llu\n",
-			LLU{rop_util_get_gc_value(parent_fld)},
-			LLU{rop_util_get_gc_value(outmid)});
+			LLU{parent_fld.gcv()},
+			LLU{eid_t(outmid).gcv()});
 	}
 	return 0;
 }
@@ -490,8 +490,8 @@ static int exm_deliver_msg(const char *target, MESSAGE_CONTENT *ct,
 	case deliver_message_result::result_ok:
 		if (g_verbose_create)
 			fprintf(stderr, "Created/delivered new message 0x%llx:0x%llx\n",
-				LLU{rop_util_get_gc_value(folder_id)},
-				LLU{rop_util_get_gc_value(msg_id)});
+				LLU{eid_t(folder_id).gcv()},
+				LLU{eid_t(msg_id).gcv()});
 		break;
 	case deliver_message_result::result_error:
 		fprintf(stderr, "Message rejected - unspecified reason\n");
@@ -706,7 +706,7 @@ int main(int argc, char **argv) try
 		}
 		g_anchor_folder = PRIVATE_FID_DRAFT;
 	} else {
-		g_anchor_folder = rop_util_get_gc_value(gi_lookup_eid_any_way(g_storedir, g_anchor_folder_str));
+		g_anchor_folder = gi_lookup_eid_any_way(g_storedir, g_anchor_folder_str).gcv();
 		if (g_anchor_folder == 0) {
 			fprintf(stderr, "Folder not recognized/found: \"%s\"\n", g_anchor_folder_str);
 			return EXIT_FAILURE;

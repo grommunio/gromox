@@ -642,7 +642,7 @@ static int t_eidcvt()
 	uint64_t eid = 0;
 	ep.g_uint64(&eid);
 	assert(eid_t(eid).replid() == 2);
-	assert(rop_util_get_gc_value(eid) == 0x1fffe);
+	assert(eid_t(eid).gcv() == 0x1fffe);
 	auto gc = rop_util_get_gc_array(eid);
 	assert(memcmp(gc.ab, &network_input[2], 6) == 0);
 	assert(rop_util_gc_to_value(gc) == 0x1fffe);

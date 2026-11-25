@@ -262,14 +262,14 @@ class test_env final : public Env {
 			f.id = *static_cast<const BINARY *>(mc.pfolder_eid);
 			return true;
 		}
-		auto fid = rop_util_get_gc_value(static_cast<const SVREID *>(mc.pfolder_eid)->folder_id);
+		auto fid = eid_t(static_cast<const SVREID *>(mc.pfolder_eid)->folder_id).gcv();
 		trash = fid == PRIVATE_FID_DELETED_ITEMS;
 		f.id = "F" + std::to_string(fid);
 		return true;
 	}
 	bool template_ref(const REPLY_ACTION &ra, ItemRef &i) override
 	{
-		i.id = "T" + std::to_string(rop_util_get_gc_value(ra.template_message_id));
+		i.id = "T" + std::to_string(eid_t(ra.template_message_id).gcv());
 		return true;
 	}
 	bool essdn_to_smtp(const char *essdn, std::string &smtp) override

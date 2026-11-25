@@ -449,7 +449,7 @@ delivery_status exmdb_local_deliverquota(MESSAGE_CONTEXT *pcontext,
 		message_content *rbct = nullptr;
 		if (exmdb_client_remote::read_message(home_dir, nullptr, CP_ACP,
 		    message_id, &rbct) && rbct != nullptr)
-			lq_report(pcontext->ctrl.queue_ID, rop_util_get_gc_value(message_id),
+			lq_report(pcontext->ctrl.queue_ID, eid_t(message_id).gcv(),
 				"after_delivery", *rbct);
 		if (!(suppress_mask & AUTO_RESPONSE_SUPPRESS_OOF))
 			orig_subject = znul(pmsg->proplist.get<const char>(PR_SUBJECT));

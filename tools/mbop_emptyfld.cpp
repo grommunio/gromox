@@ -38,7 +38,7 @@ static int generic_del(eid_t fid, const std::vector<eid_t> &chosen)
 	BOOL partial_complete = false;
 	if (!exmdb_client->delete_messages(g_storedir, CP_ACP, nullptr, fid,
 	    chosen, g_del_flags & DELETE_HARD_DELETE, &partial_complete)) {
-		mbop_fprintf(stderr, "fid 0x%llx delete_messages failed\n", LLU{rop_util_get_gc_value(fid)});
+		mbop_fprintf(stderr, "fid 0x%llx delete_messages failed\n", LLU{fid.gcv()});
 		return EXIT_FAILURE;
 	}
 	return EXIT_SUCCESS;
@@ -69,7 +69,7 @@ static ec_error_t do_hierarchy(eid_t fid, uint32_t depth)
 	auto cl_0 = HX::make_scope_exit([&]() {
 		uint32_t curr_delc, curr_fldc;
 		delcount(fid, &curr_delc, &curr_fldc);
-		printf("Folder 0x%llx: deleted %d message(s)\n", LLU{rop_util_get_gc_value(fid)}, curr_delc - prev_delc);
+		printf("Folder 0x%llx: deleted %d message(s)\n", LLU{fid.gcv()}, curr_delc - prev_delc);
 	});
 	if (g_del_flags & DEL_MESSAGES) {
 		auto ret = do_contents(fid, 0);
@@ -116,12 +116,12 @@ static ec_error_t do_hierarchy(eid_t fid, uint32_t depth)
 	BOOL b_result = false;
 	if (!exmdb_client->delete_folder(g_storedir, CP_ACP, fid,
 	    g_del_flags & DELETE_HARD_DELETE, &b_result)) {
-		mbop_fprintf(stderr, "fid 0x%llx delete_folder RPC rejected/malformed\n", LLU{rop_util_get_gc_value(fid)});
+		mbop_fprintf(stderr, "fid 0x%llx delete_folder RPC rejected/malformed\n", LLU{fid.gcv()});
 		return ecRpcFailed;
 	} else if (!b_result) {
-		mbop_fprintf(stderr, "fid 0x%llx delete_folder unsuccessful (no permissions etc.)\n", LLU{rop_util_get_gc_value(fid)});
+		mbop_fprintf(stderr, "fid 0x%llx delete_folder unsuccessful (no permissions etc.)\n", LLU{fid.gcv()});
 	} else {
-		mbop_fprintf(stderr, "Folder 0x%llx: deleted due to --delempty\n", LLU{rop_util_get_gc_value(fid)});
+		mbop_fprintf(stderr, "Folder 0x%llx: deleted due to --delempty\n", LLU{fid.gcv()});
 	}
 	return ecSuccess;
 }

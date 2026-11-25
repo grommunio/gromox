@@ -135,7 +135,7 @@ static int do_folder(eid_t fid, std::map<std::string, int> &cache, unsigned int 
 	uint32_t table_id = 0, row_count = 0;
 	if (!exmdb_client->load_permission_table(g_storedir, fid, 0,
 	    &table_id, &row_count)) {
-		mbop_fprintf(stderr, "fid 0x%llx load_permission_table failed\n", LLU{rop_util_get_gc_value(fid)});
+		mbop_fprintf(stderr, "fid 0x%llx load_permission_table failed\n", LLU{fid.gcv()});
 		return EXIT_FAILURE;
 	}
 	static constexpr proptag_t tags[] = {PR_MEMBER_ID, PR_SMTP_ADDRESS};
@@ -144,7 +144,7 @@ static int do_folder(eid_t fid, std::map<std::string, int> &cache, unsigned int 
 	          table_id, tags, 0, row_count, &rowset);
 	exmdb_client->unload_table(g_storedir, table_id);
 	if (!ok) {
-		mbop_fprintf(stderr, "fid 0x%llx query_table failed\n", LLU{rop_util_get_gc_value(fid)});
+		mbop_fprintf(stderr, "fid 0x%llx query_table failed\n", LLU{fid.gcv()});
 		return EXIT_FAILURE;
 	}
 	std::vector<PERMISSION_DATA> rows;
@@ -164,7 +164,7 @@ static int do_folder(eid_t fid, std::map<std::string, int> &cache, unsigned int 
 		} else if (ex > 0) {
 			continue;
 		}
-		printf("Folder 0x%llx: %s%s\n", LLU{rop_util_get_gc_value(fid)},
+		printf("Folder 0x%llx: %s%s\n", LLU{fid.gcv()},
 		       g_dry_run ? "" : "removing ", name);
 		vals.emplace_back(PR_MEMBER_ID, deconst(mid));
 		rows.emplace_back(ROW_REMOVE, TPROPVAL_ARRAY{1, &vals.back()});
@@ -174,7 +174,7 @@ static int do_folder(eid_t fid, std::map<std::string, int> &cache, unsigned int 
 		return EXIT_SUCCESS;
 	if (!exmdb_client->update_folder_permission(g_storedir, fid, false,
 	    rows.size(), rows.data())) {
-		mbop_fprintf(stderr, "fid 0x%llx update_folder_permission failed\n", LLU{rop_util_get_gc_value(fid)});
+		mbop_fprintf(stderr, "fid 0x%llx update_folder_permission failed\n", LLU{fid.gcv()});
 		return EXIT_FAILURE;
 	}
 	return EXIT_SUCCESS;
