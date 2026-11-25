@@ -4373,19 +4373,22 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
 	try {
 		mSyncFolderItemsResponseMessage msg;
 		msg.Changes.reserve(std::min(chg_mids.count + deleted_mids.count + read_mids.count + unread_mids.count, maxItems));
-		maxItems -= deleted_mids.count = std::min(deleted_mids.count, maxItems);
+		deleted_mids.count = std::min(deleted_mids.count, maxItems);
+		maxItems -= deleted_mids.count;
 		for (auto mid : deleted_mids) {
 			msg.Changes.emplace_back(tSyncFolderItemsDelete(templId.messageId(mid).serialize()));
 			syncState.given.remove(mid);
 		}
 		clipped = clipped || nolonger_mids.count > maxItems;
-		maxItems -= nolonger_mids.count = std::min(nolonger_mids.count, maxItems);
+		nolonger_mids.count = std::min(nolonger_mids.count, maxItems);
+		maxItems -= nolonger_mids.count;
 		for (auto mid : nolonger_mids) {
 			msg.Changes.emplace_back(tSyncFolderItemsDelete(templId.messageId(mid).serialize()));
 			syncState.given.remove(mid);
 		}
 		clipped = clipped || chg_mids.count > maxItems;
-		maxItems -= chg_mids.count = std::min(chg_mids.count, maxItems);
+		chg_mids.count = std::min(chg_mids.count, maxItems);
+		maxItems -= chg_mids.count;
 		for (auto mid : chg_mids) {
 			auto changeNum = ctx.getItemProp<const uint64_t>(dir, mid, PidTagChangeNumber);
 			if (!changeNum)
