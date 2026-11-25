@@ -667,7 +667,7 @@ static bool container_object_get_specialtables_from_node(const ab_tree::ab_node 
 	return TRUE;
 }
 
-static ec_error_t container_object_query_folder_hierarchy(uint64_t folder_id,
+static ec_error_t container_object_query_folder_hierarchy(eid_t folder_id,
     proptag_cspan pproptags, TARRAY_SET *pset)
 {
 	uint32_t row_num;

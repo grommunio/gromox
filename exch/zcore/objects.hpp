@@ -124,7 +124,7 @@ struct message_object {
 
 	public:
 	~message_object();
-	static std::unique_ptr<message_object> create(store_object *, BOOL b_new, cpid_t cpid, uint64_t message_id, void *parent, uint32_t tag_access, BOOL b_writable, std::shared_ptr<ics_state>);
+	static std::unique_ptr<message_object> create(store_object *, BOOL b_new, cpid_t cpid, eid_t message_id, void *parent, uint32_t tag_access, BOOL b_writable, std::shared_ptr<ics_state>);
 	uint32_t get_instance_id() const { return instance_id; }
 	ec_error_t check_original_touched(BOOL *touched);
 	bool importing() const { return message_id != 0 && pstate != nullptr; }

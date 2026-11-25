@@ -39,7 +39,7 @@ ec_error_t message_object::get_recipient_all_proptags(PROPTAG_ARRAY *pproptags)
 }
 
 std::unique_ptr<message_object> message_object::create(store_object *pstore,
-    BOOL b_new, cpid_t cpid, uint64_t message_id, void *pparent,
+    BOOL b_new, cpid_t cpid, eid_t message_id, void *pparent,
     uint32_t tag_access, BOOL b_writable, std::shared_ptr<ics_state> pstate)
 {
 	uint64_t *pchange_num;

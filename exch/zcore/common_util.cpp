@@ -637,13 +637,13 @@ static ec_error_t replid_to_replguid(const store_object &logon,
 	return ecSuccess;
 }
 
-BINARY *cu_fid_to_entryid(const store_object &store, uint64_t folder_id)
+BINARY *cu_fid_to_entryid(const store_object &store, eid_t folder_id)
 {
 	EXT_PUSH ext_push;
 	FOLDER_ENTRYID tmp_entryid;
 	
 	tmp_entryid.flags = 0;
-	if (replid_to_replguid(store, eid_t(folder_id).replid(),
+	if (replid_to_replguid(store, folder_id.replid(),
 	    tmp_entryid.folder_dbguid) != ecSuccess)
 		return nullptr;
 	if (store.b_private) {
@@ -671,10 +671,10 @@ BINARY *cu_fid_to_entryid(const store_object &store, uint64_t folder_id)
  * If the returned std::string has length 0, this signals an error.
  * Callers ought to check the return value.
  */
-std::string cu_fid_to_entryid_s(const store_object &store, uint64_t folder_id) try
+std::string cu_fid_to_entryid_s(const store_object &store, eid_t folder_id) try
 {
 	FOLDER_ENTRYID eid{};
-	if (replid_to_replguid(store, eid_t(folder_id).replid(),
+	if (replid_to_replguid(store, folder_id.replid(),
 	    eid.folder_dbguid) != ecSuccess)
 		return {};
 	if (store.b_private) {
@@ -699,7 +699,7 @@ std::string cu_fid_to_entryid_s(const store_object &store, uint64_t folder_id) t
 	return {};
 }
 
-BINARY *cu_fid_to_sk(const store_object &store, uint64_t folder_id)
+BINARY *cu_fid_to_sk(const store_object &store, eid_t folder_id)
 {
 	EXT_PUSH ext_push;
 	LONG_TERM_ID longid;
@@ -711,7 +711,7 @@ BINARY *cu_fid_to_sk(const store_object &store, uint64_t folder_id)
 	pbin->pv = common_util_alloc(22);
 	if (pbin->pv == nullptr)
 		return NULL;
-	if (replid_to_replguid(store, eid_t(folder_id).replid(),
+	if (replid_to_replguid(store, folder_id.replid(),
 	    longid.guid) != ecSuccess)
 		return nullptr;
 	longid.global_counter = rop_util_get_gc_array(folder_id);
@@ -726,11 +726,11 @@ BINARY *cu_fid_to_sk(const store_object &store, uint64_t folder_id)
  * If the returned std::string has length 0, this signals an error.
  * Callers ought to check the return value.
  */
-std::string cu_fid_to_sk_s(const store_object &store, uint64_t folder_id) try
+std::string cu_fid_to_sk_s(const store_object &store, eid_t folder_id) try
 {
 	LONG_TERM_ID longid;
 	longid.global_counter = rop_util_get_gc_array(folder_id);
-	if (replid_to_replguid(store, eid_t(folder_id).replid(),
+	if (replid_to_replguid(store, folder_id.replid(),
 	    longid.guid) != ecSuccess)
 		return {};
 
@@ -749,16 +749,16 @@ std::string cu_fid_to_sk_s(const store_object &store, uint64_t folder_id) try
 }
 
 BINARY *cu_mid_to_entryid(const store_object &store,
-	uint64_t folder_id, uint64_t message_id)
+    eid_t folder_id, eid_t message_id)
 {
 	EXT_PUSH ext_push;
 	MESSAGE_ENTRYID tmp_entryid;
 	
 	tmp_entryid.flags = 0;
-	if (replid_to_replguid(store, eid_t(folder_id).replid(),
+	if (replid_to_replguid(store, folder_id.replid(),
 	    tmp_entryid.folder_dbguid) != ecSuccess)
 		return nullptr;
-	if (replid_to_replguid(store, eid_t(message_id).replid(),
+	if (replid_to_replguid(store, message_id.replid(),
 	    tmp_entryid.message_dbguid) != ecSuccess)
 		return nullptr;
 	if (store.b_private) {
@@ -789,16 +789,16 @@ BINARY *cu_mid_to_entryid(const store_object &store,
  * If the returned std::string has length 0, this signals an error.
  * Callers ought to check the return value.
  */
-std::string cu_mid_to_entryid_s(const store_object &store, uint64_t folder_id,
-    uint64_t msg_id) try
+std::string cu_mid_to_entryid_s(const store_object &store, eid_t folder_id,
+    eid_t msg_id) try
 {
 	EXT_PUSH ep;
 	MESSAGE_ENTRYID eid{};
 
-	if (replid_to_replguid(store, eid_t(folder_id).replid(),
+	if (replid_to_replguid(store, folder_id.replid(),
 	    eid.folder_dbguid) != ecSuccess)
 		return {};
-	if (replid_to_replguid(store, eid_t(msg_id).replid(),
+	if (replid_to_replguid(store, msg_id.replid(),
 	    eid.message_dbguid) != ecSuccess)
 		return {};
 	if (store.b_private) {
@@ -824,7 +824,7 @@ std::string cu_mid_to_entryid_s(const store_object &store, uint64_t folder_id,
 }
 
 ec_error_t cu_calc_msg_access(const store_object &store, const char *user,
-    uint64_t folder_id, uint64_t message_id, uint32_t &tag_access)
+    eid_t folder_id, eid_t message_id, uint32_t &tag_access)
 {
 	BOOL b_owner = false;
 	uint32_t permission = 0;
@@ -860,7 +860,7 @@ ec_error_t cu_calc_msg_access(const store_object &store, const char *user,
 	return ecSuccess;
 }
 
-BINARY *cu_mid_to_sk(const store_object &store, uint64_t message_id)
+BINARY *cu_mid_to_sk(const store_object &store, eid_t message_id)
 {
 	EXT_PUSH ext_push;
 	LONG_TERM_ID longid;
@@ -885,7 +885,7 @@ BINARY *cu_mid_to_sk(const store_object &store, uint64_t message_id)
  * If the returned std::string has length 0, this signals an error.
  * Callers ought to check the return value.
  */
-std::string cu_mid_to_sk_s(const store_object &store, uint64_t msg_id) try
+std::string cu_mid_to_sk_s(const store_object &store, eid_t msg_id) try
 {
 	std::string out;
 	EXT_PUSH ep;
@@ -1185,7 +1185,7 @@ ec_error_t cu_send_message(store_object &store, message_object &msg,
 	if (!exmdb_client_get_message_property(store.get_dir(), nullptr, CP_UTF8,
 	    message_id, PidTagParentFolderId, &pvalue) || pvalue == nullptr)
 		return ecNotFound;
-	auto parent_id = *static_cast<uint64_t *>(pvalue);
+	auto parent_id = *static_cast<const eid_t *>(pvalue);
 	if (!exmdb_client->read_message(store.get_dir(), nullptr, CP_UTF8,
 	    message_id, &pmsgctnt) || pmsgctnt == nullptr)
 		return ecRpcFailed;
@@ -1603,8 +1603,8 @@ bool cu_convert_to_zrule_data(store_object &store, TPROPVAL_ARRAY *ppropvals)
 	return TRUE;
 }
 
-ec_error_t cu_remote_copy_message(store_object &src_store, uint64_t message_id,
-    store_object &dst_store, uint64_t folder_id1)
+ec_error_t cu_remote_copy_message(store_object &src_store, eid_t message_id,
+    store_object &dst_store, eid_t folder_id1)
 {
 	uint64_t change_num;
 	MESSAGE_CONTENT *pmsgctnt;
@@ -1655,7 +1655,7 @@ ec_error_t cu_remote_copy_message(store_object &src_store, uint64_t message_id,
 	return ecSuccess;
 }
 
-static ec_error_t cu_create_folder(store_object &store, uint64_t parent_id,
+static ec_error_t cu_create_folder(store_object &store, eid_t parent_id,
     TPROPVAL_ARRAY *pproplist, uint64_t *pfolder_id)
 {
 	uint64_t tmp_id;
@@ -1774,8 +1774,8 @@ static EID_ARRAY *cu_load_folder_messages(store_object &store,
 	return pmessage_ids;
 }
 
-ec_error_t cu_remote_copy_folder(store_object &src_store, uint64_t folder_id,
-    store_object &dst_store, uint64_t folder_id1, const char *new_name)
+ec_error_t cu_remote_copy_folder(store_object &src_store, eid_t folder_id,
+    store_object &dst_store, eid_t folder_id1, const char *new_name)
 {
 	uint64_t new_fid;
 	uint32_t table_id;
@@ -1901,7 +1901,7 @@ std::unique_ptr<message_content, mc_delete> cu_rfc822_to_message(store_object &s
 	return cvt.inet_to_mapi(imail);
 }
 
-ec_error_t cu_message_to_ical(store_object &store, uint64_t message_id,
+ec_error_t cu_message_to_ical(store_object &store, eid_t message_id,
     BINARY *pical_bin) try
 {
 	ical ical;
@@ -1912,7 +1912,7 @@ ec_error_t cu_message_to_ical(store_object &store, uint64_t message_id,
 	    message_id, &pmsgctnt) || pmsgctnt == nullptr)
 		return ecRpcFailed;
 	common_util_set_dir(dir);
-	auto log_id = dir + ":m"s + std::to_string(eid_t(message_id).gcv());
+	auto log_id = dir + ":m"s + std::to_string(message_id.gcv());
 	oxcical_converter cvt;
 	cvt.log_id = log_id.c_str();
 	cvt.org_name = g_org_name;
