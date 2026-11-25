@@ -122,29 +122,29 @@ struct exreq_get_folder_by_class final : public exreq {
 
 struct exreq_set_folder_by_class final : public exreq {
 	using view_t = exreq_set_folder_by_class;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	char *str_class = nullptr;
 };
 
 struct exreq_is_folder_present final : public exreq {
 	using view_t = exreq_is_folder_present;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 };
 
 struct exreq_is_folder_deleted final : public exreq {
 	using view_t = exreq_is_folder_deleted;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 };
 
 struct exreq_get_folder_by_name final : public exreq {
 	using view_t = exreq_get_folder_by_name;
-	uint64_t parent_id = 0;
+	eid_t parent_id{};
 	char *str_name = nullptr;
 };
 
 struct exreq_get_folder_perm final : public exreq {
 	using view_t = exreq_get_folder_perm;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	char *username = nullptr;
 };
 
@@ -157,25 +157,25 @@ struct exreq_create_folder final : public exreq {
 struct exreq_delete_folder final : public exreq {
 	using view_t = exreq_delete_folder;
 	cpid_t cpid{};
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	BOOL b_hard = false;
 };
 
 struct exreq_get_folder_all_proptags final : public exreq {
 	using view_t = exreq_get_folder_all_proptags;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 };
 
 struct exreq_get_folder_properties_v final : public exreq {
 	cpid_t cpid{};
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	proptag_cspan pproptags;
 };
 
 struct exreq_get_folder_properties final : public exreq {
 	using view_t = exreq_get_folder_properties_v;
 	cpid_t cpid{};
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	proptag_vector pproptags;
 	operator view_t() const {
 		view_t v;
@@ -189,18 +189,18 @@ struct exreq_get_folder_properties final : public exreq {
 struct exreq_set_folder_properties final : public exreq {
 	using view_t = exreq_set_folder_properties;
 	cpid_t cpid{};
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	TPROPVAL_ARRAY *pproperties = nullptr;
 };
 
 struct exreq_remove_folder_properties_v final : public exreq {
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	proptag_cspan pproptags;
 };
 
 struct exreq_remove_folder_properties final : public exreq {
 	using view_t = exreq_remove_folder_properties_v;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	proptag_vector pproptags;
 	operator view_t() const { view_t v; v.folder_id = folder_id; v.pproptags = pproptags; return v; }
 };
@@ -209,13 +209,13 @@ struct exreq_empty_folder final : public exreq {
 	using view_t = exreq_empty_folder;
 	cpid_t cpid{};
 	char *username = nullptr;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	uint32_t flags = 0;
 };
 
 struct exreq_is_descendant_folder final : public exreq {
 	using view_t = exreq_is_descendant_folder;
-	uint64_t parent_fid = 0, child_fid = 0;
+	eid_t parent_fid{}, child_fid{};
 };
 
 struct exreq_copy_folder_internal final : public exreq {
@@ -223,18 +223,18 @@ struct exreq_copy_folder_internal final : public exreq {
 	int32_t account_id = 0;
 	cpid_t cpid{};
 	char *username = nullptr;
-	uint64_t src_fid = 0, dst_fid = 0;
+	eid_t src_fid{}, dst_fid{};
 	BOOL b_guest = false, b_normal = false, b_fai = false, b_sub = false;
 };
 
 struct exreq_get_search_criteria final : public exreq {
 	using view_t = exreq_get_search_criteria;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 };
 
 struct exreq_set_search_criteria_v final : public exreq {
 	cpid_t cpid{};
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	uint32_t search_flags = 0;
 	RESTRICTION *prestriction = nullptr;
 	std::span<const eid_t> pfolder_ids;
@@ -243,7 +243,7 @@ struct exreq_set_search_criteria_v final : public exreq {
 struct exreq_set_search_criteria final : public exreq {
 	using view_t = exreq_set_search_criteria_v;
 	cpid_t cpid{};
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	uint32_t search_flags = 0;
 	RESTRICTION *prestriction = nullptr;
 	std::vector<eid_t> pfolder_ids;
@@ -252,7 +252,7 @@ struct exreq_set_search_criteria final : public exreq {
 struct exreq_movecopy_message final : public exreq {
 	using view_t = exreq_movecopy_message;
 	cpid_t cpid{};
-	uint64_t message_id = 0, dst_fid = 0, dst_id = 0;
+	eid_t message_id{}, dst_fid{}, dst_id{};
 	BOOL b_move = false;
 };
 
@@ -260,7 +260,7 @@ struct exreq_movecopy_messages_v final : public exreq {
 	cpid_t cpid{};
 	BOOL b_guest = false, b_copy = false;
 	char *username = nullptr;
-	uint64_t src_fid = 0, dst_fid = 0;
+	eid_t src_fid{}, dst_fid{};
 	std::span<const eid_t> pmessage_ids;
 };
 
@@ -269,7 +269,7 @@ struct exreq_movecopy_messages final : public exreq {
 	cpid_t cpid{};
 	BOOL b_guest = false, b_copy = false;
 	char *username = nullptr;
-	uint64_t src_fid = 0, dst_fid = 0;
+	eid_t src_fid{}, dst_fid{};
 	std::vector<eid_t> pmessage_ids;
 };
 
@@ -278,14 +278,14 @@ struct exreq_movecopy_folder final : public exreq {
 	cpid_t cpid{};
 	BOOL b_guest = false, b_copy = false;
 	char *username = nullptr, *str_new = nullptr;
-	uint64_t src_pid = 0, src_fid = 0, dst_fid = 0;
+	eid_t src_pid{}, src_fid{}, dst_fid{};
 };
 
 struct exreq_delete_messages_v final : public exreq {
 	int32_t account_id = 0;
 	cpid_t cpid{};
 	char *username = nullptr;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	std::span<const eid_t> pmessage_ids;
 	BOOL b_hard = false;
 };
@@ -295,7 +295,7 @@ struct exreq_delete_messages final : public exreq {
 	int32_t account_id = 0;
 	cpid_t cpid{};
 	char *username = nullptr;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	std::vector<eid_t> pmessage_ids;
 	BOOL b_hard = false;
 };
@@ -303,25 +303,25 @@ struct exreq_delete_messages final : public exreq {
 struct exreq_get_message_brief final : public exreq {
 	using view_t = exreq_get_message_brief;
 	cpid_t cpid{};
-	uint64_t message_id = 0;
+	eid_t message_id{};
 };
 
 struct exreq_sum_hierarchy final : public exreq {
 	using view_t = exreq_sum_hierarchy;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	char *username = nullptr;
 	BOOL b_depth = false;
 };
 
 struct exreq_sum_content final : public exreq {
 	using view_t = exreq_sum_content;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	BOOL b_fai = false, b_deleted = false;
 };
 
 struct exreq_load_hierarchy_table final : public exreq {
 	using view_t = exreq_load_hierarchy_table;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	char *username = nullptr;
 	uint8_t table_flags = 0;
 	RESTRICTION *prestriction = nullptr;
@@ -330,7 +330,7 @@ struct exreq_load_hierarchy_table final : public exreq {
 struct exreq_load_content_table final : public exreq {
 	using view_t = exreq_load_content_table;
 	cpid_t cpid{};
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	char *username = nullptr;
 	uint8_t table_flags = 0;
 	RESTRICTION *prestriction = nullptr;
@@ -344,13 +344,13 @@ struct exreq_reload_content_table final : public exreq {
 
 struct exreq_load_permission_table final : public exreq {
 	using view_t = exreq_load_permission_table;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	uint32_t table_flags = 0;
 };
 
 struct exreq_load_rule_table final : public exreq {
 	using view_t = exreq_load_rule_table;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	uint8_t table_flags = 0;
 	RESTRICTION *prestriction = nullptr;
 };
@@ -490,12 +490,12 @@ struct exreq_restore_table_state final : public exreq {
 
 struct exreq_is_msg_present final : public exreq {
 	using view_t = exreq_is_msg_present;
-	uint64_t folder_id = 0, message_id = 0;
+	eid_t folder_id{}, message_id{};
 };
 
 struct exreq_is_msg_deleted final : public exreq {
 	using view_t = exreq_is_msg_deleted;
-	uint64_t message_id = 0;
+	eid_t message_id{};
 };
 
 struct exreq_load_message_instance final : public exreq {
@@ -503,7 +503,7 @@ struct exreq_load_message_instance final : public exreq {
 	char *username = nullptr;
 	cpid_t cpid{};
 	BOOL b_new = false;
-	uint64_t folder_id = 0, message_id = 0;
+	eid_t folder_id{}, message_id{};
 };
 
 struct exreq_load_embedded_instance final : public exreq {
@@ -705,13 +705,13 @@ struct exreq_set_message_instance_conflict final : public exreq {
 
 struct exreq_get_message_rcpts final : public exreq {
 	using view_t = exreq_get_message_rcpts;
-	uint64_t message_id = 0;
+	eid_t message_id{};
 };
 
 struct exreq_get_message_properties_v final : public exreq {
 	const char *username = nullptr;
 	cpid_t cpid{};
-	uint64_t message_id = 0;
+	eid_t message_id{};
 	proptag_cspan pproptags;
 };
 
@@ -719,7 +719,7 @@ struct exreq_get_message_properties final : public exreq {
 	using view_t = exreq_get_message_properties_v;
 	char *username = nullptr;
 	cpid_t cpid{};
-	uint64_t message_id = 0;
+	eid_t message_id{};
 	proptag_vector pproptags;
 	operator view_t() const {
 		view_t v;
@@ -735,27 +735,27 @@ struct exreq_set_message_properties final : public exreq {
 	using view_t = exreq_set_message_properties;
 	char *username = nullptr;
 	cpid_t cpid{};
-	uint64_t message_id = 0;
+	eid_t message_id{};
 	TPROPVAL_ARRAY *pproperties;
 };
 
 struct exreq_set_message_read_state final : public exreq {
 	using view_t = exreq_set_message_read_state;
 	char *username = nullptr;
-	uint64_t message_id = 0;
+	eid_t message_id{};
 	uint8_t mark_as_read = false;
 };
 
 struct exreq_remove_message_properties_v final : public exreq {
 	cpid_t cpid{};
-	uint64_t message_id = 0;
+	eid_t message_id{};
 	proptag_cspan pproptags;
 };
 
 struct exreq_remove_message_properties final : public exreq {
 	using view_t = exreq_remove_message_properties_v;
 	cpid_t cpid{};
-	uint64_t message_id = 0;
+	eid_t message_id{};
 	proptag_vector pproptags;
 	operator view_t() const {
 		view_t v;
@@ -768,58 +768,58 @@ struct exreq_remove_message_properties final : public exreq {
 
 struct exreq_allocate_message_id final : public exreq {
 	using view_t = exreq_allocate_message_id;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 };
 
 struct exreq_mark_modified final : public exreq {
 	using view_t = exreq_mark_modified;
-	uint64_t message_id = 0;
+	eid_t message_id{};
 };
 
 struct exreq_try_mark_submit final : public exreq {
 	using view_t = exreq_try_mark_submit;
-	uint64_t message_id = 0;
+	eid_t message_id{};
 };
 
 struct exreq_clear_submit final : public exreq {
 	using view_t = exreq_clear_submit;
-	uint64_t message_id = 0;
+	eid_t message_id{};
 	BOOL b_unsent = false;
 };
 
 struct exreq_link_message final : public exreq {
 	using view_t = exreq_link_message;
 	cpid_t cpid{};
-	uint64_t folder_id = 0, message_id = 0;
+	eid_t folder_id{}, message_id{};
 };
 
 struct exreq_link_messages_v final : public exreq {
 	cpid_t cpid{};
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	std::span<const eid_t> message_ids;
 };
 
 struct exreq_link_messages final : public exreq {
 	using view_t = exreq_link_messages_v;
 	cpid_t cpid{};
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	std::vector<eid_t> message_ids;
 };
 
 struct exreq_unlink_message final : public exreq {
 	using view_t = exreq_unlink_message;
 	cpid_t cpid{};
-	uint64_t folder_id = 0, message_id = 0;
+	eid_t folder_id{}, message_id{};
 };
 
 struct exreq_empty_folder_permission final : public exreq {
 	using view_t = exreq_empty_folder_permission;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 };
 
 struct exreq_update_folder_permission final : public exreq {
 	using view_t = exreq_update_folder_permission;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	BOOL b_freebusy = false;
 	uint16_t count = 0;
 	PERMISSION_DATA *prow = nullptr;
@@ -827,12 +827,12 @@ struct exreq_update_folder_permission final : public exreq {
 
 struct exreq_empty_folder_rule final : public exreq {
 	using view_t = exreq_empty_folder_rule;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 };
 
 struct exreq_update_folder_rule final : public exreq {
 	using view_t = exreq_update_folder_rule;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	uint16_t count = 0;
 	RULE_DATA *prow = nullptr;
 };
@@ -849,7 +849,7 @@ struct exreq_deliver_message final : public exreq {
 struct exreq_write_message final : public exreq {
 	using view_t = exreq_write_message;
 	cpid_t cpid{};
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	MESSAGE_CONTENT *pmsgctnt = nullptr;
 	std::string digest;
 };
@@ -858,12 +858,12 @@ struct exreq_read_message final : public exreq {
 	using view_t = exreq_read_message;
 	char *username = nullptr;
 	cpid_t cpid{};
-	uint64_t message_id = 0;
+	eid_t message_id{};
 };
 
 struct exreq_get_content_sync final : public exreq {
 	using view_t = exreq_get_content_sync;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	char *username = nullptr;
 	gromox::idset *pgiven = nullptr, *pseen = nullptr, *pseen_fai = nullptr, *pread = nullptr;
 	RESTRICTION *prestriction = nullptr;
@@ -873,7 +873,7 @@ struct exreq_get_content_sync final : public exreq {
 
 struct exreq_get_hierarchy_sync final : public exreq {
 	using view_t = exreq_get_hierarchy_sync;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	char *username = nullptr;
 	gromox::idset *pgiven = nullptr, *pseen = nullptr;
 };
@@ -887,7 +887,7 @@ struct exreq_subscribe_notification final : public exreq {
 	using view_t = exreq_subscribe_notification;
 	uint16_t notification_type = 0;
 	BOOL b_whole = false;
-	uint64_t folder_id = 0, message_id = 0;
+	eid_t folder_id{}, message_id{};
 };
 
 struct exreq_unsubscribe_notification final : public exreq {
@@ -897,7 +897,7 @@ struct exreq_unsubscribe_notification final : public exreq {
 
 struct exreq_transport_new_mail final : public exreq {
 	using view_t = exreq_transport_new_mail;
-	uint64_t folder_id = 0, message_id = 0;
+	eid_t folder_id{}, message_id{};
 	uint32_t message_flags = 0;
 	char *pstr_class = nullptr;
 };
@@ -910,7 +910,7 @@ struct exreq_check_contact_address final : public exreq {
 struct exreq_get_public_folder_unread_count final : public exreq {
 	using view_t = exreq_get_public_folder_unread_count;
 	char *username = nullptr;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 };
 
 struct exreq_store_eid_to_user final : public exreq {
@@ -921,7 +921,7 @@ struct exreq_store_eid_to_user final : public exreq {
 struct exreq_purge_softdelete final : public exreq {
 	using view_t = exreq_purge_softdelete;
 	char *username = nullptr;
-	uint64_t folder_id = 0;
+	eid_t folder_id{};
 	uint32_t del_flags = 0;
 	gromox::mapitime_t cutoff = 0;
 };
