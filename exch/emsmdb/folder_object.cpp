@@ -480,7 +480,7 @@ ec_error_t folder_object::set_props(const TPROPVAL_ARRAY *ppropvals,
 		if (pfolder->is_readonly_prop(pv.proptag)) {
 			pproblems->emplace_back(i, pv.proptag, ecAccessDenied);
 		} else {
-			tmp_propvals.ppropval[tmp_propvals.count++] = pv;
+			tmp_propvals.emplace_back(pv);
 			poriginal_indices.emplace_back(i);
 		}
 	}

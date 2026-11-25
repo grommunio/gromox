@@ -442,9 +442,9 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 		if (stm_select_chg.step() != SQLITE_ROW)
 			return FALSE;
 		eid_t eid(1, stm_select_chg.col_uint64(0));
-		pchg_mids->pids[pchg_mids->count++] = eid;
+		pchg_mids->emplace_back(eid);
 		if (pgiven->contains(eid))
-			pupdated_mids->pids[pupdated_mids->count++] = eid;
+			pupdated_mids->emplace_back(eid);
 	}
 	} /* section 2b */
 	}
@@ -502,7 +502,7 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 		int ret;
 		while ((ret = stm_select_ex.step()) == SQLITE_ROW) {
 			uint64_t mid_val = sqlite3_column_int64(stm_select_ex, 0);
-			pgiven_mids->pids[pgiven_mids->count++] = eid_t(1, mid_val);
+			pgiven_mids->emplace_back(eid_t(1, mid_val));
 		}
 		if (ret != SQLITE_DONE)
 			return false;
@@ -545,9 +545,9 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 					 */
 					break;
 				if (sqlite3_column_int64(stm_select_rd, 1) == 0)
-					punread_mids->pids[punread_mids->count++] = eid_t(1, mid_val);
+					punread_mids->emplace_back(eid_t(1, mid_val));
 				else
-					pread_mids->pids[pread_mids->count++] = eid_t(1, mid_val);
+					pread_mids->emplace_back(eid_t(1, mid_val));
 			}
 			if (ret != SQLITE_DONE)
 				return false;
@@ -813,10 +813,10 @@ BOOL exmdb_server::get_hierarchy_sync(const char *dir,
 		int ret;
 		while ((ret = stm_select_ex.step()) == SQLITE_ROW) {
 			uint64_t fv = sqlite3_column_int64(stm_select_ex, 0);
-			pgiven_fids->pids[pgiven_fids->count++] =
+			pgiven_fids->emplace_back(
 				(fv & NFID_UPPER_PART) == 0 ?
 				eid_t(1, fv) :
-				eid_t(fv >> 48, fv & NFID_LOWER_PART);
+				eid_t(fv >> 48, fv & NFID_LOWER_PART));
 		}
 		if (ret != SQLITE_DONE)
 			return false;

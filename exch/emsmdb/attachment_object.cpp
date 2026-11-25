@@ -337,7 +337,7 @@ ec_error_t attachment_object::set_props(const TPROPVAL_ARRAY *ppropvals,
 			pproblems->emplace_back(i, pv.proptag, ecAccessDenied);
 			continue;
 		}
-		tmp_propvals.ppropval[tmp_propvals.count++] = pv;
+		tmp_propvals.emplace_back(pv);
 		poriginal_indices.emplace_back(i);
 	}
 	if (tmp_propvals.count == 0)
