@@ -1577,10 +1577,10 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 
 	syncmessage_list syncmessagelist;
 	for (size_t i = 0; i < rows.count; ++i) {
-		auto lnum = rows.pparray[i]->get<const uint64_t>(PidTagMid);
+		auto lnum = rows.pparray[i]->get<const eid_t>(PidTagMid);
 		if (lnum == nullptr)
 			continue;
-		auto message_id = rop_util_get_gc_value(*lnum);
+		auto message_id = lnum->gcv();
 		/*
 		 * See description of flag mapping in functions me_psflg, me_pgflg
 		 */
@@ -1821,10 +1821,10 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 	 */
 	syncfolder_list syncfolderlist;
 	for (size_t i = 0; i < rows.count; ++i) {
-		auto num = rows.pparray[i]->get<const uint64_t>(PidTagFolderId);
-		if (num == nullptr)
+		auto lnum = rows.pparray[i]->get<const eid_t>(PidTagFolderId);
+		if (lnum == nullptr)
 			continue;
-		auto folder_id = rop_util_get_gc_value(*num);
+		auto folder_id = lnum->gcv();
 		auto flag = rows.pparray[i]->get<const uint8_t>(PR_ATTR_HIDDEN);
 		if (flag != nullptr && *flag != 0) {
 			mlog(LV_NOTICE, "sync_mailbox %s fld %llu skipped: PR_ATTR_HIDDEN=1",
@@ -1836,11 +1836,11 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 			        dir, LLU{folder_id});
 			continue;
 		}
-		num = rows.pparray[i]->get<uint64_t>(PidTagParentFolderId);
-		if (num == nullptr)
+		lnum = rows.pparray[i]->get<const eid_t>(PidTagParentFolderId);
+		if (lnum == nullptr)
 			continue;
-		auto parent_fid = rop_util_get_gc_value(*num);
-		num = rows.pparray[i]->get<uint64_t>(PR_LOCAL_COMMIT_TIME_MAX);
+		auto parent_fid = lnum->gcv();
+		auto num = rows.pparray[i]->get<uint64_t>(PR_LOCAL_COMMIT_TIME_MAX);
 		syncfolder_entry entry = {parent_fid, num != nullptr ? *num : 0};
 		if (folder_id == PRIVATE_FID_INBOX) {
 			entry.display_name = "INBOX";
@@ -2462,7 +2462,7 @@ static int me_minst(std::span<char *> argv, int sockd) try
 		return MIDB_E_MDB_ALLOCID;
 	snprintf(sql_string, std::size(sql_string), "INSERT INTO mapping"
 		" (message_id, mid_string, flag_string) VALUES"
-		" (%llu, ?, ?)", LLU{rop_util_get_gc_value(message_id)});
+		" (%llu, ?, ?)", LLU{eid_t(message_id).gcv()});
 	auto pstmt = gx_sql_prep(pidb->psqlite, sql_string);
 	if (pstmt == nullptr)
 		return MIDB_E_SQLPREP;
@@ -2640,7 +2640,7 @@ static int me_mcopy(std::span<char *> argv, int sockd) try
 		pstmt = gx_sql_prep(pidb->psqlite, "SELECT mid_string FROM messages WHERE message_id=?");
 		if (pstmt == nullptr)
 			return MIDB_E_NO_MEMORY;
-		pstmt.bind_int64(1, rop_util_get_gc_value(message_id));
+		pstmt.bind_int64(1, eid_t(message_id).gcv());
 		if (pstmt.step() == SQLITE_ROW) {
 			mid_string = "TRUE "s + pstmt.col_text(0) + "\r\n";
 			pstmt.finalize();
@@ -2713,7 +2713,7 @@ static int me_mrenf(std::span<char *> argv, int sockd)
 				    user_id, eid_t(1, folder_id1),
 				    temp_name.c_str(), &folder_id2))
 					return MIDB_E_CREATEFOLDER;
-				folder_id1 = rop_util_get_gc_value(folder_id2);
+				folder_id1 = eid_t(folder_id2).gcv();
 			} else {
 				folder_id1 = folder_id2;
 			}
@@ -2807,7 +2807,7 @@ static int me_mmakf(std::span<char *> argv, int sockd)
 				    user_id, eid_t(1, folder_id1),
 				    temp_name.c_str(), &folder_id2))
 					return MIDB_E_CREATEFOLDER;
-				folder_id1 = rop_util_get_gc_value(folder_id2);
+				folder_id1 = eid_t(folder_id2).gcv();
 			} else {
 				folder_id1 = folder_id2;
 			}

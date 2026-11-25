@@ -396,19 +396,18 @@ BOOL exmdb_server::subscribe_notification(const char *dir,
 	if (0 == folder_id) {
 		pnsub->folder_id = 0;
 	} else if (exmdb_server::is_private()) {
-		pnsub->folder_id = rop_util_get_gc_value(folder_id);
+		pnsub->folder_id = eid_t(folder_id).gcv();
 	} else {
 		auto replid = eid_t(folder_id).replid();
 		if (1 == replid) {
-			pnsub->folder_id = rop_util_get_gc_value(folder_id);
+			pnsub->folder_id = eid_t(folder_id).gcv();
 		} else {
 			pnsub->folder_id = replid;
 			pnsub->folder_id <<= 48;
-			pnsub->folder_id |= rop_util_get_gc_value(folder_id);
+			pnsub->folder_id |= eid_t(folder_id).gcv();
 		}
 	}
-	pnsub->message_id = message_id == 0 ? 0 :
-	                    rop_util_get_gc_value(message_id);
+	pnsub->message_id = message_id == 0 ? 0 : eid_t(message_id).gcv();
 	dbase->nsub_list.emplace_back(std::move(sub));
 	*psub_id = last_id + 1;
 	return TRUE;

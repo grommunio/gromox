@@ -198,7 +198,6 @@ BOOL exmdb_server::sum_hierarchy(const char *dir,
 	uint64_t folder_id, const char *username,
 	BOOL b_depth, uint32_t *pcount)
 {
-	uint64_t fid_val;
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
@@ -206,7 +205,7 @@ BOOL exmdb_server::sum_hierarchy(const char *dir,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	fid_val = rop_util_get_gc_value(folder_id);
+	auto fid_val = eid_t(folder_id).gcv();
 	*pcount = table_sum_hierarchy(pdb->psqlite,
 					fid_val, username, b_depth);
 	return TRUE;
@@ -219,7 +218,6 @@ BOOL exmdb_server::load_hierarchy_table(const char *dir, uint64_t folder_id,
     const char *username, uint8_t table_flags, const RESTRICTION *prestriction,
     uint32_t *ptable_id, uint32_t *prow_count) try
 {
-	uint64_t fid_val;
 	char sql_string[256];
 	
 	auto pdb = db_engine_get_db(dir);
@@ -229,7 +227,7 @@ BOOL exmdb_server::load_hierarchy_table(const char *dir, uint64_t folder_id,
 		exmdb_server::set_public_username(username);
 	auto cl_0 = HX::make_scope_exit([]() STATIC_IN_CXX23 { exmdb_server::set_public_username(nullptr); });
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	fid_val = rop_util_get_gc_value(folder_id);
+	auto fid_val = eid_t(folder_id).gcv();
 	auto table_id = pdb->next_table_id();
 	auto table_transact = gx_sql_begin(pdb->m_sqlite_eph, txn_mode::write);
 	if (!table_transact)
@@ -297,7 +295,6 @@ BOOL exmdb_server::load_hierarchy_table(const char *dir, uint64_t folder_id,
 BOOL exmdb_server::sum_content(const char *dir, uint64_t folder_id,
 	BOOL b_fai, BOOL b_deleted, uint32_t *pcount)
 {
-	uint64_t fid_val;
 	char sql_string[256];
 	
 	auto pdb = db_engine_get_db(dir);
@@ -307,7 +304,7 @@ BOOL exmdb_server::sum_content(const char *dir, uint64_t folder_id,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	fid_val = rop_util_get_gc_value(folder_id);
+	auto fid_val = eid_t(folder_id).gcv();
 	snprintf(sql_string, std::size(sql_string), "SELECT count(*)"
 	         " FROM messages WHERE parent_fid=%llu AND "
 	         "(is_associated=%u AND is_deleted=%u)",
@@ -1263,7 +1260,6 @@ BOOL exmdb_server::load_content_table(const char *dir, cpid_t cpid,
 		for (unsigned int i = 0; i < psorts->count; ++i)
 			if ((psorts->psort[i].type & MVI_FLAG) == MV_FLAG)
 				return false; // ecTooComplex
-	uint64_t fid_val;
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
@@ -1273,7 +1269,7 @@ BOOL exmdb_server::load_content_table(const char *dir, cpid_t cpid,
 		return false;
 	*ptable_id = 0;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	fid_val = rop_util_get_gc_value(folder_id);
+	auto fid_val = eid_t(folder_id).gcv();
 	return table_load_content_table(*pdb, dbase, cpid, fid_val, username,
 	       table_flags, prestriction, psorts, ptable_id, prow_count);
 }
@@ -1366,7 +1362,6 @@ static BOOL table_load_permissions(sqlite3 *psqlite,
 BOOL exmdb_server::load_permission_table(const char *dir, uint64_t folder_id,
     uint32_t table_flags, uint32_t *ptable_id, uint32_t *prow_count) try
 {
-	uint64_t fid_val;
 	char sql_string[256];
 	
 	auto pdb = db_engine_get_db(dir);
@@ -1376,7 +1371,7 @@ BOOL exmdb_server::load_permission_table(const char *dir, uint64_t folder_id,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	fid_val = rop_util_get_gc_value(folder_id);
+	auto fid_val = eid_t(folder_id).gcv();
 	auto table_id = pdb->next_table_id();
 	auto table_transact = gx_sql_begin(pdb->m_sqlite_eph, txn_mode::write);
 	if (!table_transact)
@@ -1540,14 +1535,13 @@ BOOL exmdb_server::load_rule_table(const char *dir, uint64_t folder_id,
     uint8_t table_flags, const RESTRICTION *prestriction, uint32_t *ptable_id,
     uint32_t *prow_count) try
 {
-	uint64_t fid_val;
 	char sql_string[256];
 	
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	fid_val = rop_util_get_gc_value(folder_id);
+	auto fid_val = eid_t(folder_id).gcv();
 	auto table_id = pdb->next_table_id();
 	auto table_transact = gx_sql_begin(pdb->m_sqlite_eph, txn_mode::write);
 	if (!table_transact)
@@ -2572,19 +2566,19 @@ BOOL exmdb_server::locate_table(const char *dir,
 	switch (ptnode->type) {
 	case table_type::hierarchy:
 		if (eid_t(inst_id).replid() == 1) {
-			inst_id = rop_util_get_gc_value(inst_id);
+			inst_id = eid_t(inst_id).gcv();
 		} else {
 			inst_id = eid_t(inst_id).replid();
 			inst_id <<= 48;
-			inst_id |= rop_util_get_gc_value(inst_id);
+			inst_id |= eid_t(inst_id).gcv();
 		}
 		snprintf(sql_string, std::size(sql_string), "SELECT idx FROM t%u "
 		          "WHERE folder_id=%llu", ptnode->table_id, LLU{inst_id});
 		break;
 	case table_type::content:
 		inst_id = eid_t(inst_id).replid() == 1 ?
-		          rop_util_get_gc_value(inst_id) :
-		          rop_util_get_gc_value(inst_id) | 0x100000000000000ULL;
+		          eid_t(inst_id).gcv() :
+		          eid_t(inst_id).gcv() | 0x100000000000000ULL;
 		snprintf(sql_string, std::size(sql_string), "SELECT idx, row_type "
 				"FROM t%u WHERE inst_id=%llu AND inst_num=%u",
 				ptnode->table_id, LLU{inst_id}, inst_num);
@@ -2594,7 +2588,7 @@ BOOL exmdb_server::locate_table(const char *dir,
 			"WHERE member_id=%llu", ptnode->table_id, LLU{inst_id});
 		break;
 	case table_type::rule:
-		inst_id = rop_util_get_gc_value(inst_id);
+		inst_id = eid_t(inst_id).gcv();
 		snprintf(sql_string, std::size(sql_string), "SELECT idx FROM t%u "
 		          "WHERE rule_id=%llu", ptnode->table_id, LLU{inst_id});
 		break;
@@ -2625,11 +2619,11 @@ static bool read_tblrow_hier(cpid_t cpid, uint32_t table_id,
 	char sql_string[1024];
 
 	if (eid_t(inst_id).replid() == 1) {
-		folder_id = rop_util_get_gc_value(inst_id);
+		folder_id = eid_t(inst_id).gcv();
 	} else {
 		folder_id = eid_t(inst_id).replid();
 		folder_id <<= 48;
-		folder_id |= rop_util_get_gc_value(inst_id);
+		folder_id |= eid_t(inst_id).gcv();
 	}
 	snprintf(sql_string, std::size(sql_string), "SELECT depth FROM t%u"
 	         " WHERE folder_id=%llu", table_id, LLU{folder_id});
@@ -2688,8 +2682,8 @@ static bool read_tblrow_ctnt(cpid_t cpid, uint32_t table_id,
 	char sql_string[1024];
 
 	inst_id = eid_t(inst_id).replid() == 1 ?
-		  rop_util_get_gc_value(inst_id) :
-		  rop_util_get_gc_value(inst_id) | 0x100000000000000ULL;
+		  eid_t(inst_id).gcv() :
+		  eid_t(inst_id).gcv() | 0x100000000000000ULL;
 	snprintf(sql_string, std::size(sql_string), "SELECT * FROM t%u"
 	         " WHERE inst_id=%llu AND inst_num=%u",
 	         table_id, LLU{inst_id}, inst_num);
@@ -3075,7 +3069,7 @@ BOOL exmdb_server::expand_table(const char *dir,
 		*pb_found = FALSE;
 		return TRUE;
 	}
-	inst_id = rop_util_get_gc_value(inst_id) | 0x100000000000000ULL;
+	inst_id = eid_t(inst_id).gcv() | 0x100000000000000ULL;
 	snprintf(sql_string, std::size(sql_string), "SELECT row_id, row_type, "
 			"row_stat, depth, idx FROM t%u WHERE inst_id=%llu"
 			" AND inst_num=0", ptnode->table_id, LLU{inst_id});
@@ -3185,7 +3179,7 @@ BOOL exmdb_server::collapse_table(const char *dir,
 		*pb_found = FALSE;
 		return TRUE;
 	}
-	inst_id = rop_util_get_gc_value(inst_id) | 0x100000000000000ULL;
+	inst_id = eid_t(inst_id).gcv() | 0x100000000000000ULL;
 	auto sql_transact_eph = gx_sql_begin(pdb->m_sqlite_eph, txn_mode::write);
 	if (!sql_transact_eph)
 		return false;
@@ -3397,8 +3391,7 @@ BOOL exmdb_server::store_table_state(const char *dir, uint32_t table_id,
 		auto sql_string = fmt::format("UPDATE "
 			"state_info SET message_id={}, "
 			"inst_num={} WHERE state_id={}",
-			rop_util_get_gc_value(inst_id),
-			inst_num, *pstate_id);
+			eid_t(inst_id).gcv(), inst_num, *pstate_id);
 		if (gx_sql_exec(psqlite, sql_string) != SQLITE_OK)
 			return FALSE;
 	}
@@ -3473,7 +3466,7 @@ BOOL exmdb_server::store_table_state(const char *dir, uint32_t table_id,
 	if (stm_sel_vtx == nullptr)
 		return FALSE;
 	uint64_t inst_id1 = eid_t(inst_id).replid() == 2 ?
-	                    rop_util_get_gc_value(inst_id) | 0x100000000000000ULL : 0;
+	                    eid_t(inst_id).gcv() | 0x100000000000000ULL : 0;
 
 	while (pstmt.step() == SQLITE_ROW) {
 		depth = sqlite3_column_int64(pstmt, 3);
