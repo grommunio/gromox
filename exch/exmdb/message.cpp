@@ -142,7 +142,7 @@ static constexpr char dummy_addrtype[] = "NONE", dummy_string[] = "";
  * Can be used when submitting message.
  */
 BOOL exmdb_server::movecopy_message(const char *dir, cpid_t cpid,
-    uint64_t message_id, uint64_t dst_fid, uint64_t dst_id, BOOL b_move,
+    eid_t message_id, eid_t dst_fid, eid_t dst_id, BOOL b_move,
     BOOL *pb_result)
 {
 	*pb_result = false;
@@ -156,10 +156,10 @@ BOOL exmdb_server::movecopy_message(const char *dir, cpid_t cpid,
 	    cu_store_msgsize_limit_reached(*pdb, PR_STORAGE_QUOTA_LIMIT) &&
 	    cu_store_msgcount_limit_reached(pdb->psqlite))
 		return TRUE;		
-	auto mid_val = eid_t(message_id).gcv();
+	auto mid_val = message_id.gcv();
 	dst_fid = cu_resolve_folder(pdb->psqlite, dst_fid);
-	auto fid_val = eid_t(dst_fid).gcv();
-	auto dst_val = eid_t(dst_id).gcv();
+	auto fid_val = dst_fid.gcv();
+	auto dst_val = dst_id.gcv();
 	BOOL b_result = false;
 	if (!cu_eid_is_allocated(pdb->psqlite, dst_val, &b_result))
 		return FALSE;
@@ -310,7 +310,7 @@ BOOL exmdb_server::movecopy_message(const char *dir, cpid_t cpid,
  *              if it came from a search folder or a generic folder).
  */
 BOOL exmdb_server::movecopy_messages(const char *dir, cpid_t cpid, BOOL b_guest,
-    const char *username, uint64_t src_fid, uint64_t dst_fid, BOOL b_copy,
+    const char *username, eid_t src_fid, eid_t dst_fid, BOOL b_copy,
     std::span<const eid_t> pmessage_ids, BOOL *pb_partial)
 {
 	BOOL b_check, b_owner, b_result;
@@ -325,8 +325,8 @@ BOOL exmdb_server::movecopy_messages(const char *dir, cpid_t cpid, BOOL b_guest,
 	*pb_partial = FALSE;
 	src_fid = cu_resolve_folder(pdb->psqlite, src_fid);
 	dst_fid = cu_resolve_folder(pdb->psqlite, dst_fid);
-	auto src_val = eid_t(src_fid).gcv();
-	auto dst_val = eid_t(dst_fid).gcv();
+	auto src_val = src_fid.gcv();
+	auto dst_val = dst_fid.gcv();
 	if (!common_util_get_folder_type(pdb->psqlite, src_val, &folder_type, dir))
 		return FALSE;
 	if (!b_guest) {
@@ -554,7 +554,7 @@ BOOL exmdb_server::movecopy_messages(const char *dir, cpid_t cpid, BOOL b_guest,
  * @username:   Used for evaluating delete permission.
  */
 BOOL exmdb_server::delete_messages(const char *dir, cpid_t cpid,
-    const char *username, uint64_t folder_id, std::span<const eid_t> pmessage_ids,
+    const char *username, eid_t folder_id, std::span<const eid_t> pmessage_ids,
     BOOL b_hard, BOOL *pb_partial)
 {
 	/*
@@ -583,7 +583,7 @@ BOOL exmdb_server::delete_messages(const char *dir, cpid_t cpid,
 		return false;
 	*pb_partial = FALSE;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto src_val = eid_t(folder_id).gcv();
+	auto src_val = folder_id.gcv();
 	uint32_t folder_type = 0;
 	if (!common_util_get_folder_type(pdb->psqlite, src_val, &folder_type))
 		return FALSE;
@@ -873,7 +873,7 @@ static bool message_get_message_rcpts(const db_conn &db, uint64_t message_id,
 }
 
 BOOL exmdb_server::get_message_brief(const char *dir, cpid_t cpid,
-	uint64_t message_id, MESSAGE_CONTENT **ppbrief)
+    eid_t message_id, MESSAGE_CONTENT **ppbrief)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -881,7 +881,7 @@ BOOL exmdb_server::get_message_brief(const char *dir, cpid_t cpid,
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::read);
 	if (!sql_transact)
 		return false;
-	auto mid_val = eid_t(message_id).gcv();
+	auto mid_val = message_id.gcv();
 	char sql_string[256];
 	snprintf(sql_string, std::size(sql_string), "SELECT message_id FROM"
 	          " messages WHERE message_id=%llu", LLU{mid_val});
@@ -949,7 +949,7 @@ BOOL exmdb_server::get_message_brief(const char *dir, cpid_t cpid,
 }
 
 BOOL exmdb_server::is_msg_present(const char *dir,
-	uint64_t folder_id, uint64_t message_id, BOOL *pb_exist)
+    eid_t folder_id, eid_t message_id, BOOL *pb_exist)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -958,8 +958,8 @@ BOOL exmdb_server::is_msg_present(const char *dir,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
-	auto mid_val = eid_t(message_id).gcv();
+	auto fid_val = folder_id.gcv();
+	auto mid_val = message_id.gcv();
 	uint32_t folder_type = 0;
 	if (!common_util_get_folder_type(pdb->psqlite, fid_val, &folder_type))
 		return FALSE;
@@ -984,14 +984,13 @@ BOOL exmdb_server::is_msg_present(const char *dir,
 	return TRUE;
 }
 
-BOOL exmdb_server::is_msg_deleted(const char *dir,
-	uint64_t message_id, BOOL *pb_del)
+BOOL exmdb_server::is_msg_deleted(const char *dir, eid_t msgid, BOOL *pb_del)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
 	/* Only one SQL operation, no transaction needed. */
-	auto mid_val = eid_t(message_id).gcv();
+	auto mid_val = msgid.gcv();
 	char sql_string[256];
 	snprintf(sql_string, std::size(sql_string), "SELECT is_deleted "
 	         "FROM messages WHERE message_id=%llu", LLU{mid_val});
@@ -1003,7 +1002,7 @@ BOOL exmdb_server::is_msg_deleted(const char *dir,
 }
 
 BOOL exmdb_server::get_message_rcpts(const char *dir,
-	uint64_t message_id, TARRAY_SET *pset)
+    eid_t message_id, TARRAY_SET *pset)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -1011,14 +1010,14 @@ BOOL exmdb_server::get_message_rcpts(const char *dir,
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::read);
 	if (!sql_transact)
 		return false;
-	return message_get_message_rcpts(*pdb, eid_t(message_id).gcv(), pset);
+	return message_get_message_rcpts(*pdb, message_id.gcv(), pset);
 }
 
 /**
  * @username:   Used for adjusting public store readstates
  */
 BOOL exmdb_server::get_message_properties(const char *dir,
-    const char *username, cpid_t cpid, uint64_t message_id,
+    const char *username, cpid_t cpid, eid_t message_id,
     proptag_cspan pproptags, TPROPVAL_ARRAY *ppropvals) try
 {
 	auto pdb = db_engine_get_db(dir);
@@ -1028,8 +1027,7 @@ BOOL exmdb_server::get_message_properties(const char *dir,
 	if (!exmdb_server::is_private())
 		exmdb_server::set_public_username(username);
 	auto cl_0 = HX::make_scope_exit([]() STATIC_IN_CXX23 { exmdb_server::set_public_username(nullptr); });
-	return cu_get_properties(MAPI_MESSAGE,
-	       eid_t(message_id).gcv(), cpid, *pdb,
+	return cu_get_properties(MAPI_MESSAGE, message_id.gcv(), cpid, *pdb,
 	       pproptags, ppropvals);
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
@@ -1042,7 +1040,7 @@ BOOL exmdb_server::get_message_properties(const char *dir,
  * The message_size will not be updated in the function!
  */
 BOOL exmdb_server::set_message_properties(const char *dir,
-    const char *username, cpid_t cpid, uint64_t message_id,
+    const char *username, cpid_t cpid, eid_t message_id,
     const TPROPVAL_ARRAY *pproperties, PROBLEM_ARRAY *pproblems) try
 {
 	auto pdb = db_engine_get_db(dir);
@@ -1051,7 +1049,7 @@ BOOL exmdb_server::set_message_properties(const char *dir,
 	if (!exmdb_server::is_private())
 		exmdb_server::set_public_username(username);
 	auto cl_0 = HX::make_scope_exit([]() STATIC_IN_CXX23 { exmdb_server::set_public_username(nullptr); });
-	auto mid_val = eid_t(message_id).gcv();
+	auto mid_val = message_id.gcv();
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::write);
 	if (!sql_transact)
 		return false;
@@ -1086,12 +1084,12 @@ BOOL exmdb_server::set_message_properties(const char *dir,
 }
 
 BOOL exmdb_server::remove_message_properties(const char *dir, cpid_t cpid,
-    uint64_t message_id, proptag_cspan pproptags)
+    eid_t message_id, proptag_cspan pproptags)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
-	auto mid_val = eid_t(message_id).gcv();
+	auto mid_val = message_id.gcv();
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::write);
 	if (!sql_transact)
 		return false;
@@ -1125,9 +1123,9 @@ BOOL exmdb_server::remove_message_properties(const char *dir, cpid_t cpid,
  * @username:   Used for adjusting public store readstates
  */
 BOOL exmdb_server::set_message_read_state(const char *dir, const char *username,
-    uint64_t message_id, uint8_t mark_as_read, uint64_t *pread_cn) try
+    eid_t message_id, uint8_t mark_as_read, uint64_t *pread_cn) try
 {
-	auto mid_val = eid_t(message_id).gcv();
+	auto mid_val = message_id.gcv();
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
@@ -1192,7 +1190,7 @@ BOOL exmdb_server::set_message_read_state(const char *dir, const char *username,
 
 /* if folder_id is 0, it means embedded message */
 BOOL exmdb_server::allocate_message_id(const char *dir,
-	uint64_t folder_id, uint64_t *pmessage_id)
+    eid_t folder_id, uint64_t *pmessage_id)
 {
 	uint64_t eid_val;
 	auto pdb = db_engine_get_db(dir);
@@ -1208,14 +1206,14 @@ BOOL exmdb_server::allocate_message_id(const char *dir,
 		return sql_transact.commit() == SQLITE_OK ? TRUE : false;
 	}
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	if (!common_util_allocate_eid_from_folder(pdb->psqlite, fid_val, &eid_val))
 		return FALSE;
 	*pmessage_id = eid_t(1, eid_val);
 	return sql_transact.commit() == SQLITE_OK ? TRUE : false;
 }
 
-BOOL exmdb_server::mark_modified(const char *dir, uint64_t message_id)
+BOOL exmdb_server::mark_modified(const char *dir, eid_t message_id)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -1223,7 +1221,7 @@ BOOL exmdb_server::mark_modified(const char *dir, uint64_t message_id)
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::write);
 	if (!sql_transact)
 		return false;
-	auto mid_val = eid_t(message_id).gcv();
+	auto mid_val = message_id.gcv();
 	uint32_t *pmessage_flags = nullptr;
 	if (!cu_get_msg_flags(*pdb, mid_val, true, &pmessage_flags))
 		return FALSE;
@@ -1240,7 +1238,7 @@ BOOL exmdb_server::mark_modified(const char *dir, uint64_t message_id)
 /* add MSGFLAG_SUBMITTED and clear
 	MSGFLAG_UNSENT in message_flags */
 BOOL exmdb_server::try_mark_submit(const char *dir,
-	uint64_t message_id, BOOL *pb_marked)
+    eid_t message_id, BOOL *pb_marked)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -1248,7 +1246,7 @@ BOOL exmdb_server::try_mark_submit(const char *dir,
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::write);
 	if (!sql_transact)
 		return false;
-	auto mid_val = eid_t(message_id).gcv();
+	auto mid_val = message_id.gcv();
 	uint32_t *pmessage_flags = nullptr;
 	if (!cu_get_msg_flags(*pdb, mid_val, true, &pmessage_flags))
 		return FALSE;
@@ -1293,7 +1291,7 @@ BOOL exmdb_server::try_mark_submit(const char *dir,
 	exmdb_server::try_submit, clear timer_id,
 	set/clear MSGFLAG_UNSENT by b_unsent */
 BOOL exmdb_server::clear_submit(const char *dir,
-	uint64_t message_id, BOOL b_unsent)
+    eid_t message_id, BOOL b_unsent)
 {
 	BOOL b_result;
 	char sql_string[256];
@@ -1301,7 +1299,7 @@ BOOL exmdb_server::clear_submit(const char *dir,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
-	auto mid_val = eid_t(message_id).gcv();
+	auto mid_val = message_id.gcv();
 	uint32_t *pmessage_flags = nullptr;
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::write);
 	if (!sql_transact)
@@ -1544,7 +1542,7 @@ ec_error_t exmdb_execute_deferred_send(const char *dir, uint64_t mid_val) try
 
 /* private only */
 BOOL exmdb_server::link_message(const char *dir, cpid_t cpid,
-	uint64_t folder_id, uint64_t message_id, BOOL *pb_result)
+    eid_t folder_id, eid_t message_id, BOOL *pb_result)
 {
 	char sql_string[256];
 	uint32_t folder_type;
@@ -1559,8 +1557,8 @@ BOOL exmdb_server::link_message(const char *dir, cpid_t cpid,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
-	auto mid_val = eid_t(message_id).gcv();
+	auto fid_val = folder_id.gcv();
+	auto mid_val = message_id.gcv();
 	if (!common_util_get_folder_type(pdb->psqlite, fid_val, &folder_type))
 		return FALSE;
 	if (folder_type != FOLDER_SEARCH)
@@ -1612,7 +1610,7 @@ BOOL exmdb_server::link_message(const char *dir, cpid_t cpid,
  *              treated as idempotent/silent successes, matching link_message.
  */
 BOOL exmdb_server::link_messages(const char *dir, cpid_t cpid,
-    uint64_t folder_id, std::span<const eid_t> message_ids, BOOL *pb_partial)
+    eid_t folder_id, std::span<const eid_t> message_ids, BOOL *pb_partial)
 {
 	uint32_t folder_type;
 
@@ -1625,7 +1623,7 @@ BOOL exmdb_server::link_messages(const char *dir, cpid_t cpid,
 	if (!db)
 		return false;
 	folder_id = cu_resolve_folder(db->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	if (!common_util_get_folder_type(db->psqlite, fid_val, &folder_type))
 		return false;
 	if (folder_type != FOLDER_SEARCH)
@@ -1684,7 +1682,7 @@ BOOL exmdb_server::link_messages(const char *dir, cpid_t cpid,
 
 /* private only */
 BOOL exmdb_server::unlink_message(const char *dir,
-    cpid_t cpid, uint64_t folder_id, uint64_t message_id)
+    cpid_t cpid, eid_t folder_id, eid_t message_id)
 {
 	char sql_string[256];
 	
@@ -1695,8 +1693,8 @@ BOOL exmdb_server::unlink_message(const char *dir,
 		return FALSE;
 	/* Only one SQL write, no transaction needed. */
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
-	auto mid_val = eid_t(message_id).gcv();
+	auto fid_val = folder_id.gcv();
+	auto mid_val = message_id.gcv();
 	snprintf(sql_string, std::size(sql_string), "DELETE FROM search_result"
 		" WHERE folder_id=%llu AND message_id=%llu",
 		LLU{fid_val}, LLU{mid_val});
@@ -2688,8 +2686,8 @@ BOOL exmdb_server::deliver_message(const char *dir, const char *from_address,
 	return false;
 }
 
-BOOL exmdb_server::transport_new_mail(const char *dir, uint64_t folder_id,
-	uint64_t message_id, uint32_t message_flags, const char *pstr_class)
+BOOL exmdb_server::transport_new_mail(const char *dir, eid_t folder_id,
+    eid_t message_id, uint32_t message_flags, const char *pstr_class)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -2698,9 +2696,8 @@ BOOL exmdb_server::transport_new_mail(const char *dir, uint64_t folder_id,
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	auto dbase = pdb->lock_base_rd();
 	db_conn::NOTIFQ notifq;
-	pdb->transport_new_mail(eid_t(folder_id).gcv(),
-		eid_t(message_id).gcv(), message_flags, pstr_class,
-		*dbase, notifq);
+	pdb->transport_new_mail(folder_id.gcv(), message_id.gcv(),
+		message_flags, pstr_class, *dbase, notifq);
 	dg_notify(std::move(notifq));
 	return TRUE;
 }
@@ -2717,7 +2714,7 @@ BOOL exmdb_server::transport_new_mail(const char *dir, uint64_t folder_id,
  * - If PR_LAST_MODIFICATION_TIME is not present, it will be set to now().
  */
 BOOL exmdb_server::write_message(const char *dir, cpid_t cpid,
-    uint64_t folder_id, const MESSAGE_CONTENT *pmsgctnt,
+    eid_t folder_id, const MESSAGE_CONTENT *pmsgctnt,
     const std::string &digest_stream,
     uint64_t *outmid, uint64_t *outcn, ec_error_t *pe_result)
 {
@@ -2735,7 +2732,7 @@ BOOL exmdb_server::write_message(const char *dir, cpid_t cpid,
 		return TRUE;	
 	}
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	if (NULL != pmid) {
 		uint64_t parent_fid = 0;
 		if (!common_util_get_message_parent_folder(pdb->psqlite,
@@ -2830,7 +2827,7 @@ BOOL exmdb_server::write_message(const char *dir, cpid_t cpid,
  * @username:   Used for adjusting public store readstates
  */
 BOOL exmdb_server::read_message(const char *dir, const char *username,
-    cpid_t cpid, uint64_t message_id, MESSAGE_CONTENT **ppmsgctnt) try
+    cpid_t cpid, eid_t message_id, MESSAGE_CONTENT **ppmsgctnt) try
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -2838,7 +2835,7 @@ BOOL exmdb_server::read_message(const char *dir, const char *username,
 	if (!exmdb_server::is_private())
 		exmdb_server::set_public_username(username);
 	auto cl_0 = HX::make_scope_exit([]() STATIC_IN_CXX23 { exmdb_server::set_public_username(nullptr); });
-	auto mid_val = eid_t(message_id).gcv();
+	auto mid_val = message_id.gcv();
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::read);
 	if (!pdb->begin_optim())
 		return FALSE;

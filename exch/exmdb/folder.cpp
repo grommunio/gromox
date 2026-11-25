@@ -79,7 +79,7 @@ BOOL exmdb_server::get_folder_by_class(const char *dir, const char *str_class,
 
 /* private only */
 BOOL exmdb_server::set_folder_by_class(const char *dir,
-	uint64_t folder_id, const char *str_class, BOOL *pb_result)
+    eid_t folder_id, const char *str_class, BOOL *pb_result)
 {
 	char sql_string[1024];
 	
@@ -104,7 +104,7 @@ BOOL exmdb_server::set_folder_by_class(const char *dir,
 		return TRUE;
 	}
 	snprintf(sql_string, std::size(sql_string), "SELECT folder_id FROM folders WHERE"
-	          " folder_id=%llu", LLU{eid_t(folder_id).gcv()});
+	          " folder_id=%llu", LLU{folder_id.gcv()});
 	auto pstmt = pdb->prep(sql_string);
 	if (pstmt == nullptr)
 		return FALSE;
@@ -126,7 +126,7 @@ BOOL exmdb_server::set_folder_by_class(const char *dir,
 	if (pstmt == nullptr)
 		return FALSE;
 	sqlite3_bind_text(pstmt, 1, str_class, -1, SQLITE_STATIC);
-	sqlite3_bind_int64(pstmt, 2, eid_t(folder_id).gcv());
+	sqlite3_bind_int64(pstmt, 2, folder_id.gcv());
 	if (pstmt.step() != SQLITE_DONE || sql_transact.commit() != SQLITE_OK)
 		return FALSE;
 	*pb_result = TRUE;
@@ -197,7 +197,7 @@ BOOL exmdb_server::get_folder_class_table(
 }
 
 BOOL exmdb_server::is_folder_present(const char *dir,
-	uint64_t folder_id, BOOL *pb_exist)
+    eid_t folder_id, BOOL *pb_exist)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -206,11 +206,11 @@ BOOL exmdb_server::is_folder_present(const char *dir,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	return cu_is_folder_present(pdb->psqlite, eid_t(folder_id).gcv(), pb_exist);
+	return cu_is_folder_present(pdb->psqlite, folder_id.gcv(), pb_exist);
 }
 
 BOOL exmdb_server::is_folder_deleted(const char *dir,
-	uint64_t folder_id, BOOL *pb_del)
+    eid_t folder_id, BOOL *pb_del)
 {
 	char sql_string[256];
 	auto pdb = db_engine_get_db(dir);
@@ -222,7 +222,7 @@ BOOL exmdb_server::is_folder_deleted(const char *dir,
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	snprintf(sql_string, std::size(sql_string), "SELECT is_deleted "
 				"FROM folders WHERE folder_id=%llu",
-				LLU{eid_t(folder_id).gcv()});
+				LLU{folder_id.gcv()});
 	auto pstmt = pdb->prep(sql_string);
 	if (pstmt == nullptr)
 		return FALSE;
@@ -230,9 +230,8 @@ BOOL exmdb_server::is_folder_deleted(const char *dir,
 	return TRUE;
 }
 
-BOOL exmdb_server::get_folder_by_name(const char *dir,
-	uint64_t parent_id, const char *str_name,
-	uint64_t *pfolder_id)
+BOOL exmdb_server::get_folder_by_name(const char *dir, eid_t parent_id,
+    const char *str_name, uint64_t *pfolder_id)
 {
 	uint64_t fid_val = 0;
 	
@@ -244,7 +243,7 @@ BOOL exmdb_server::get_folder_by_name(const char *dir,
 		return false;
 	parent_id = cu_resolve_folder(pdb->psqlite, parent_id);
 	if (!common_util_get_folder_by_name(pdb->psqlite,
-	    eid_t(parent_id).gcv(), str_name, &fid_val))
+	    parent_id.gcv(), str_name, &fid_val))
 		return FALSE;
 	*pfolder_id = fid_val == 0 ? eid_t(0) :
 	              (fid_val & NFID_UPPER_PART) == 0 ?
@@ -274,15 +273,14 @@ BOOL exmdb_server::create_folder(const char *dir, cpid_t cpid,
 	TPROPVAL_ARRAY wset = *inputset, *pproperties = &wset;
 	BOOL b_result;
 	uint32_t type = 0, parent_type = 0;
-	uint64_t tmp_fid = 0, folder_id = 0;
+	eid_t tmp_fid{};
+	uint64_t folder_id = 0;
 	char sql_string[128];
 	PROBLEM_ARRAY tmp_problems;
 
 	/* Validation of input params */
 	auto folder_id_p = pproperties->get<const eid_t>(PidTagFolderId);
-	if (folder_id_p == nullptr) {
-		tmp_fid = 0;
-	} else {
+	if (folder_id_p != nullptr) {
 		tmp_fid = *folder_id_p;
 		common_util_remove_propvals(pproperties, PidTagFolderId);
 	}
@@ -353,7 +351,7 @@ BOOL exmdb_server::create_folder(const char *dir, cpid_t cpid,
 
 	if (0 != tmp_fid) {
 		/* FID collision check */
-		auto tmp_val = eid_t(tmp_fid).gcv();
+		auto tmp_val = tmp_fid.gcv();
 		snprintf(sql_string, std::size(sql_string), "SELECT folder_id FROM"
 		          " folders WHERE folder_id=%llu", LLU{tmp_val});
 		auto pstmt = pdb->prep(sql_string);
@@ -414,7 +412,7 @@ BOOL exmdb_server::create_folder(const char *dir, cpid_t cpid,
 			folder_id = max_eid;
 			cur_eid = max_eid + 1;
 		} else {
-			folder_id = eid_t(tmp_fid).gcv();
+			folder_id = tmp_fid.gcv();
 			cur_eid = max_eid;
 		}
 		max_eid += ALLOCATED_EID_RANGE;
@@ -445,7 +443,7 @@ BOOL exmdb_server::create_folder(const char *dir, cpid_t cpid,
 				return FALSE;
 			folder_id = max_eid;
 		} else {
-			folder_id = eid_t(tmp_fid).gcv();
+			folder_id = tmp_fid.gcv();
 		}
 		pstmt = pdb->prep("INSERT INTO folders (folder_id,"
 		        " parent_id, change_number, is_search, cur_eid, "
@@ -508,7 +506,7 @@ BOOL exmdb_server::create_folder_v1(const char *dir, cpid_t cpid,
 	return ret;
 }
 
-BOOL exmdb_server::get_folder_all_proptags(const char *dir, uint64_t folder_id,
+BOOL exmdb_server::get_folder_all_proptags(const char *dir, eid_t folder_id,
     PROPTAG_ARRAY *pproptags) try
 {
 	std::vector<proptag_t> tags;
@@ -521,7 +519,7 @@ BOOL exmdb_server::get_folder_all_proptags(const char *dir, uint64_t folder_id,
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	if (!cu_get_proptags(MAPI_FOLDER,
-	    eid_t(folder_id).gcv(), pdb->psqlite, tags))
+	    folder_id.gcv(), pdb->psqlite, tags))
 		return FALSE;
 	if (sql_transact.commit() != SQLITE_OK)
 		/* ignore failure to close readonly transactions */;
@@ -540,7 +538,7 @@ BOOL exmdb_server::get_folder_all_proptags(const char *dir, uint64_t folder_id,
 }
 
 BOOL exmdb_server::get_folder_properties(const char *dir, cpid_t cpid,
-    uint64_t folder_id, proptag_cspan pproptags, TPROPVAL_ARRAY *ppropvals)
+    eid_t folder_id, proptag_cspan pproptags, TPROPVAL_ARRAY *ppropvals)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -549,13 +547,13 @@ BOOL exmdb_server::get_folder_properties(const char *dir, cpid_t cpid,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	return cu_get_properties(MAPI_FOLDER, eid_t(folder_id).gcv(),
+	return cu_get_properties(MAPI_FOLDER, folder_id.gcv(),
 	       cpid, *pdb, pproptags, ppropvals);
 }
 
 /* no PROPERTY_PROBLEM for PidTagChangeNumber and PR_CHANGE_KEY */
 BOOL exmdb_server::set_folder_properties(const char *dir, cpid_t cpid,
-    uint64_t folder_id, const TPROPVAL_ARRAY *pproperties,
+    eid_t folder_id, const TPROPVAL_ARRAY *pproperties,
     PROBLEM_ARRAY *pproblems)
 {
 	auto pdb = db_engine_get_db(dir);
@@ -565,7 +563,7 @@ BOOL exmdb_server::set_folder_properties(const char *dir, cpid_t cpid,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	if (exmdb_server::is_private() && fid_val == PRIVATE_FID_ROOT) {
 		for (unsigned int i = 0; i < pproperties->count; ++i) {
 			if (pproperties->ppropval[i].proptag != PR_ADDITIONAL_REN_ENTRYIDS &&
@@ -594,7 +592,7 @@ BOOL exmdb_server::set_folder_properties(const char *dir, cpid_t cpid,
 }
 
 BOOL exmdb_server::remove_folder_properties(const char *dir,
-    uint64_t folder_id, proptag_cspan pproptags)
+    eid_t folder_id, proptag_cspan pproptags)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -603,7 +601,7 @@ BOOL exmdb_server::remove_folder_properties(const char *dir,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	if (!cu_remove_properties(MAPI_FOLDER,
 	    fid_val, pdb->psqlite, pproptags))
 		return FALSE;
@@ -881,7 +879,7 @@ static bool folder_empty_folder(db_conn &db, cpid_t cpid,
  * folder itself without modifying SF contents.
  */
 BOOL exmdb_server::delete_folder(const char *dir, cpid_t cpid,
-	uint64_t folder_id, BOOL b_hard, BOOL *pb_result)
+    eid_t folder_id, BOOL b_hard, BOOL *pb_result)
 {
 	char sql_string[256];
 	
@@ -892,8 +890,8 @@ BOOL exmdb_server::delete_folder(const char *dir, cpid_t cpid,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	BOOL b_search = false;
-	auto fid_val = eid_t(folder_id).gcv();
+	BOOL b_search = FALSE;
+	auto fid_val  = folder_id.gcv();
 	if (fid_val < CUSTOM_EID_BEGIN) {
 		*pb_result = FALSE;
 		return TRUE;
@@ -1056,7 +1054,7 @@ BOOL exmdb_server::delete_folder(const char *dir, cpid_t cpid,
  * messages.
  */
 BOOL exmdb_server::empty_folder(const char *dir, cpid_t cpid,
-    const char *username, uint64_t folder_id, unsigned int flags,
+    const char *username, eid_t folder_id, unsigned int flags,
     BOOL *pb_partial)
 {
 	char sql_string[256];
@@ -1068,7 +1066,7 @@ BOOL exmdb_server::empty_folder(const char *dir, cpid_t cpid,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	uint32_t message_count = 0, folder_count = 0;
 	uint64_t normal_size = 0, fai_size = 0;
 
@@ -1125,7 +1123,7 @@ BOOL exmdb_server::empty_folder(const char *dir, cpid_t cpid,
  * and set *pb_included accordingly.
  */
 BOOL exmdb_server::is_descendant_folder(const char *dir,
-    uint64_t parent_fid, uint64_t child_fid, BOOL *b_status)
+    eid_t parent_fid, eid_t child_fid, BOOL *b_status)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -1135,8 +1133,8 @@ BOOL exmdb_server::is_descendant_folder(const char *dir,
 		return false;
 	parent_fid = cu_resolve_folder(pdb->psqlite, parent_fid);
 	child_fid  = cu_resolve_folder(pdb->psqlite, child_fid);
-	return cu_is_descendant_folder(pdb->psqlite, eid_t(child_fid).gcv(),
-	       eid_t(parent_fid).gcv(), b_status) ? TRUE : false;
+	return cu_is_descendant_folder(pdb->psqlite, child_fid.gcv(),
+	       parent_fid.gcv(), b_status) ? TRUE : false;
 }
 
 /**
@@ -1574,8 +1572,8 @@ static bool folder_copy_folder_internal(db_conn &db,
  * operations.
  */
 BOOL exmdb_server::copy_folder_internal(const char *dir, cpid_t cpid,
-    BOOL b_guest, const char *username, uint64_t src_fid, BOOL b_normal,
-    BOOL b_fai, BOOL b_sub, uint64_t dst_fid, BOOL *pb_collid, BOOL *pb_partial)
+    BOOL b_guest, const char *username, eid_t src_fid, BOOL b_normal,
+    BOOL b_fai, BOOL b_sub, eid_t dst_fid, BOOL *pb_collid, BOOL *pb_partial)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -1585,8 +1583,8 @@ BOOL exmdb_server::copy_folder_internal(const char *dir, cpid_t cpid,
 		return false;
 	src_fid = cu_resolve_folder(pdb->psqlite, src_fid);
 	dst_fid = cu_resolve_folder(pdb->psqlite, dst_fid);
-	auto src_val = eid_t(src_fid).gcv();
-	auto dst_val = eid_t(dst_fid).gcv();
+	auto src_val = src_fid.gcv();
+	auto dst_val = dst_fid.gcv();
 	if (!cu_is_descendant_folder(pdb->psqlite, dst_fid,
 	    src_val, pb_collid))
 		return FALSE;
@@ -1640,7 +1638,7 @@ BOOL exmdb_server::copy_folder_internal(const char *dir, cpid_t cpid,
  * operations.
  */
 BOOL exmdb_server::movecopy_folder(const char *dir, cpid_t cpid, BOOL b_guest,
-    const char *username, uint64_t src_pid, uint64_t src_fid, uint64_t dst_fid,
+    const char *username, eid_t src_pid, eid_t src_fid, eid_t dst_fid,
     const char *str_new, BOOL b_copy, ec_error_t *errcode)
 {
 	auto pdb = db_engine_get_db(dir);
@@ -1656,9 +1654,9 @@ BOOL exmdb_server::movecopy_folder(const char *dir, cpid_t cpid, BOOL b_guest,
 	
 	src_fid = cu_resolve_folder(pdb->psqlite, src_fid);
 	dst_fid = cu_resolve_folder(pdb->psqlite, dst_fid);
-	auto src_val = eid_t(src_fid).gcv();
-	auto dst_val = eid_t(dst_fid).gcv();
-	auto parent_val = eid_t(src_pid).gcv();
+	auto src_val = src_fid.gcv();
+	auto dst_val = dst_fid.gcv();
+	auto parent_val = src_pid.gcv();
 	*errcode = ecError;
 	if (!b_copy && src_val < CUSTOM_EID_BEGIN) {
 		*errcode = ecAccessDenied;
@@ -1820,7 +1818,7 @@ BOOL exmdb_server::movecopy_folder(const char *dir, cpid_t cpid, BOOL b_guest,
 	return TRUE;
 }
 
-BOOL exmdb_server::get_search_criteria(const char *dir, uint64_t folder_id,
+BOOL exmdb_server::get_search_criteria(const char *dir, eid_t folder_id,
     uint32_t *psearch_status, RESTRICTION **pprestriction,
     EID_ARRAY *pfolder_ids)
 {
@@ -1835,7 +1833,7 @@ BOOL exmdb_server::get_search_criteria(const char *dir, uint64_t folder_id,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	snprintf(sql_string, std::size(sql_string), "SELECT is_search,"
 				" search_flags, search_criteria FROM "
 				"folders WHERE folder_id=%llu", LLU{fid_val});
@@ -1961,7 +1959,7 @@ static bool sf_criteria_unchanged(db_conn &db, uint64_t fid_val,
 }
 
 BOOL exmdb_server::set_search_criteria(const char *dir, cpid_t cpid,
-    uint64_t folder_id, uint32_t search_flags, const RESTRICTION *prestriction,
+    eid_t folder_id, uint32_t search_flags, const RESTRICTION *prestriction,
     std::span<const eid_t> pfolder_ids, BOOL *pb_result) try
 {
 	EXT_PULL ext_pull;
@@ -1979,7 +1977,7 @@ BOOL exmdb_server::set_search_criteria(const char *dir, cpid_t cpid,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	for (auto a_fid : pfolder_ids) {
 		auto fid_val1 = a_fid.gcv();
 		BOOL b_included = false;
@@ -2120,9 +2118,8 @@ BOOL exmdb_server::set_search_criteria(const char *dir, cpid_t cpid,
 /**
  * @username:   Identity for which to calculate permission bits
  */
-BOOL exmdb_server::get_folder_perm(const char *dir,
-	uint64_t folder_id, const char *username,
-	uint32_t *ppermission)
+BOOL exmdb_server::get_folder_perm(const char *dir, eid_t folder_id,
+    const char *username, uint32_t *ppermission)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -2132,10 +2129,10 @@ BOOL exmdb_server::get_folder_perm(const char *dir,
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	return cu_get_folder_permission(pdb->psqlite,
-	       eid_t(folder_id).gcv(), username, ppermission);
+	       folder_id.gcv(), username, ppermission);
 }
 
-BOOL exmdb_server::empty_folder_permission(const char *dir, uint64_t folder_id)
+BOOL exmdb_server::empty_folder_permission(const char *dir, eid_t folder_id)
 {
 	char sql_string[1024];
 	auto pdb = db_engine_get_db(dir);
@@ -2146,7 +2143,7 @@ BOOL exmdb_server::empty_folder_permission(const char *dir, uint64_t folder_id)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	snprintf(sql_string, 1024, "DELETE FROM permissions WHERE"
-	         " folder_id=%llu", LLU{eid_t(folder_id).gcv()});
+	         " folder_id=%llu", LLU{folder_id.gcv()});
 	if (pdb->exec(sql_string) != SQLITE_OK)
 		return false;
 	return sql_transact.commit() == SQLITE_OK ? TRUE : false;
@@ -2325,7 +2322,7 @@ static bool ufp_remove(const TPROPVAL_ARRAY &propvals, db_conn &db,
  *
  * [After updating the database, update the table too!]
  */
-BOOL exmdb_server::update_folder_permission(const char *dir, uint64_t folder_id,
+BOOL exmdb_server::update_folder_permission(const char *dir, eid_t folder_id,
     BOOL unused_and_ignored, uint16_t count, const PERMISSION_DATA *prow)
 {
 	auto pdb = db_engine_get_db(dir);
@@ -2335,7 +2332,7 @@ BOOL exmdb_server::update_folder_permission(const char *dir, uint64_t folder_id,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	xstmt pstmt;
 	for (unsigned int i = 0; i < count; ++i) {
 		bool ret = true;
@@ -2357,7 +2354,7 @@ BOOL exmdb_server::update_folder_permission(const char *dir, uint64_t folder_id,
 	return sql_transact.commit() == SQLITE_OK ? TRUE : false;
 }
 
-BOOL exmdb_server::empty_folder_rule(const char *dir, uint64_t folder_id)
+BOOL exmdb_server::empty_folder_rule(const char *dir, eid_t folder_id)
 {
 	char sql_string[1024];
 	auto pdb = db_engine_get_db(dir);
@@ -2368,14 +2365,14 @@ BOOL exmdb_server::empty_folder_rule(const char *dir, uint64_t folder_id)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	snprintf(sql_string, 1024, "DELETE FROM rules WHERE "
-	         "folder_id=%llu", LLU{eid_t(folder_id).gcv()});
+	         "folder_id=%llu", LLU{folder_id.gcv()});
 	if (pdb->exec(sql_string) != SQLITE_OK)
 		return false;
 	return sql_transact.commit() == SQLITE_OK ? TRUE : false;
 }
 
 /* after updating the database, update the table too! */
-BOOL exmdb_server::update_folder_rule(const char *dir, uint64_t folder_id,
+BOOL exmdb_server::update_folder_rule(const char *dir, eid_t folder_id,
     uint16_t count, const RULE_DATA *prow, BOOL *pb_exceed) try
 {
 	EXT_PUSH ext_push;
@@ -2391,7 +2388,7 @@ BOOL exmdb_server::update_folder_rule(const char *dir, uint64_t folder_id,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	snprintf(sql_string, std::size(sql_string), "SELECT count(*) "
 	          "FROM rules WHERE folder_id=%llu", LLU{fid_val});
 	auto pstmt = pdb->prep(sql_string);
@@ -2632,7 +2629,7 @@ BOOL exmdb_server::update_folder_rule(const char *dir, uint64_t folder_id,
  * Function only usable for public stores.
  */
 BOOL exmdb_server::get_public_folder_unread_count(const char *dir,
-    const char *username, uint64_t folder_id, uint32_t *pcount) try
+    const char *username, eid_t folder_id, uint32_t *pcount) try
 {
 	if (exmdb_server::is_private())
 		return FALSE;
@@ -2652,7 +2649,7 @@ BOOL exmdb_server::get_public_folder_unread_count(const char *dir,
 		return false;
 	exmdb_server::set_public_username(username);
 	auto cl_0 = HX::make_scope_exit([&]() { exmdb_server::set_public_username(nullptr); });
-	*pcount = cu_folder_counts(pdb->psqlite, eid_t(folder_id).gcv()).second;
+	*pcount = cu_folder_counts(pdb->psqlite, folder_id.gcv()).second;
 	return TRUE;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);

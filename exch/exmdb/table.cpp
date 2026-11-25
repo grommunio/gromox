@@ -194,9 +194,8 @@ static bool table_load_hierarchy(const db_conn &db,
 /**
  * @username:   Used for retrieving public store readstates
  */
-BOOL exmdb_server::sum_hierarchy(const char *dir,
-	uint64_t folder_id, const char *username,
-	BOOL b_depth, uint32_t *pcount)
+BOOL exmdb_server::sum_hierarchy(const char *dir, eid_t folder_id,
+    const char *username, BOOL b_depth, uint32_t *pcount)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -205,7 +204,7 @@ BOOL exmdb_server::sum_hierarchy(const char *dir,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	*pcount = table_sum_hierarchy(pdb->psqlite,
 					fid_val, username, b_depth);
 	return TRUE;
@@ -214,7 +213,7 @@ BOOL exmdb_server::sum_hierarchy(const char *dir,
 /**
  * @username:   Used for retrieving public store readstates
  */
-BOOL exmdb_server::load_hierarchy_table(const char *dir, uint64_t folder_id,
+BOOL exmdb_server::load_hierarchy_table(const char *dir, eid_t folder_id,
     const char *username, uint8_t table_flags, const RESTRICTION *prestriction,
     uint32_t *ptable_id, uint32_t *prow_count) try
 {
@@ -227,7 +226,7 @@ BOOL exmdb_server::load_hierarchy_table(const char *dir, uint64_t folder_id,
 		exmdb_server::set_public_username(username);
 	auto cl_0 = HX::make_scope_exit([]() STATIC_IN_CXX23 { exmdb_server::set_public_username(nullptr); });
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	auto table_id = pdb->next_table_id();
 	auto table_transact = gx_sql_begin(pdb->m_sqlite_eph, txn_mode::write);
 	if (!table_transact)
@@ -292,7 +291,7 @@ BOOL exmdb_server::load_hierarchy_table(const char *dir, uint64_t folder_id,
 	return false;
 }
 
-BOOL exmdb_server::sum_content(const char *dir, uint64_t folder_id,
+BOOL exmdb_server::sum_content(const char *dir, eid_t folder_id,
 	BOOL b_fai, BOOL b_deleted, uint32_t *pcount)
 {
 	char sql_string[256];
@@ -304,7 +303,7 @@ BOOL exmdb_server::sum_content(const char *dir, uint64_t folder_id,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	snprintf(sql_string, std::size(sql_string), "SELECT count(*)"
 	         " FROM messages WHERE parent_fid=%llu AND "
 	         "(is_associated=%u AND is_deleted=%u)",
@@ -1248,9 +1247,9 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
  * is available (e.g. folder was deleted while table object is still open).
  */
 BOOL exmdb_server::load_content_table(const char *dir, cpid_t cpid,
-	uint64_t folder_id, const char *username, uint8_t table_flags,
-	const RESTRICTION *prestriction, const SORTORDER_SET *psorts,
-	uint32_t *ptable_id, uint32_t *prow_count)
+    eid_t folder_id, const char *username, uint8_t table_flags,
+    const RESTRICTION *prestriction, const SORTORDER_SET *psorts,
+    uint32_t *ptable_id, uint32_t *prow_count)
 {
 	if (psorts != nullptr)
 		/*
@@ -1269,7 +1268,7 @@ BOOL exmdb_server::load_content_table(const char *dir, cpid_t cpid,
 		return false;
 	*ptable_id = 0;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	return table_load_content_table(*pdb, dbase, cpid, fid_val, username,
 	       table_flags, prestriction, psorts, ptable_id, prow_count);
 }
@@ -1359,7 +1358,7 @@ static BOOL table_load_permissions(sqlite3 *psqlite,
 	return TRUE;
 }
 
-BOOL exmdb_server::load_permission_table(const char *dir, uint64_t folder_id,
+BOOL exmdb_server::load_permission_table(const char *dir, eid_t folder_id,
     uint32_t table_flags, uint32_t *ptable_id, uint32_t *prow_count) try
 {
 	char sql_string[256];
@@ -1371,7 +1370,7 @@ BOOL exmdb_server::load_permission_table(const char *dir, uint64_t folder_id,
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val  = folder_id.gcv();
 	auto table_id = pdb->next_table_id();
 	auto table_transact = gx_sql_begin(pdb->m_sqlite_eph, txn_mode::write);
 	if (!table_transact)
@@ -1531,7 +1530,7 @@ static BOOL table_load_rules(sqlite3 *psqlite, uint64_t folder_id,
 	return TRUE;
 }
 
-BOOL exmdb_server::load_rule_table(const char *dir, uint64_t folder_id,
+BOOL exmdb_server::load_rule_table(const char *dir, eid_t folder_id,
     uint8_t table_flags, const RESTRICTION *prestriction, uint32_t *ptable_id,
     uint32_t *prow_count) try
 {
@@ -1541,7 +1540,7 @@ BOOL exmdb_server::load_rule_table(const char *dir, uint64_t folder_id,
 	if (!pdb)
 		return FALSE;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val  = folder_id.gcv();
 	auto table_id = pdb->next_table_id();
 	auto table_transact = gx_sql_begin(pdb->m_sqlite_eph, txn_mode::write);
 	if (!table_transact)

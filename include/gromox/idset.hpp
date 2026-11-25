@@ -12,7 +12,7 @@ namespace gromox {
 
 using REPLICA_MAPPING = BOOL (*)(BOOL, void *, uint16_t *, GUID *);
 using REPLIST_ENUM = void (*)(void *, uint16_t);
-using REPLICA_ENUM = void (*)(void *, uint64_t);
+using REPLICA_ENUM = void (*)(void *, eid_t);
 
 struct GX_EXPORT repl_node {
 	repl_node() = default;

@@ -48,12 +48,12 @@ static ec_error_t copy_eids(std::span<const eid_t> in, EID_ARRAY &out)
 	return ecSuccess;
 }
 
-static void ics_enum_content_idset(void *vparam, uint64_t message_id) try
+static void ics_enum_content_idset(void *vparam, eid_t message_id) try
 {
 	auto pparam = static_cast<ENUM_PARAM *>(vparam);
 	if (!pparam->b_result)
 		return;
-	uint64_t mid_val = eid_t(message_id).gcv();
+	auto mid_val = message_id.gcv();
 	sqlite3_reset(pparam->stm_exist);
 	sqlite3_bind_int64(pparam->stm_exist, 1, mid_val);
 	auto ret = pparam->stm_exist.step();
@@ -92,7 +92,7 @@ static ec_error_t delete_impossible_mids(const idset &given,
 		auto p2 = static_cast<p1data *>(param1);
 		if (p2->error != ecSuccess)
 			return;
-		const_cast<idset *>(p2->given)->enum_repl(replid, p2, [](void *param2, uint64_t msgid) STATIC_IN_CXX23 {
+		const_cast<idset *>(p2->given)->enum_repl(replid, p2, [](void *param2, eid_t msgid) STATIC_IN_CXX23 {
 			auto p3 = static_cast<p1data *>(param2);
 			if (p3->error != ecSuccess)
 				return;
@@ -123,7 +123,7 @@ static bool eas_time_search(const RESTRICTION *r)
  *                (else: no specific order; MS-OXCFXICS §3.2.5.9.1.1)
  */
 BOOL exmdb_server::get_content_sync(const char *dir,
-    uint64_t folder_id, const char *username, const idset *pgiven,
+    eid_t folder_id, const char *username, const idset *pgiven,
     const idset *pseen, const idset *pseen_fai, const idset *pread,
     cpid_t cpid, const RESTRICTION *prestriction, BOOL b_ordered,
 	uint32_t *pfai_count, uint64_t *pfai_total, uint32_t *pnormal_count,
@@ -175,7 +175,7 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 	if (!pdb)
 		return FALSE;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	/* No teardown guard needed for this begin_optim, as ~db_conn drops it too */
 	if (!pdb->begin_optim())
 		return FALSE;
@@ -600,13 +600,13 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 	return TRUE;
 }
 
-static void ics_enum_hierarchy_idset(void *vparam, uint64_t folder_id) try
+static void ics_enum_hierarchy_idset(void *vparam, eid_t folder_id) try
 {
 	auto pparam = static_cast<ENUM_PARAM *>(vparam);
 	if (!pparam->b_result)
 		return;
-	auto replid  = eid_t(folder_id).replid();
-	auto fid_val = eid_t(folder_id).gcv();
+	auto replid  = folder_id.replid();
+	auto fid_val = folder_id.gcv();
 	if (replid != 1)
 		fid_val |= ((uint64_t)replid) << 48;
 	sqlite3_reset(pparam->stm_exist);
@@ -686,7 +686,7 @@ static BOOL ics_load_folder_changes(sqlite3 *psqlite, uint64_t folder_id,
  * @username:   Passed through to ics_load_folder_changes(), see there
  */
 BOOL exmdb_server::get_hierarchy_sync(const char *dir,
-    uint64_t folder_id, const char *username, const idset *pgiven,
+    eid_t folder_id, const char *username, const idset *pgiven,
     const idset *pseen, FOLDER_CHANGES *pfldchgs, uint64_t *plast_cn,
     EID_ARRAY *pgiven_fids, EID_ARRAY *pdeleted_fids) try
 {
@@ -708,7 +708,7 @@ BOOL exmdb_server::get_hierarchy_sync(const char *dir,
 	if (!pdb)
 		return FALSE;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	auto sql_transact2 = gx_sql_begin(pdb->psqlite, txn_mode::read);
 	if (!sql_transact2)
 		return false;

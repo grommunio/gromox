@@ -363,7 +363,7 @@ static bool folder_purge_softdel(db_conn &db, cpid_t cpid,
  * @age:	soft-deleted items older than this age
  */
 BOOL exmdb_server::purge_softdelete(const char *dir, const char *username,
-    uint64_t folder_id, uint32_t del_flags, mapitime_t cutoff,
+    eid_t folder_id, uint32_t del_flags, mapitime_t cutoff,
     uint32_t *cnt_folders, uint32_t *cnt_messages,
     uint64_t *sz_normal, uint64_t *sz_fai)
 {
@@ -373,7 +373,7 @@ BOOL exmdb_server::purge_softdelete(const char *dir, const char *username,
 	if (!db)
 		return false;
 	folder_id = cu_resolve_folder(db->psqlite, folder_id);
-	auto fid_val = eid_t(folder_id).gcv();
+	auto fid_val = folder_id.gcv();
 	auto xact = gx_sql_begin(db->psqlite, txn_mode::write);
 	if (!xact)
 		return false;
