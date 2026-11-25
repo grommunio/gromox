@@ -4846,15 +4846,15 @@ ec_error_t zs_getsearchcriteria(GUID hsession,
 	if (!exmdb_client->get_search_criteria(pstore->get_dir(),
 	    pfolder->folder_id, psearch_stat, pprestriction, &folder_ids))
 		return ecError;
-	pfolder_array->count = folder_ids.count;
-	if (0 == folder_ids.count) {
+	pfolder_array->count = folder_ids.size();
+	if (pfolder_array->count == 0) {
 		pfolder_array->pbin = NULL;
 		return ecSuccess;
 	}
-	pfolder_array->pbin = cu_alloc<BINARY>(folder_ids.count);
+	pfolder_array->pbin = cu_alloc<BINARY>(pfolder_array->count);
 	if (pfolder_array->pbin == nullptr)
 		return ecServerOOM;
-	for (size_t i = 0; i < folder_ids.count; ++i) {
+	for (size_t i = 0; i < folder_ids.size(); ++i) {
 		auto pbin = cu_fid_to_entryid(*pstore, folder_ids.pids[i]);
 		if (pbin == nullptr)
 			return ecError;

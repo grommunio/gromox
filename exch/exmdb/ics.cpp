@@ -536,8 +536,8 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 			int ret;
 			while ((ret = stm_select_rd.step()) == SQLITE_ROW) {
 				uint64_t mid_val = sqlite3_column_int64(stm_select_rd, 0);
-				if (punread_mids->count == count ||
-				    pread_mids->count == count)
+				if (punread_mids->size() == count ||
+				    pread_mids->size() == count)
 					/*
 					 * This thread is holding the DB. There can't really be a
 					 * discrepance between SELECT COUNT(*) and the subsequent
@@ -580,20 +580,20 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 	fprintf(lf, " rst=");
 	if (prestriction != nullptr)
 		fprintf(lf, "%s", prestriction->repr().c_str());
-	fprintf(lf, " Out: Msg+FAI=%u+%u upd[%u]={",
-		*pnormal_count, *pfai_count, pupdated_mids->count);
+	fprintf(lf, " Out: Msg+FAI=%u+%u upd[%zu]={",
+		*pnormal_count, *pfai_count, pupdated_mids->size());
 	for (unsigned long long mid : *pupdated_mids)
 		fprintf(lf, "%llxh,", mid);
-	fprintf(lf, "}\nchg[%u]={", pchg_mids->count);
+	fprintf(lf, "}\nchg[%zu]={", pchg_mids->size());
 	for (unsigned long long mid : *pchg_mids)
 		fprintf(lf, "%llxh,", mid);
-	fprintf(lf, "}\ngiven[%u]={", pgiven_mids->count);
+	fprintf(lf, "}\ngiven[%zu]={", pgiven_mids->size());
 	for (unsigned long long mid : *pgiven_mids)
 		fprintf(lf, "%llxh,", mid);
-	fprintf(lf, "}\ndel[%u]={", pdeleted_mids->count);
+	fprintf(lf, "}\ndel[%zu]={", pdeleted_mids->size());
 	for (unsigned long long mid : *pdeleted_mids)
 		fprintf(lf, "%llxh,", mid);
-	fprintf(lf, "}\nnolonger[%u]={", pnolonger_mids->count);
+	fprintf(lf, "}\nnolonger[%zu]={", pnolonger_mids->size());
 	for (unsigned long long mid : *pnolonger_mids)
 		fprintf(lf, "%llxh,", mid);
 	fprintf(lf, "}\nlastcn=%llxh\n", LLU{*plast_cn});
@@ -839,14 +839,14 @@ BOOL exmdb_server::get_hierarchy_sync(const char *dir,
 			return FALSE;	
 
 	pdeleted_fids->count = enum_param.pdeleted_eids.size();
-	pdeleted_fids->pids = cu_alloc<eid_t>(pdeleted_fids->count);
+	pdeleted_fids->pids = cu_alloc<eid_t>(pdeleted_fids->size());
 	if (NULL == pdeleted_fids->pids) {
 		pdeleted_fids->count = 0;
 		return FALSE;
 	}
-	if (pdeleted_fids->count > 0)
+	if (pdeleted_fids->size() > 0)
 		memcpy(pdeleted_fids->pids, enum_param.pdeleted_eids.data(),
-			sizeof(uint64_t) * pdeleted_fids->count);
+			sizeof(uint64_t) * pdeleted_fids->size());
 	} /* section 5 */
 
 	if (g_exmdb_ics_log_file.empty())

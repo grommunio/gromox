@@ -396,7 +396,7 @@ static BOOL icsdownctx_object_make_hierarchy(icsdownctx_object *pctx)
 	}
 	icsdownctx_object_adjust_fldchgs(&fldchgs, pctx->pproptags,
 		!(pctx->sync_flags & SYNC_ONLY_SPECIFIED_PROPS));
-	if ((pctx->sync_flags & SYNC_NO_DELETIONS) || deleted_folders.count == 0) {
+	if ((pctx->sync_flags & SYNC_NO_DELETIONS) || deleted_folders.empty()) {
 		pproplist_deletions = NULL;
 	} else {
 		idset xset(idset::type::id_loose);

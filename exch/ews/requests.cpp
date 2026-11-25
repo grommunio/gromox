@@ -4287,7 +4287,7 @@ void process(mSyncFolderHierarchyRequest &&request, XMLElement *response, const 
 
 	mSyncFolderHierarchyResponseMessage& msg = data.ResponseMessages.emplace_back();
 	auto& msgChanges = msg.Changes.emplace();
-	msgChanges.reserve(changes.count + deleted_fids.count);
+	msgChanges.reserve(changes.size() + deleted_fids.size());
 	for (const auto &folderProps : changes) {
 		auto folderId = folderProps.get<uint64_t>(PidTagFolderId);
 		if (!folderId)
@@ -4372,23 +4372,24 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
 
 	try {
 		mSyncFolderItemsResponseMessage msg;
-		msg.Changes.reserve(std::min(chg_mids.count + deleted_mids.count + read_mids.count + unread_mids.count, maxItems));
-		deleted_mids.count = std::min(deleted_mids.count, maxItems);
-		maxItems -= deleted_mids.count;
+		msg.Changes.reserve(std::min(chg_mids.size() + deleted_mids.size() +
+			read_mids.size() + unread_mids.size(), static_cast<size_t>(maxItems)));
+		deleted_mids.count = std::min(deleted_mids.size(), static_cast<size_t>(maxItems));
+		maxItems -= deleted_mids.size();
 		for (auto mid : deleted_mids) {
 			msg.Changes.emplace_back(tSyncFolderItemsDelete(templId.messageId(mid).serialize()));
 			syncState.given.remove(mid);
 		}
-		clipped = clipped || nolonger_mids.count > maxItems;
-		nolonger_mids.count = std::min(nolonger_mids.count, maxItems);
-		maxItems -= nolonger_mids.count;
+		clipped = clipped || nolonger_mids.size() > maxItems;
+		nolonger_mids.count = std::min(nolonger_mids.size(), static_cast<size_t>(maxItems));
+		maxItems -= nolonger_mids.size();
 		for (auto mid : nolonger_mids) {
 			msg.Changes.emplace_back(tSyncFolderItemsDelete(templId.messageId(mid).serialize()));
 			syncState.given.remove(mid);
 		}
-		clipped = clipped || chg_mids.count > maxItems;
-		chg_mids.count = std::min(chg_mids.count, maxItems);
-		maxItems -= chg_mids.count;
+		clipped = clipped || chg_mids.size() > maxItems;
+		chg_mids.count = std::min(chg_mids.size(), static_cast<size_t>(maxItems));
+		maxItems -= chg_mids.size();
 		for (auto mid : chg_mids) {
 			auto changeNum = ctx.getItemProp<const uint64_t>(dir, mid, PidTagChangeNumber);
 			if (!changeNum)
@@ -4406,16 +4407,16 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
 				throw DispatchError(E3065);
 		}
 		uint32_t readSynced = syncState.readOffset;
-		uint32_t skip = std::min(syncState.readOffset, read_mids.count);
-		read_mids.count = std::min(read_mids.count - skip, maxItems) + skip;
-		maxItems -= read_mids.count - skip;
-		clipped = clipped || read_mids.count - skip > maxItems;
+		uint32_t skip = std::min(static_cast<size_t>(syncState.readOffset), std::min(read_mids.size(), static_cast<size_t>(UINT32_MAX)));
+		read_mids.count = std::min(read_mids.size() - skip, static_cast<size_t>(maxItems)) + skip;
+		maxItems -= read_mids.size() - skip;
+		clipped = clipped || read_mids.size() - skip > maxItems;
 		for (auto mid : read_mids)
 			msg.Changes.emplace_back(tSyncFolderItemsReadFlag{{}, tItemId(templId.messageId(mid).serialize()), true});
-		readSynced += read_mids.count - skip;
-		skip = std::min(unread_mids.count, syncState.readOffset - read_mids.count + skip);
-		unread_mids.count = std::min(unread_mids.count - skip, maxItems) + skip;
-		clipped = clipped || unread_mids.count - skip > maxItems;
+		readSynced += read_mids.size() - skip;
+		skip = std::min(unread_mids.size(), syncState.readOffset - read_mids.size() + skip);
+		unread_mids.count = std::min(unread_mids.size() - skip, static_cast<size_t>(maxItems)) + skip;
+		clipped = clipped || unread_mids.size() - skip > maxItems;
 		for (auto mid : unread_mids)
 			msg.Changes.emplace_back(tSyncFolderItemsReadFlag{{}, tItemId(templId.messageId(mid).serialize()), false});
 		if (!clipped) {
@@ -4432,7 +4433,7 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
 				throw DispatchError(E3448);
 			syncState.readOffset = 0;
 		} else {
-			syncState.readOffset = readSynced + unread_mids.count - skip;
+			syncState.readOffset = readSynced + unread_mids.size() - skip;
 		}
 		msg.SyncState = syncState.serialize();
 		msg.IncludesLastItemInRange = !clipped;

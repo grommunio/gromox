@@ -1874,7 +1874,7 @@ BOOL exmdb_server::get_search_criteria(const char *dir, eid_t folder_id,
 
 	if (pfolder_ids != nullptr) {
 		pfolder_ids->count = src_fo.size();
-		pfolder_ids->pids = cu_alloc<eid_t>(src_fo.size());
+		pfolder_ids->pids = cu_alloc<eid_t>(pfolder_ids->count);
 		if (pfolder_ids->pids == nullptr)
 			return false;
 		for (size_t i = 0; i < pfolder_ids->count; ++i)

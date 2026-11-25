@@ -78,8 +78,8 @@ ec_error_t icsdownctx_object::make_content(const BINARY &pstate_bin,
 	if (sync_flags & (SYNC_ASSOCIATED | SYNC_NORMAL)) {
 		pchg_eids.emplace(chg_messages.cbegin(), chg_messages.cend());
 		pupdated_eids.emplace(updated_messages.cbegin(), updated_messages.cend());
-		*pmsg_count = chg_messages.count;
-		if (chg_messages.count > 0)
+		*pmsg_count = std::min(pchg_eids->size(), static_cast<size_t>(UINT32_MAX));
+		if (*pmsg_count > 0)
 			*pb_changed = TRUE;
 	} else {
 		*pmsg_count = 0;
@@ -87,13 +87,13 @@ ec_error_t icsdownctx_object::make_content(const BINARY &pstate_bin,
 	if (!(sync_flags & SYNC_NO_DELETIONS)) {
 		pdeleted_eids.emplace(deleted_messages.cbegin(), deleted_messages.cend());
 		pnolonger_messages.emplace(nolonger_messages.cbegin(), nolonger_messages.cend());
-		if (deleted_messages.count > 0 || nolonger_messages.count > 0)
+		if (deleted_messages.size() > 0 || nolonger_messages.size() > 0)
 			*pb_changed = TRUE;
 	}
 	if (sync_flags & SYNC_READ_STATE) {
 		pread_messages.emplace(read_messages.cbegin(), read_messages.cend());
 		punread_messages.emplace(unread_messages.cbegin(), unread_messages.cend());
-		if (read_messages.count > 0 || unread_messages.count > 0)
+		if (pread_messages->size() > 0 || punread_messages->size() > 0)
 			*pb_changed = TRUE;
 	}
 	return ecSuccess;
@@ -126,7 +126,7 @@ ec_error_t icsdownctx_object::make_hierarchy(const BINARY &state,
 	pgiven_eids.emplace(given_folders.cbegin(), given_folders.cend());
 	if (!(sync_flags & SYNC_NO_DELETIONS)) {
 		pdeleted_eids.emplace(deleted_folders.cbegin(), deleted_folders.cend());
-		if (deleted_folders.count > 0)
+		if (pdeleted_eids->size() > 0)
 			*pb_changed = TRUE;
 	}
 	pchg_eids.emplace();
