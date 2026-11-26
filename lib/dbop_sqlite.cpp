@@ -29,10 +29,12 @@ struct tbl_init {
 /**
  * @command and {@tbl_name, @q_create, @q_move} are mutually exclusive,
  * one must be nullptr then the other must be a valid string.
+ * @nozero: @command frees pages without content that needs to be wiped
  */
 struct tblite_upgradefn {
 	unsigned int v;
 	const char *command, *tbl_name, *q_create, *q_move;
+	bool nozero;
 };
 
 }
@@ -103,6 +105,14 @@ static constexpr char tbl_fldprops_3[] =
 static constexpr char tbl_fldprops_move3[] =
 "INSERT INTO folder_properties SELECT folder_id, proptag, propval FROM u0";
 
+static constexpr char tbl_fldprops_35[] =
+"CREATE TABLE folder_properties ("
+"  folder_id INTEGER NOT NULL,"
+"  proptag INTEGER NOT NULL,"
+"  propval BLOB NOT NULL,"
+"  FOREIGN KEY (folder_id) REFERENCES folders (folder_id) ON DELETE CASCADE ON UPDATE CASCADE);"
+"CREATE UNIQUE INDEX folder_property_index3 ON folder_properties(folder_id, proptag);";
+
 static constexpr char tbl_perms_0[] =
 "CREATE TABLE permissions ("
 "  member_id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -163,13 +173,12 @@ static constexpr char tbl_msgprops_4[] =
 static constexpr char tbl_msgprops_move4[] =
 "INSERT INTO message_properties SELECT message_id, proptag, propval FROM u0";
 
-static constexpr char tbl_msgprops_27[] =
+static constexpr char tbl_msgprops_35[] =
 "CREATE TABLE message_properties ("
 "  message_id INTEGER NOT NULL,"
 "  proptag INTEGER NOT NULL,"
 "  propval BLOB NOT NULL,"
 "  FOREIGN KEY (message_id) REFERENCES messages (message_id) ON DELETE CASCADE ON UPDATE CASCADE);"
-"CREATE INDEX mid_properties_index4 ON message_properties(message_id);"
 "CREATE UNIQUE INDEX message_property_index4 ON message_properties(message_id, proptag);"
 "CREATE INDEX conv_id_index ON message_properties(propval) WHERE proptag = 806551810;"; /* PR_CONVERSATION_ID */
 
@@ -210,6 +219,14 @@ static constexpr char tbl_rcptprops_5[] =
 static constexpr char tbl_rcptprops_move5[] =
 "INSERT INTO recipients_properties SELECT recipient_id, proptag, propval FROM u0";
 
+static constexpr char tbl_rcptprops_35[] =
+"CREATE TABLE recipients_properties ("
+"  recipient_id INTEGER NOT NULL,"
+"  proptag INTEGER NOT NULL,"
+"  propval BLOB NOT NULL,"
+"  FOREIGN KEY (recipient_id) REFERENCES recipients (recipient_id) ON DELETE CASCADE ON UPDATE CASCADE);"
+"CREATE UNIQUE INDEX recipient_property_index5 ON recipients_properties(recipient_id, proptag);";
+
 static constexpr char tbl_attach_0[] =
 "CREATE TABLE attachments ("
 "  attachment_id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -237,6 +254,14 @@ static constexpr char tbl_atxprops_6[] =
 
 static constexpr char tbl_atxprops_move6[] =
 "INSERT INTO attachment_properties SELECT attachment_id, proptag, propval FROM u0";
+
+static constexpr char tbl_atxprops_35[] =
+"CREATE TABLE attachment_properties ("
+"  attachment_id INTEGER NOT NULL,"
+"  proptag INTEGER NOT NULL,"
+"  propval BLOB NOT NULL,"
+"  FOREIGN KEY (attachment_id) REFERENCES attachments (attachment_id) ON DELETE CASCADE ON UPDATE CASCADE);"
+"CREATE UNIQUE INDEX attachment_property_index6 ON attachment_properties(attachment_id, proptag);";
 
 static constexpr char tbl_pvt_folders_0[] =
 "CREATE TABLE folders ("
@@ -388,6 +413,15 @@ static constexpr char tbl_pvt_searchresult_0[] =
 "CREATE INDEX mid_result_index ON search_result(message_id);"
 "CREATE UNIQUE INDEX search_message_index ON search_result(folder_id, message_id);";
 
+static constexpr char tbl_pvt_searchresult_35[] =
+"CREATE TABLE search_result ("
+"  folder_id INTEGER NOT NULL,"
+"  message_id INTEGER NOT NULL,"
+"  FOREIGN KEY (folder_id) REFERENCES folders (folder_id) ON DELETE CASCADE ON UPDATE CASCADE,"
+"  FOREIGN KEY (message_id) REFERENCES messages (message_id) ON DELETE CASCADE ON UPDATE CASCADE);"
+"CREATE INDEX mid_result_index ON search_result(message_id);"
+"CREATE UNIQUE INDEX search_message_index ON search_result(folder_id, message_id);";
+
 static constexpr char tbl_pvt_autoreply_ts_11[] =
 "CREATE TABLE `autoreply_ts` ("
 "	`peer` VARCHAR(320) PRIMARY KEY,"
@@ -483,6 +517,16 @@ static constexpr char tbl_dropsourcekeys_32[] =
 "DELETE FROM folder_properties WHERE proptag IN (0x65e00102,0x65e10102);" /* PR_SOURCE_KEY, PR_PARENT_SOURCE_KEY */
 "DELETE FROM message_properties WHERE proptag IN (0x65e00102,0x65e10102);";
 
+/* fid_permissions_index stays, copying an ACL reads members in its order. */
+static constexpr char tbl_dropprefixindex_35[] =
+"DROP INDEX IF EXISTS fid_properties_index3;"
+"DROP INDEX IF EXISTS mid_properties_index4;"
+"DROP INDEX IF EXISTS rid_properties_index5;"
+"DROP INDEX IF EXISTS attid_properties_index6;"
+"DROP INDEX IF EXISTS fid_result_index;"
+"DROP INDEX IF EXISTS mid_states_index;"
+"DROP INDEX IF EXISTS mid_readcn_index;";
+
 static constexpr char tbl_pub_folders_0[] =
 "CREATE TABLE folders ("
 "  folder_id INTEGER PRIMARY KEY,"
@@ -540,6 +584,13 @@ static constexpr char tbl_pub_readst_0[] =
 "CREATE INDEX mid_states_index ON read_states(message_id);"
 "CREATE UNIQUE INDEX state_username_index ON read_states(message_id, username);";
 
+static constexpr char tbl_pub_readst_35[] =
+"CREATE TABLE read_states ("
+"  message_id INTEGER NOT NULL,"
+"  username TEXT COLLATE NOCASE NOT NULL,"
+"  FOREIGN KEY (message_id) REFERENCES messages (message_id) ON DELETE CASCADE ON UPDATE CASCADE);"
+"CREATE UNIQUE INDEX state_username_index ON read_states(message_id, username);";
+
 static constexpr char tbl_pub_readcn_0[] =
 "CREATE TABLE read_cns ("
 "  message_id INTEGER NOT NULL,"
@@ -547,6 +598,14 @@ static constexpr char tbl_pub_readcn_0[] =
 "  read_cn INTEGER UNIQUE NOT NULL,"
 "  FOREIGN KEY (message_id) REFERENCES messages (message_id) ON DELETE CASCADE ON UPDATE CASCADE);"
 "CREATE INDEX mid_readcn_index ON read_cns(message_id);"
+"CREATE UNIQUE INDEX readcn_username_index ON read_cns(message_id, username);";
+
+static constexpr char tbl_pub_readcn_35[] =
+"CREATE TABLE read_cns ("
+"  message_id INTEGER NOT NULL,"
+"  username TEXT COLLATE NOCASE NOT NULL,"
+"  read_cn INTEGER UNIQUE NOT NULL,"
+"  FOREIGN KEY (message_id) REFERENCES messages (message_id) ON DELETE CASCADE ON UPDATE CASCADE);"
 "CREATE UNIQUE INDEX readcn_username_index ON read_cns(message_id, username);";
 
 static constexpr char tbl_pub_replmap_0[] =
@@ -581,21 +640,21 @@ static constexpr tbl_init tbl_pvt_init_top[] = {
 	{"allocated_eids", tbl_alloc_eids_0},
 	{"named_properties", tbl_namedprops_12},
 	{"store_properties", tbl_storeprops_2},
-	{"folder_properties", tbl_fldprops_3},
+	{"folder_properties", tbl_fldprops_35},
 	{"permissions", tbl_perms_24},
 	{"rules", tbl_rules_0},
-	{"message_properties", tbl_msgprops_27},
+	{"message_properties", tbl_msgprops_35},
 	{"message_changes", tbl_msgchgs_0},
 	{"recipients", tbl_rcpts_0},
-	{"recipients_properties", tbl_rcptprops_5},
+	{"recipients_properties", tbl_rcptprops_35},
 	{"replguidmap", tbl_replguidmap_14},
 	{"attachments", tbl_attach_0},
-	{"attachment_properties", tbl_atxprops_6},
+	{"attachment_properties", tbl_atxprops_35},
 	{"folders", tbl_pvt_folders_33},
 	{"messages", tbl_pvt_msgs_34},
 	{"receive_table", tbl_pvt_recvfld_0},
 	{"search_scopes", tbl_pvt_searchscopes_0},
-	{"search_result", tbl_pvt_searchresult_0},
+	{"search_result", tbl_pvt_searchresult_35},
 	{"autoreply_ts", tbl_pvt_autoreply_ts_11},
 	{"msgtime_index", tbl_msgtimeindex_30},
 	{"deferred_sends", tbl_deferredsends_31},
@@ -629,19 +688,19 @@ static constexpr tbl_init tbl_pub_init_top[] = {
 	{"allocated_eids", tbl_alloc_eids_0},
 	{"named_properties", tbl_namedprops_0},
 	{"store_properties", tbl_storeprops_2},
-	{"folder_properties", tbl_fldprops_3},
+	{"folder_properties", tbl_fldprops_35},
 	{"permissions", tbl_perms_24},
 	{"rules", tbl_rules_0},
-	{"message_properties", tbl_msgprops_27},
+	{"message_properties", tbl_msgprops_35},
 	{"message_changes", tbl_msgchgs_0},
 	{"recipients", tbl_rcpts_0},
-	{"recipients_properties", tbl_rcptprops_5},
+	{"recipients_properties", tbl_rcptprops_35},
 	{"attachments", tbl_attach_0},
-	{"attachment_properties", tbl_atxprops_6},
+	{"attachment_properties", tbl_atxprops_35},
 	{"folders", tbl_pub_folders_0},
 	{"messages", tbl_pub_msgs_26},
-	{"read_states", tbl_pub_readst_0},
-	{"read_cns", tbl_pub_readcn_0},
+	{"read_states", tbl_pub_readst_35},
+	{"read_cns", tbl_pub_readcn_35},
 	{"replguidmap", tbl_replguidmap_14},
 	{"msgtime_index", tbl_msgtimeindex_30},
 	TABLE_END,
@@ -843,6 +902,7 @@ static constexpr tblite_upgradefn tbl_pvt_upgrade_list[] = {
 	{32, tbl_dropsourcekeys_32},
 	{33, tbl_pvt_folderparentindex_33},
 	{34, tbl_pvt_msgindex_34},
+	{35, tbl_dropprefixindex_35, nullptr, nullptr, nullptr, true},
 	/* advance schema numbers in lockstep with public stores */
 	TABLE_END,
 };
@@ -869,6 +929,7 @@ static constexpr tblite_upgradefn tbl_pub_upgrade_list[] = {
 	{28, tbl_rebuildmsgtimeindex_28},
 	{30, tbl_msgtimemidindex_30},
 	{32, tbl_dropsourcekeys_32},
+	{35, tbl_dropprefixindex_35, nullptr, nullptr, nullptr, true},
 	/* advance schema numbers in lockstep with private stores */
 	TABLE_END,
 };
@@ -973,6 +1034,28 @@ static int dbop_sqlite_chcol(sqlite3 *db, const tblite_upgradefn *entry)
 	return 0;
 }
 
+/*
+ * SQLite builds with SECURE_DELETE zero every freed page and so send a
+ * dropped index through the WAL in its entirety. FAST leaves freelist pages
+ * as they are. The handle gets reused, hence the old mode is put back.
+ */
+static int dbop_sqlite_exec_nozero(sqlite3 *db, const char *command)
+{
+	bool zeroing = false;
+	{
+		auto stm = gx_sql_prep(db, "PRAGMA main.secure_delete");
+		zeroing = stm != nullptr && stm.step() == SQLITE_ROW &&
+		          stm.col_int64(0) == 1;
+	}
+	if (!zeroing ||
+	    gx_sql_exec(db, "PRAGMA main.secure_delete=FAST") != SQLITE_OK)
+		return gx_sql_exec(db, command);
+	auto ret = gx_sql_exec(db, command);
+	if (gx_sql_exec(db, "PRAGMA main.secure_delete=ON") != SQLITE_OK)
+		return SQLITE_ERROR;
+	return ret;
+}
+
 ssize_t dbop_sqlite_integcheck(sqlite3 *db, int loglevel)
 {
 	auto stm = gx_sql_prep(db, "PRAGMA integrity_check");
@@ -1038,7 +1121,9 @@ int dbop_sqlite_upgrade(sqlite3 *db, const char *filedesc,
 			return -EIO;
 		if (entry->command != nullptr && entry->tbl_name == nullptr &&
 		    entry->q_create == nullptr && entry->q_move == nullptr) {
-			auto ret = gx_sql_exec(db, entry->command);
+			auto ret = entry->nozero ?
+			           dbop_sqlite_exec_nozero(db, entry->command) :
+			           gx_sql_exec(db, entry->command);
 			if (ret != SQLITE_OK)
 				return -EIO;
 		} else if (entry->command == nullptr &&
