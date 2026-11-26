@@ -33,6 +33,12 @@ Check for a specific privilege bit on the user account. Possible values for
 \fBvideo\fP, \fBfiles\fP, \fBarchive\fP.
 .br
 Default: \fBsmtp\fP
+.TP
+\fBcanonicalize=\fP\fIyesno\fP
+Allow the use of altnames and different lower-/upper spellings for
+authentication.
+.br
+Default: \fIyes\fP
 .SH Configuration directives
 The usual config file location is /etc/gromox/pam.cfg.
 .TP

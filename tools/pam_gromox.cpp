@@ -72,9 +72,13 @@ PAM_EXTERN GX_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
 		return PAM_AUTH_ERR;
 
 	const char *service = nullptr, *username = nullptr;
-	for (int i = 0; i < argc; ++i)
+	bool canonicalize = true;
+	for (int i = 0; i < argc; ++i) {
 		if (strncmp(argv[i], "service=", 8) == 0)
 			service = argv[i] + 8;
+		else if (strncmp(argv[i], "canonicalize=", 13) == 0)
+			canonicalize = parse_bool(&argv[i][13]);
+	}
 	auto ret = pam_get_user(pamh, &username, nullptr);
 	if (ret != PAM_SUCCESS || username == nullptr)
 		return PAM_AUTH_ERR;
@@ -124,8 +128,11 @@ PAM_EXTERN GX_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags,
 	if (fptr_login == nullptr)
 		return PAM_AUTH_ERR;
 	sql_meta_result mres;
-	ret = fptr_login(username, authtok.get(), wantpriv, mres) ? PAM_SUCCESS : PAM_AUTH_ERR;
-	return ret;
+	if (!fptr_login(username, authtok.get(), wantpriv, mres))
+		return PAM_AUTH_ERR;
+	if (!canonicalize || mres.username == username)
+		return PAM_SUCCESS;
+	return pam_set_item(pamh, PAM_USER, mres.username.c_str());
 }
 
 PAM_EXTERN GX_EXPORT int pam_sm_setcred(pam_handle_t *pamh, int flags,
