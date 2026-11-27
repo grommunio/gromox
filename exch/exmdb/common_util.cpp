@@ -61,6 +61,14 @@ using namespace gromox;
 
 namespace {
 
+/**
+ * Computed values of one folder that more than one proptag is derived from.
+ * @counts: total/unread counts
+ */
+struct cu_folder_memo {
+	std::optional<std::pair<int32_t, int32_t>> counts;
+};
+
 class fhash {
 	public:
 	fhash(std::string_view);
@@ -1743,8 +1751,16 @@ static GP_RESULT gp_storeprop(proptag_t tag, TAGGED_PROPVAL &pv, sqlite3 *db)
 	return GP_ADV;
 }
 
+static const std::pair<int32_t, int32_t> &
+gp_folder_counts(sqlite3 *db, uint64_t id, cu_folder_memo &memo)
+{
+	if (!memo.counts.has_value())
+		memo.counts = cu_folder_counts(db, id);
+	return *memo.counts;
+}
+
 static GP_RESULT gp_folderprop(proptag_t tag, TAGGED_PROPVAL &pv,
-    sqlite3 *db, uint64_t id)
+    sqlite3 *db, uint64_t id, cu_folder_memo &memo)
 {
 	uint32_t *v = nullptr;
 	uint64_t *w = nullptr;
@@ -1833,9 +1849,9 @@ static GP_RESULT gp_folderprop(proptag_t tag, TAGGED_PROPVAL &pv,
 	}
 	switch (tag) {
 	case PR_FOLDER_FLAGS: *v = common_util_get_folder_flags(db, id); break;
-	case PR_CONTENT_COUNT: *v = cu_folder_counts(db, id).first; break;
+	case PR_CONTENT_COUNT: *v = gp_folder_counts(db, id, memo).first; break;
 	case PR_ASSOC_CONTENT_COUNT: *v = cu_folder_counts(db, id, TABLE_FLAG_ASSOCIATED).first; break;
-	case PR_CONTENT_UNREAD: *v = cu_folder_counts(db, id).second; break;
+	case PR_CONTENT_UNREAD: *v = gp_folder_counts(db, id, memo).second; break;
 	case PR_FOLDER_CHILD_COUNT: *v = common_util_calculate_childcount(id, db); break;
 	case PR_MESSAGE_SIZE: *v = std::min(common_util_get_folder_message_size(db, id, TRUE, TRUE), static_cast<uint64_t>(INT32_MAX)); break;
 	case PR_MESSAGE_SIZE_EXTENDED: *w = common_util_get_folder_message_size(db, id, TRUE, TRUE); break;
@@ -2036,7 +2052,8 @@ static GP_RESULT gp_atxprop(proptag_t tag, TAGGED_PROPVAL &pv,
 }
 
 static GP_RESULT gp_spectableprop(mapi_object_type table_type, proptag_t tag,
-    TAGGED_PROPVAL &pv, const db_conn &db_conn, uint64_t id, cpid_t cpid)
+    TAGGED_PROPVAL &pv, const db_conn &db_conn, uint64_t id, cpid_t cpid,
+    cu_folder_memo &memo)
 {
 	auto &db = db_conn.psqlite;
 	pv.proptag = tag;
@@ -2063,7 +2080,7 @@ static GP_RESULT gp_spectableprop(mapi_object_type table_type, proptag_t tag,
 	}
 	switch (table_type) {
 	case MAPI_STORE:    return gp_storeprop(tag, pv, db);
-	case MAPI_FOLDER:   return gp_folderprop(tag, pv, db, id);
+	case MAPI_FOLDER:   return gp_folderprop(tag, pv, db, id, memo);
 	case MAPI_MESSAGE:  return gp_msgprop(tag, pv, db_conn, id, cpid);
 	case MAPI_MAILUSER: return GP_UNHANDLED;
 	case MAPI_ATTACH:   return gp_atxprop(tag, pv, db, id);
@@ -2188,14 +2205,15 @@ static GP_RESULT gp_fallbackprop(mapi_object_type table_type, uint64_t objid,
  * @pv: caller-determined target slot where to write propval
  */
 static GP_RESULT cu_get_properties1(mapi_object_type table_type, uint64_t id,
-    cpid_t cpid, const db_conn &db, proptag_t tag, TAGGED_PROPVAL &pv)
+    cpid_t cpid, const db_conn &db, proptag_t tag, TAGGED_PROPVAL &pv,
+    cu_folder_memo &memo)
 {
 	if (PROP_TYPE(tag) == PT_OBJECT &&
 	    (table_type != MAPI_ATTACH || tag != PR_ATTACH_DATA_OBJ))
 		return GP_SKIP;
 
 	/* Computed property (if): generate value */
-	auto ret = gp_spectableprop(table_type, tag, pv, db, id, cpid);
+	auto ret = gp_spectableprop(table_type, tag, pv, db, id, cpid, memo);
 	if (ret != GP_UNHANDLED)
 		return ret;
 
@@ -2240,13 +2258,15 @@ static GP_RESULT cu_get_properties1(mapi_object_type table_type, uint64_t id,
 bool cu_get_properties(mapi_object_type table_type, uint64_t objid, cpid_t cpid,
     const db_conn &psqlite, proptag_cspan pproptags, TPROPVAL_ARRAY *ppropvals)
 {
+	cu_folder_memo memo;
 	ppropvals->count = 0;
 	ppropvals->ppropval = cu_alloc<TAGGED_PROPVAL>(pproptags.size());
 	if (ppropvals->ppropval == nullptr)
 		return FALSE;
 	for (size_t i = 0; i < pproptags.size(); ++i) {
 		auto ret = cu_get_properties1(table_type, objid, cpid, psqlite,
-		           pproptags[i], ppropvals->ppropval[ppropvals->count]);
+		           pproptags[i], ppropvals->ppropval[ppropvals->count],
+		           memo);
 		if (ret == GP_ADV)
 			++ppropvals->count;
 		else if (ret == GP_ERR)
