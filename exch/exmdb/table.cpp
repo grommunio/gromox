@@ -1823,6 +1823,7 @@ static bool query_hierarchy(db_conn &db, cpid_t cpid, uint32_t table_id,
 		mrow->ppropval = cu_alloc<TAGGED_PROPVAL>(pproptags.size());
 		if (mrow->ppropval == nullptr)
 			return FALSE;
+		cu_folder_memo memo;
 		for (const auto tag : pproptags) {
 			void *pvalue = nullptr;
 			if (tag == PR_DEPTH) {
@@ -1833,7 +1834,7 @@ static bool query_hierarchy(db_conn &db, cpid_t cpid, uint32_t table_id,
 				*v = sqlite3_column_int64(pstmt, 1);
 			} else {
 				if (!cu_get_property(MAPI_FOLDER, folder_id, cpid,
-				    db, tag, &pvalue))
+				    db, tag, &pvalue, &memo))
 					return FALSE;
 				if (pvalue == nullptr)
 					continue;
@@ -2310,6 +2311,7 @@ static bool match_tbl_hier(cpid_t cpid, uint32_t table_id, BOOL b_forward,
 		ppropvals->ppropval = cu_alloc<TAGGED_PROPVAL>(pproptags.size());
 		if (ppropvals->ppropval == nullptr)
 			return FALSE;
+		cu_folder_memo memo;
 		for (const auto tag : pproptags) {
 			void *pvalue;
 			if (tag == PR_DEPTH) {
@@ -2320,7 +2322,7 @@ static bool match_tbl_hier(cpid_t cpid, uint32_t table_id, BOOL b_forward,
 				*v = sqlite3_column_int64(pstmt, 2);
 			} else {
 				if (!cu_get_property(MAPI_FOLDER, folder_id, cpid,
-				    db, tag, &pvalue))
+				    db, tag, &pvalue, &memo))
 					return FALSE;
 				if (pvalue == nullptr)
 					continue;
@@ -2641,6 +2643,7 @@ static bool read_tblrow_hier(cpid_t cpid, uint32_t table_id,
 	ppropvals->ppropval = cu_alloc<TAGGED_PROPVAL>(pproptags.size());
 	if (ppropvals->ppropval == nullptr)
 		return FALSE;
+	cu_folder_memo memo;
 	for (const auto tag : pproptags) {
 		void *pvalue = nullptr;
 		if (tag == PR_DEPTH) {
@@ -2651,7 +2654,7 @@ static bool read_tblrow_hier(cpid_t cpid, uint32_t table_id,
 			*v = depth;
 		} else {
 			if (!cu_get_property(MAPI_FOLDER, folder_id, cpid,
-			    db, tag, &pvalue))
+			    db, tag, &pvalue, &memo))
 				return FALSE;
 			if (pvalue == nullptr)
 				continue;

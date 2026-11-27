@@ -1,9 +1,11 @@
 #pragma once
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <sqlite3.h>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 #include <vmime/message.hpp>
 #include <gromox/common_types.hpp>
@@ -44,6 +46,14 @@ struct db_conn;
 
 namespace exmdb {
 
+/**
+ * Computed values of one folder that more than one proptag is derived from.
+ * @counts: total/unread counts
+ */
+struct cu_folder_memo {
+	std::optional<std::pair<int32_t, int32_t>> counts;
+};
+
 extern ec_error_t (*ems_send_vmail)(vmime::shared_ptr<vmime::message>, const char *sender, const std::vector<std::string> &rcpts);
 extern const GUID *(*common_util_get_handle)();
 
@@ -81,8 +91,8 @@ extern bool cu_eid_is_allocated(sqlite3 *, uint64_t eid_val, BOOL *result);
 extern bool cu_get_proptags(mapi_object_type, uint64_t id, sqlite3 *, std::vector<gromox::proptag_t> &);
 BOOL common_util_get_mapping_guid(sqlite3 *psqlite,
 	uint16_t replid, BOOL *pb_found, GUID *pguid);
-extern bool cu_get_property(mapi_object_type, uint64_t id, cpid_t, const db_conn &, gromox::proptag_t, void **out);
-extern bool cu_get_properties(mapi_object_type, uint64_t id, cpid_t, const db_conn &, proptag_cspan, TPROPVAL_ARRAY *);
+extern bool cu_get_property(mapi_object_type, uint64_t id, cpid_t, const db_conn &, gromox::proptag_t, void **out, cu_folder_memo * = nullptr);
+extern bool cu_get_properties(mapi_object_type, uint64_t id, cpid_t, const db_conn &, proptag_cspan, TPROPVAL_ARRAY *, cu_folder_memo * = nullptr);
 extern BOOL cu_set_property(mapi_object_type, uint64_t id, cpid_t, sqlite3 *, gromox::proptag_t, const void *data, BOOL *result);
 extern BOOL cu_set_properties(mapi_object_type, uint64_t id, cpid_t, sqlite3 *, const TPROPVAL_ARRAY *, PROBLEM_ARRAY *);
 extern bool cu_remove_properties(mapi_object_type, uint64_t id, sqlite3 *, proptag_cspan);

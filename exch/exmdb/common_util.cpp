@@ -61,14 +61,6 @@ using namespace gromox;
 
 namespace {
 
-/**
- * Computed values of one folder that more than one proptag is derived from.
- * @counts: total/unread counts
- */
-struct cu_folder_memo {
-	std::optional<std::pair<int32_t, int32_t>> counts;
-};
-
 class fhash {
 	public:
 	fhash(std::string_view);
@@ -1635,12 +1627,13 @@ static void *cu_get_object_text_v0(const char *dir, const char *cid,
 }
 
 bool cu_get_property(mapi_object_type table_type, uint64_t id,
-    cpid_t cpid, const db_conn &psqlite, proptag_t proptag, void **ppvalue)
+    cpid_t cpid, const db_conn &psqlite, proptag_t proptag, void **ppvalue,
+    cu_folder_memo *memo)
 {
 	const proptag_t tags[] = {proptag};
 	TPROPVAL_ARRAY propvals;
 	if (!cu_get_properties(table_type,
-	    id, cpid, psqlite, tags, &propvals))
+	    id, cpid, psqlite, tags, &propvals, memo))
 		return FALSE;
 	*ppvalue = propvals.count == 0 ? nullptr : propvals.ppropval[0].pvalue;
 	return TRUE;
@@ -2256,9 +2249,12 @@ static GP_RESULT cu_get_properties1(mapi_object_type table_type, uint64_t id,
 }
 
 bool cu_get_properties(mapi_object_type table_type, uint64_t objid, cpid_t cpid,
-    const db_conn &psqlite, proptag_cspan pproptags, TPROPVAL_ARRAY *ppropvals)
+    const db_conn &psqlite, proptag_cspan pproptags, TPROPVAL_ARRAY *ppropvals,
+    cu_folder_memo *memo)
 {
-	cu_folder_memo memo;
+	cu_folder_memo own_memo;
+	if (memo == nullptr)
+		memo = &own_memo;
 	ppropvals->count = 0;
 	ppropvals->ppropval = cu_alloc<TAGGED_PROPVAL>(pproptags.size());
 	if (ppropvals->ppropval == nullptr)
@@ -2266,7 +2262,7 @@ bool cu_get_properties(mapi_object_type table_type, uint64_t objid, cpid_t cpid,
 	for (size_t i = 0; i < pproptags.size(); ++i) {
 		auto ret = cu_get_properties1(table_type, objid, cpid, psqlite,
 		           pproptags[i], ppropvals->ppropval[ppropvals->count],
-		           memo);
+		           *memo);
 		if (ret == GP_ADV)
 			++ppropvals->count;
 		else if (ret == GP_ERR)
