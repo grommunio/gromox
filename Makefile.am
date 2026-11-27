@@ -1,7 +1,7 @@
 # -*- Makefile -*-
 
 ACLOCAL_AMFLAGS = -I build-aux
-AM_CPPFLAGS = ${my_CPPFLAGS} -Iinclude -I${top_srcdir}/include ${fmt_CFLAGS} ${gss_CFLAGS} ${iconv_CPPFLAGS} ${jsoncpp_CFLAGS} ${libHX_CFLAGS} ${libcrypto_CFLAGS} ${libcurl_CFLAGS} ${libesedb_CFLAGS} ${libldap_CFLAGS} ${libolecf_CFLAGS} ${libpff_CFLAGS} ${libssl_CFLAGS} ${libxml2_CFLAGS} ${libxxhash_CFLAGS} ${libzstd_CFLAGS} ${mysql_CFLAGS} ${sqlite_CFLAGS} ${tinyxml2_CFLAGS} ${vmime_CFLAGS} ${zlib_CFLAGS}
+AM_CPPFLAGS = ${my_CPPFLAGS} -Iinclude -I${top_srcdir}/include ${fmt_CFLAGS} ${gss_CFLAGS} ${iconv_CPPFLAGS} ${icu_CFLAGS} ${jsoncpp_CFLAGS} ${libHX_CFLAGS} ${libcrypto_CFLAGS} ${libcurl_CFLAGS} ${libesedb_CFLAGS} ${libldap_CFLAGS} ${libolecf_CFLAGS} ${libpff_CFLAGS} ${libssl_CFLAGS} ${libxml2_CFLAGS} ${libxxhash_CFLAGS} ${libzstd_CFLAGS} ${mysql_CFLAGS} ${sqlite_CFLAGS} ${tinyxml2_CFLAGS} ${vmime_CFLAGS} ${zlib_CFLAGS}
 AM_CFLAGS   = ${my_CFLAGS}
 AM_CXXFLAGS = ${my_CXXFLAGS}
 AM_LDFLAGS  = ${my_LDFLAGS}
@@ -68,8 +68,8 @@ libgromox_authz_la_SOURCES = exch/dnsbl_filter.cpp exch/user_filter.cpp
 libgromox_authz_la_LDFLAGS = ${default_SYFLAGS}
 libgromox_authz_la_LIBADD = -lpthread ${cares_LIBS} ${libHX_LIBS} ${resolv_LIBS} libgromox_common.la
 EXTRA_libgromox_authz_la_DEPENDENCIES = default.sym
-libgromox_common_la_SOURCES = lib/bounce_gen.cpp lib/contexts_pool.cpp lib/cryptoutil.cpp lib/dbhelper.cpp lib/double_list.cpp lib/fileio.cpp lib/guid2.cpp lib/list_file.cpp lib/mail_func.cpp lib/mail_func2.cpp lib/oxoabkt.cpp lib/process.cpp lib/simple_tree.cpp lib/stream.cpp lib/string.cpp lib/svc_loader.cpp lib/textmaps.cpp lib/threads_pool.cpp lib/util.cpp lib/wintz.cpp lib/mapi/ext_buffer.cpp lib/mapi/ext_buffer2.cpp
-libgromox_common_la_LIBADD = -lpthread ${backtrace_LIBS} ${libcrypto_LIBS} ${fmt_LIBS} ${libHX_LIBS} ${libidn_LIBS} ${iconv_LIBS} ${jsoncpp_LIBS} ${sqlite_LIBS} ${libssl_LIBS} ${tinyxml2_LIBS} ${vmime_LIBS} ${libxml2_LIBS} ${libzstd_LIBS}
+libgromox_common_la_SOURCES = lib/bounce_gen.cpp lib/contexts_pool.cpp lib/cryptoutil.cpp lib/dbhelper.cpp lib/double_list.cpp lib/fileio.cpp lib/guid2.cpp lib/icu.cpp lib/list_file.cpp lib/mail_func.cpp lib/mail_func2.cpp lib/oxoabkt.cpp lib/process.cpp lib/simple_tree.cpp lib/stream.cpp lib/string.cpp lib/svc_loader.cpp lib/textmaps.cpp lib/threads_pool.cpp lib/util.cpp lib/wintz.cpp lib/mapi/ext_buffer.cpp lib/mapi/ext_buffer2.cpp
+libgromox_common_la_LIBADD = -lpthread ${backtrace_LIBS} ${libcrypto_LIBS} ${fmt_LIBS} ${libHX_LIBS} ${libidn_LIBS} ${iconv_LIBS} ${icu_LIBS} ${jsoncpp_LIBS} ${sqlite_LIBS} ${libssl_LIBS} ${tinyxml2_LIBS} ${vmime_LIBS} ${libxml2_LIBS} ${libzstd_LIBS}
 libgromox_dbop_la_SOURCES = lib/dbop_mysql.cpp lib/dbop_sqlite.cpp
 libgromox_dbop_la_LIBADD = ${fmt_LIBS} ${mysql_LIBS} ${sqlite_LIBS} libgromox_common.la
 libgromox_exrpc_la_SOURCES = lib/exmdb_client2.cpp lib/exmdb_ext.cpp lib/exmdb_rpc.cpp lib/freebusy.cpp

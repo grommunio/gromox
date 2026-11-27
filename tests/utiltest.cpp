@@ -1342,6 +1342,57 @@ static int t_res_mvprop()
 	return EXIT_SUCCESS;
 }
 
+static int t_utf8_fold()
+{
+	static constexpr unsigned int both = UTF8FOLD_CASE | UTF8FOLD_NONSPACE;
+
+	assert(utf8_fold("Ångström", UTF8FOLD_CASE) == "ångström");
+	assert(utf8_fold("Ångström", UTF8FOLD_NONSPACE) == "Angstrom");
+	assert(utf8_fold("ΟΔΥΣΣΕΥΣ", UTF8FOLD_CASE) == "οδυσσευσ");
+	assert(utf8_fold("Ёлка", both) == "елка");
+	/* U+212B ANGSTROM SIGN */
+	assert(utf8_fold("\xe2\x84\xab", both) == "a");
+	/* U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE */
+	assert(utf8_fold("\xc4\xb0", both) == "i");
+	/* Unicode does not decompose a letter with a stroke. */
+	assert(utf8_fold("Łódź", both) == "łodz");
+	/* Marks are removed from Latin, Greek and Cyrillic letters only. */
+	assert(utf8_fold("が", both) == "が");
+	/* Bytes that are not UTF-8 stay, and so does an overlong form. */
+	assert(utf8_fold("a\xff" "B", UTF8FOLD_CASE) == "a\xff" "b");
+	assert(utf8_fold("\xc1\x81", UTF8FOLD_CASE) == "\xc1\x81");
+	/* The characters next to A to Z and a to z have no case. */
+	assert(utf8_fold("@AZ[`az{", UTF8FOLD_CASE) == "@az[`az{");
+	assert(utf8_fold("@AZ[`az{", UTF8FOLD_NONSPACE) == "@AZ[`az{");
+	/* ASCII ends at U+007F. */
+	assert(utf8_fold("\x7f\xc2\x80", both) == "\x7f\xc2\x80");
+
+	/*
+	 * Text that is the same when folded with one flag must also be the
+	 * same when folded with both. Whoever keeps text folded with both
+	 * flags, to find candidates for a search that folds with one, relies
+	 * on it. It holds for every code point and thus for well-formed text.
+	 */
+	for (char32_t c = 1; c <= 0x10FFFF; ++c) {
+		if (c >= 0xD800 && c <= 0xDFFF)
+			continue;
+		auto s = uchar_to_utf8(c);
+		auto full = utf8_fold(s, both);
+		assert(utf8_fold(utf8_fold(s, UTF8FOLD_CASE), both) == full);
+		assert(utf8_fold(utf8_fold(s, UTF8FOLD_NONSPACE), both) == full);
+		assert(utf8_fold(full, both) == full);
+	}
+	/*
+	 * It does not hold for other text. Here a mark goes away between two
+	 * bytes that are not UTF-8, and they form a capital sigma that was not
+	 * folded.
+	 */
+	assert(utf8_fold("\xce\xcc\x80\xa3", both) == "\xce\xa3");
+	/* The Unicode version is part of the number. */
+	assert(utf8_fold_version() >> 24 != 0);
+	return EXIT_SUCCESS;
+}
+
 static int t_srchkey_words()
 {
 	std::string essdn;
@@ -1543,6 +1594,7 @@ static int runner()
 		t_wildcard, t_utf8_prefix, t_eidcvt, t_cvidx, t_fwd_notif_rcpt, t_bin2cstr, t_log_escape,
 		t_string, t_midstr, t_unfold, t_time, t_tzdef, t_floating_dt, t_essdn, t_fb_recur,
 		t_fb_merged, t_yearly_period, t_yearly_export,
+		t_utf8_fold,
 		t_res_mvprop, t_srchkey_words, t_array_growth, t_rfc822_years, t_stream_skip,
 	};
 	for (auto f : fct) {
