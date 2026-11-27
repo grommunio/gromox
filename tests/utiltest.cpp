@@ -1450,6 +1450,32 @@ static int t_res_content_words()
 	return EXIT_SUCCESS;
 }
 
+static int t_res_content_unicode()
+{
+	auto test = res_content_eval;
+	auto ci = FL_SUBSTRING | FL_IGNORECASE;
+	auto loose = ci | FL_IGNORENONSPACE;
+	assert(test("Herr MÜLLER", "müller", ci));
+	assert(!test("Herr MÜLLER", "müller", FL_SUBSTRING));
+	assert(!test("Herr Müller", "muller", ci));
+	assert(test("Herr Müller", "muller", loose));
+	/* The ü is decomposed here. */
+	assert(test("Herr Mu\xcc\x88ller", "MÜLLER", loose));
+	assert(test("ΟΔΥΣΣΕΥΣ", "οδυσσευς", ci));
+	assert(test("Привет", "ПРИВЕТ", ci));
+	/* Unicode does not decompose a letter with a stroke. */
+	assert(test("Łódź", "łodz", loose));
+	assert(!test("Łódź", "lodz", loose));
+	assert(test("Straße", "STRAẞE", ci));
+	assert(!test("Straße", "strasse", loose));
+	assert(test("Café Crème", "cafe", FL_PREFIX | FL_LOOSE));
+	assert(test("Crème brûlée", "BRULEE", FL_PHRASE_MATCH | FL_LOOSE));
+	assert(test("ÉTÉ", "été", FL_FULLSTRING | FL_IGNORECASE));
+	/* Marks are removed from Latin, Greek and Cyrillic letters only. */
+	assert(!test("が", "か", loose));
+	return EXIT_SUCCESS;
+}
+
 static int t_srchkey_words()
 {
 	std::string essdn;
@@ -1651,7 +1677,7 @@ static int runner()
 		t_wildcard, t_utf8_prefix, t_eidcvt, t_cvidx, t_fwd_notif_rcpt, t_bin2cstr, t_log_escape,
 		t_string, t_midstr, t_unfold, t_time, t_tzdef, t_floating_dt, t_essdn, t_fb_recur,
 		t_fb_merged, t_yearly_period, t_yearly_export,
-		t_utf8_fold, t_res_content_words,
+		t_utf8_fold, t_res_content_words, t_res_content_unicode,
 		t_res_mvprop, t_srchkey_words, t_array_growth, t_rfc822_years, t_stream_skip,
 	};
 	for (auto f : fct) {
