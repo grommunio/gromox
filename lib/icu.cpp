@@ -150,4 +150,61 @@ unsigned int utf8_fold_version()
 	return v[0] << 24 | v[1] << 16 | v[2] << 8 | FOLD_REVISION;
 }
 
+/**
+ * A byte that is not UTF-8 counts as a letter. Han, kana, Thai and similar
+ * text has no spaces between its words. Its characters are recognized by
+ * their line breaking class, and a word may start and end at each of them.
+ */
+static inline bool is_word_char(UChar32 c)
+{
+	if (c < 0)
+		return true;
+	switch (u_getIntPropertyValue(c, UCHAR_LINE_BREAK)) {
+	case U_LB_IDEOGRAPHIC:
+	case U_LB_CONDITIONAL_JAPANESE_STARTER:
+	case U_LB_COMPLEX_CONTEXT:
+		return false;
+	default:
+		return c == '_' || u_isalnum(c) ||
+		       (U_GET_GC_MASK(c) & U_GC_M_MASK);
+	}
+}
+
+/* Returns whether offset @pos of @s is not inside a word. */
+static bool word_boundary(const char *s, int32_t len, int32_t pos)
+{
+	if (pos == 0 || pos == len)
+		return true;
+	UChar32 before, after;
+	auto i = pos;
+	U8_PREV(s, 0, i, before);
+	U8_NEXT(s, pos, len, after);
+	return !is_word_char(before) || !is_word_char(after);
+}
+
+/**
+ * Search @rhs in @lhs where it does not start inside a word.
+ * @whole_words: it must not end inside a word either
+ *
+ * A word consists of letters, digits, combining marks and '_'.
+ */
+bool content_word_match(const char *lhs, const char *rhs, bool icase,
+    bool whole_words)
+{
+	int32_t nlen = strlen(rhs), hlen = strlen(lhs);
+	if (nlen == 0)
+		return true;
+	for (auto p = lhs; *p != '\0'; ) {
+		auto hit = icase ? strcasestr(p, rhs) : strstr(p, rhs);
+		if (hit == nullptr)
+			return false;
+		int32_t start = hit - lhs;
+		if (word_boundary(lhs, hlen, start) &&
+		    (!whole_words || word_boundary(lhs, hlen, start + nlen)))
+			return true;
+		p = hit + 1;
+	}
+	return false;
+}
+
 }

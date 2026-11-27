@@ -176,6 +176,7 @@ extern GX_EXPORT std::string base64_decode(std::string_view);
 extern GX_EXPORT std::string base64url_encode(std::string_view);
 extern GX_EXPORT std::string base64url_decode(std::string_view);
 extern GX_EXPORT std::string sss_obf_reverse(std::string_view);
+extern GX_EXPORT bool content_word_match(const char *lhs, const char *rhs, bool icase, bool whole_words);
 
 /* _xlen - exact length (chars); _len - allocation size, i.e. \0-terminated */
 /* All the classic 8-bit charsets map to within the Unicode Basic Multilingual Plane */
