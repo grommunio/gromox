@@ -77,11 +77,11 @@ struct FNV {
 	 */
 	template<typename T> constexpr uint64_t operator()(const T& obj) noexcept
 	{
-		if constexpr(!(sizeof(T) % sizeof(uint64_t) || alignof(T) % alignof(uint64_t)))
+		if constexpr(!(sizeof(T) % sizeof(uint64_t) != 0 || alignof(T) % alignof(uint64_t) != 0))
 			return apply(static_cast<const uint64_t*>(&obj), sizeof(T)/sizeof(uint64_t));
-		else if constexpr(!(sizeof(T) % sizeof(uint32_t) || alignof(T) % alignof(uint32_t)))
+		else if constexpr(!(sizeof(T) % sizeof(uint32_t) != 0 || alignof(T) % alignof(uint32_t) != 0))
 			return apply(static_cast<const uint32_t*>(&obj), sizeof(T)/sizeof(uint32_t));
-		else if constexpr(!(sizeof(T) % sizeof(uint16_t) || alignof(T) % alignof(uint16_t)))
+		else if constexpr(!(sizeof(T) % sizeof(uint16_t) != 0 || alignof(T) % alignof(uint16_t) != 0))
 			return apply(static_cast<const uint16_t*>(&obj), sizeof(T)/sizeof(uint16_t));
 		else
 			return apply(static_cast<const uint8_t*>(&obj), sizeof(T));
