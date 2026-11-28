@@ -449,12 +449,40 @@ BOOL common_util_essdn_to_entryid(const char *essdn, BINARY *pbin,
 	return TRUE;
 }
 
+/* See emsmdb/common_util.cpp for a twin of this function. */
+BINARY *cu_username_to_oneoff(const char *username, const char *dispname)
+{
+	ONEOFF_ENTRYID e{};
+
+	e.ctrl_flags    = MAPI_ONE_OFF_NO_RICH_INFO | MAPI_ONE_OFF_UNICODE;
+	e.pdisplay_name = dispname != nullptr && *dispname != '\0' ?
+	                  deconst(dispname) : deconst(username);
+	e.paddress_type = deconst("SMTP");
+	e.pmail_address = deconst(username);
+	auto bin = cu_alloc<BINARY>();
+	if (bin == nullptr)
+		return nullptr;
+	bin->pv = common_util_alloc(1280);
+	if (bin->pv == nullptr)
+		return nullptr;
+	EXT_PUSH push;
+	if (!push.init(bin->pv, 1280, EXT_FLAG_UTF16))
+		return nullptr;
+	auto status = push.p_oneoff_eid(e);
+	if (status == pack_result::charconv) {
+		e.ctrl_flags = MAPI_ONE_OFF_NO_RICH_INFO;
+		status = push.p_oneoff_eid(e);
+	}
+	if (status != pack_result::ok)
+		return nullptr;
+	bin->cb = push.m_offset;
+	return bin;
+}
+
 static BOOL common_util_username_to_entryid(const char *username,
     const char *pdisplay_name, BINARY *pbin, enum display_type *dtpp)
 {
 	unsigned int user_id = 0, domain_id = 0;
-	EXT_PUSH ext_push;
-	ONEOFF_ENTRYID oneoff_entry;
 	enum display_type dtypx = DT_MAILUSER;
 	
 	if (mysql_adaptor_get_user_ids(username, &user_id, &domain_id, &dtypx)) {
@@ -469,26 +497,10 @@ static BOOL common_util_username_to_entryid(const char *username,
 			*dtpp = dtypx;
 		return TRUE;
 	}
-	pbin->pv = common_util_alloc(1280);
-	if (pbin->pv == nullptr)
+	auto oneoff = cu_username_to_oneoff(username, pdisplay_name);
+	if (oneoff == nullptr)
 		return FALSE;
-	oneoff_entry.flags = 0;
-	oneoff_entry.version = 0;
-	oneoff_entry.ctrl_flags = MAPI_ONE_OFF_NO_RICH_INFO | MAPI_ONE_OFF_UNICODE;
-	oneoff_entry.pdisplay_name = pdisplay_name != nullptr && *pdisplay_name != '\0' ?
-	                             deconst(pdisplay_name) : deconst(username);
-	oneoff_entry.paddress_type = deconst("SMTP");
-	oneoff_entry.pmail_address = deconst(username);
-	if (!ext_push.init(pbin->pv, 1280, EXT_FLAG_UTF16))
-		return false;
-	auto status = ext_push.p_oneoff_eid(oneoff_entry);
-	if (status == pack_result::charconv) {
-		oneoff_entry.ctrl_flags = MAPI_ONE_OFF_NO_RICH_INFO;
-		status = ext_push.p_oneoff_eid(oneoff_entry);
-	}
-	if (status != pack_result::ok)
-		return FALSE;
-	pbin->cb = ext_push.m_offset;
+	*pbin = *oneoff;
 	if (dtpp != nullptr)
 		*dtpp = DT_MAILUSER;
 	return TRUE;

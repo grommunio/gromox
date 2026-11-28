@@ -532,11 +532,11 @@ bool mysql_plugin::get_id_from_homedir(const char *homedir, unsigned int *pdomai
 	return false;
 }
 
-bool mysql_plugin::get_user_ids(const char *username, unsigned int *puser_id,
+errno_t mysql_plugin::get_user_ids(const char *username, unsigned int *puser_id,
     unsigned int *pdomain_id, enum display_type *dtypx) try
 {
 	if (!str_isascii(username))
-		return false;
+		return ENOENT;
 	id_cache_ids idv;
 	if (g_name_ids_cache.get(username, g_obj_cache_lifetime, idv)) {
 		if (puser_id != nullptr)
@@ -545,11 +545,11 @@ bool mysql_plugin::get_user_ids(const char *username, unsigned int *puser_id,
 			*pdomain_id = idv.domain_id;
 		if (dtypx != nullptr)
 			*dtypx = idv.dtype;
-		return true;
+		return 0;
 	}
 	auto conn = g_sqlconn_pool.get_wait();
 	if (!conn)
-		return false;
+		return EIO;
 	auto q_user = conn->quote(username);
 	auto qstr = fmt::format(
 		"(SELECT u.id, u.domain_id, dt.propval_str AS dtypx"
@@ -563,13 +563,15 @@ bool mysql_plugin::get_user_ids(const char *username, unsigned int *puser_id,
 		" WHERE als.aliasname='{0}' LIMIT 2) LIMIT 2",
 		q_user);
 	if (!conn->query(qstr))
-		return false;
+		return EIO;
 	auto pmyres = conn->store_result();
 	if (pmyres == nullptr)
-		return false;
+		return EIO;
 	conn.finish();
-	if (pmyres.num_rows() != 1)
-		return false;
+	if (pmyres.num_rows() == 0)
+		return ENOENT;
+	else if (pmyres.num_rows() != 1)
+		return EIO;
 	auto myrow = pmyres.fetch_row();
 	idv.user_id = strtoul(myrow[0], nullptr, 0);
 	idv.domain_id = strtoul(myrow[1], nullptr, 0);
@@ -583,10 +585,10 @@ bool mysql_plugin::get_user_ids(const char *username, unsigned int *puser_id,
 	if (dtypx != nullptr)
 		*dtypx = idv.dtype;
 	g_name_ids_cache.put(username, g_obj_cache_lifetime, std::move(idv));
-	return true;
+	return 0;
 } catch (const std::exception &e) {
 	mlog(LV_ERR, "%s: %s", "E-1719", e.what());
-	return false;
+	return EIO;
 }
 
 bool mysql_plugin::get_domain_ids(const char *domainname,

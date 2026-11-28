@@ -132,6 +132,8 @@ extern GX_EXPORT bool mysql_adaptor_get_homedir(const char *domainname, char *ho
 extern GX_EXPORT bool mysql_adaptor_get_homedir_by_id(unsigned int domain_id, char *homedir, size_t);
 extern GX_EXPORT bool mysql_adaptor_get_id_from_homedir(const char *homedir, unsigned int *domain_id);
 extern GX_EXPORT bool mysql_adaptor_get_user_ids(const char *username, unsigned int *user_id, unsigned int *domain_id, enum display_type *);
+/* Like get_user_ids, but reports a lookup miss as ENOENT and errors as EIO */
+extern GX_EXPORT gromox::errno_t mysql_adaptor_lookup_user_ids(const char *username, unsigned int *user_id, unsigned int *domain_id, enum display_type *);
 extern GX_EXPORT bool mysql_adaptor_get_domain_ids(const char *domainname, unsigned int *domain_id, unsigned int *org_id);
 extern GX_EXPORT bool mysql_adaptor_get_org_domains(unsigned int org_id, std::vector<unsigned int> &);
 extern GX_EXPORT bool mysql_adaptor_get_domain_info(unsigned int domain_id, sql_domain &);

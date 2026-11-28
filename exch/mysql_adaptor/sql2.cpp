@@ -1294,6 +1294,12 @@ bool mysql_adaptor_get_id_from_homedir(const char *dir, unsigned int *id)
 
 bool mysql_adaptor_get_user_ids(const char *u, unsigned int *i, unsigned int *d, enum display_type *t)
 {
+	return le_mysql_plugin->get_user_ids(u, i, d, t) == 0;
+}
+
+errno_t mysql_adaptor_lookup_user_ids(const char *u, unsigned int *i,
+    unsigned int *d, enum display_type *t)
+{
 	return le_mysql_plugin->get_user_ids(u, i, d, t);
 }
 

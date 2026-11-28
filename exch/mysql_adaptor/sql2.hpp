@@ -70,7 +70,7 @@ struct mysql_plugin final {
 	bool get_homedir(const char *domainname, char *homedir, size_t);
 	bool get_homedir_by_id(unsigned int domain_id, char *homedir, size_t);
 	bool get_id_from_homedir(const char *homedir, unsigned int *domain_id);
-	bool get_user_ids(const char *username, unsigned int *user_id, unsigned int *domain_id, enum display_type *);
+	errno_t get_user_ids(const char *username, unsigned int *user_id, unsigned int *domain_id, enum display_type *);
 	bool get_domain_ids(const char *domainname, unsigned int *domain_id, unsigned int *org_id);
 	bool get_org_domains(unsigned int org_id, std::vector<unsigned int> &);
 	bool get_domain_info(unsigned int domain_id, sql_domain &);

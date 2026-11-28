@@ -75,18 +75,24 @@ static ec_error_t oxomsg_rectify_message(message_object *pmessage,
 	sender_srch.cb = sender_skb.size() + 1;
 	sender_srch.pv = deconst(sender_skb.c_str());
 	bool oneoff_repr = false;
+	unsigned int repr_uid = 0, repr_domid = 0;
 	if (strcasecmp(account, representing_username) == 0) {
 		repr_essdn = sender_essdn;
 		repr_dispname = sender_dispname;
-	} else if (cvt_username_to_essdn(representing_username,
-	    g_emsmdb_org_name, mysql_adaptor_get_user_ids,
-	    mysql_adaptor_get_domain_ids, repr_essdn) == ecSuccess) {
+	} else if (auto ret = mysql_adaptor_lookup_user_ids(representing_username,
+	    &repr_uid, &repr_domid, nullptr); ret == 0) {
+		auto err = cvt_username_to_essdn(representing_username,
+		           g_emsmdb_org_name, repr_uid, repr_domid, repr_essdn);
+		if (err != ecSuccess)
+			return err;
 		if (!mysql_adaptor_get_user_displayname(representing_username, repr_dispname))
 			return ecRpcFailed;
 		HX_strupper(repr_essdn.data());
 		repr_eid = common_util_username_to_addressbook_entryid(representing_username);
 		if (repr_eid == nullptr)
 			return ecRpcFailed;
+	} else if (ret != ENOENT) {
+		return ecError;
 	} else {
 		repr_essdn = repr_dispname = representing_username;
 		repr_eid = cu_username_to_oneoff(representing_username, representing_username);

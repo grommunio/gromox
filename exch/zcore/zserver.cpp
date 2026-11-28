@@ -3273,10 +3273,15 @@ static ec_error_t rectify_message(message_object *pmessage,
 	BINARY sender_srch, repr_srch;
 	sender_srch.cb = sender_skb.size() + 1;
 	sender_srch.pv = deconst(sender_skb.c_str());
-	if (0 != strcasecmp(account, representing_username)) {
-		err = cvt_username_to_essdn(representing_username,
-		      g_org_name, mysql_adaptor_get_user_ids,
-		      mysql_adaptor_get_domain_ids, repr_essdn);
+	bool oneoff_repr = false;
+	unsigned int repr_uid = 0, repr_domid = 0;
+	if (strcasecmp(account, representing_username) == 0) {
+		repr_essdn = sender_essdn;
+		repr_dispname = sender_dispname;
+	} else if (auto ret = mysql_adaptor_lookup_user_ids(representing_username,
+	    &repr_uid, &repr_domid, nullptr); ret == 0) {
+		err = cvt_username_to_essdn(representing_username, g_org_name,
+		      repr_uid, repr_domid, repr_essdn);
 		if (err != ecSuccess)
 			return err;
 		if (!mysql_adaptor_get_user_displayname(representing_username, repr_dispname))
@@ -3284,11 +3289,18 @@ static ec_error_t rectify_message(message_object *pmessage,
 		repr_eid = common_util_username_to_addressbook_entryid(representing_username);
 		if (repr_eid == nullptr)
 			return ecError;
+	} else if (ret != ENOENT) {
+		return ecError;
 	} else {
-		repr_essdn = sender_essdn;
-		repr_dispname = sender_dispname;
+		/* Organizer of a forwarded meeting request outside this system */
+		repr_essdn = repr_dispname = representing_username;
+		repr_eid = cu_username_to_oneoff(representing_username, representing_username);
+		if (repr_eid == nullptr)
+			return ecServerOOM;
+		oneoff_repr = true;
 	}
-	const std::string repr_skb = "EX:" + repr_essdn;
+	const std::string repr_skb = oneoff_repr ? ("SMTP:"s + representing_username) :
+	                             ("EX:" + repr_essdn);
 	repr_srch.cb = repr_skb.size() + 1;
 	repr_srch.pv = deconst(repr_skb.c_str());
 	char msgid[UADDR_SIZE+2];
@@ -3307,7 +3319,7 @@ static ec_error_t rectify_message(message_object *pmessage,
 		{PR_SENDER_ENTRYID, send_as ? repr_eid : sender_eid},
 		{PR_SENDER_SEARCH_KEY, send_as ? &repr_srch : &sender_srch},
 		{PR_SENT_REPRESENTING_SMTP_ADDRESS, deconst(representing_username)},
-		{PR_SENT_REPRESENTING_ADDRTYPE, deconst("EX")},
+		{PR_SENT_REPRESENTING_ADDRTYPE, deconst(oneoff_repr ? "SMTP" : "EX")},
 		{PR_SENT_REPRESENTING_EMAIL_ADDRESS, deconst(repr_essdn.c_str())},
 		{PR_SENT_REPRESENTING_NAME, deconst(repr_dispname.c_str())},
 		{PR_SENT_REPRESENTING_ENTRYID, repr_eid},
@@ -3359,7 +3371,7 @@ ec_error_t zs_submitmessage(GUID hsession, uint32_t hmessage) try
 	else if (rcpt_num > g_max_rcpt)
 		return ecTooManyRecips;
 
-	static constexpr proptag_t proptag_buff1[] = {PR_ASSOCIATED};
+	static constexpr proptag_t proptag_buff1[] = {PR_ASSOCIATED, PR_MESSAGE_CLASS};
 	err = pmessage->get_properties(proptag_buff1, &tmp_propvals);
 	if (err != ecSuccess)
 		return err;
@@ -3379,9 +3391,15 @@ ec_error_t zs_submitmessage(GUID hsession, uint32_t hmessage) try
 		repr_grant = cu_get_delegate_perm_AA(actor, delegator.c_str());
 	}
 	if (repr_grant < repr_grant::send_on_behalf) {
-		mlog(LV_INFO, "I-1334: uid %s tried to submit %s:%llxh with from=<%s>, but no impersonation permission given.",
+		/* Cf. pass_scheduling in emsmdb: PR_SENT_REPRESENTING is the organizer */
+		auto cls = tmp_propvals.get<const char>(PR_MESSAGE_CLASS);
+		if (cls == nullptr || strcasecmp(cls, "IPM.Schedule.Meeting.Request") != 0) {
+			mlog(LV_INFO, "I-1334: uid %s tried to submit %s:%llxh with from=<%s>, but no impersonation permission given.",
+			        actor, pstore->dir, LLU{pmessage->get_id()}, delegator.c_str());
+			return ecAccessDenied;
+		}
+		mlog(LV_INFO, "I-1335: uid %s submits meeting request %s:%llxh of organizer <%s>",
 		        actor, pstore->dir, LLU{pmessage->get_id()}, delegator.c_str());
-		return ecAccessDenied;
 	}
 	err = rectify_message(pmessage, delegator.c_str(),
 	      repr_grant >= repr_grant::send_as);
