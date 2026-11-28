@@ -3054,6 +3054,47 @@ static int vexport_tnef()
 	return EXIT_SUCCESS;
 }
 
+static int vexport_mfn()
+{
+	/* Forward notifications travel as TNEF, keeping their named properties */
+	const PROPERTY_NAME xn[] = {
+		{MNID_ID, PSETID_Meeting, PidLidGlobalObjectId},
+		{MNID_ID, PSETID_Appointment, PidLidForwardNotificationRecipients},
+	};
+	const PROPNAME_ARRAY na = {std::size(xn), deconst(xn)};
+	PROPID_ARRAY ids;
+	assert(ee_get_propids(&na, &ids) && ids.size() == 2);
+	auto cvt = ve_converter();
+	message_content_ptr mct(message_content_init());
+	auto &props = mct->proplist;
+	static const char goid_data[] = "goid";
+	const BINARY goid = {4, {deconst(goid_data)}};
+	static const char rcpts_data[] = "\x01\0\0\0\0\0\0\0\xff";
+	const BINARY rcpts = {9, {deconst(rcpts_data)}};
+	props.set(PR_MESSAGE_CLASS, "IPM.Schedule.Meeting.Notification.Forward");
+	props.set(PR_SENT_REPRESENTING_ADDRTYPE, "SMTP");
+	props.set(PR_SENT_REPRESENTING_EMAIL_ADDRESS, "b@d.at");
+	props.set(PR_SENT_REPRESENTING_SMTP_ADDRESS, "b@d.at");
+	props.set(PROP_TAG(PT_BINARY, ids[0]), &goid);
+	props.set(PROP_TAG(PT_BINARY, ids[1]), &rcpts);
+
+	auto vmsg = vmime::make_shared<vmime::message>();
+	assert(cvt.mapi_to_inet(*mct, vmsg) == ecSuccess);
+	auto ostr = vmsg->generate();
+	assert(strstr(ostr.c_str(), "application/ms-tnef") != nullptr);
+	MAIL m;
+	assert(m.refonly_parse(ostr.c_str(), ostr.size()));
+	auto mc = cvt.inet_to_mapi(m);
+	assert(mc != nullptr);
+	auto cls = mc->proplist.get<const char>(PR_MESSAGE_CLASS);
+	assert(cls != nullptr && strcmp(cls, "IPM.Schedule.Meeting.Notification.Forward") == 0);
+	auto bin = mc->proplist.get<const BINARY>(PROP_TAG(PT_BINARY, ids[0]));
+	assert(bin != nullptr && bin->cb == 4 && memcmp(bin->pv, "goid", 4) == 0);
+	bin = mc->proplist.get<const BINARY>(PROP_TAG(PT_BINARY, ids[1]));
+	assert(bin != nullptr && bin->cb == rcpts.cb && memcmp(bin->pv, rcpts.pv, rcpts.cb) == 0);
+	return EXIT_SUCCESS;
+}
+
 static int vexport_dataless_attachment()
 {
 	auto cvt = ve_converter();
@@ -3735,6 +3776,7 @@ int main()
 		E(vexport_sharing_class), E(vexport_opaque_headers),
 		E(vexport_dsn), E(vexport_mdn), E(vexport_smime),
 		E(vexport_embedded), E(vexport_depth_cap), E(vexport_tnef),
+		E(vexport_mfn),
 		E(vexport_dataless_attachment),
 		E(vexport_filename_utf8), E(vexport_body_fallback),
 		E(vexport_calendar), E(openpgp_roundtrip),

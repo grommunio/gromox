@@ -1181,6 +1181,7 @@ enum {
 	PidLidAppointmentTimeZoneDefinitionStartDisplay = 0x825E,
 	PidLidAppointmentTimeZoneDefinitionEndDisplay = 0x825F,
 	PidLidAppointmentTimeZoneDefinitionRecur = 0x8260,
+	PidLidForwardNotificationRecipients = 0x8261,
 
 	/* PSETID_Meeting */
 	PidLidAttendeeCriticalChange = 0x0001,

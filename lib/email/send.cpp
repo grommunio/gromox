@@ -43,6 +43,14 @@ static bool xp_is_in_charge(const TPROPVAL_ARRAY &props)
 }
 #endif
 
+/**
+ * Turn one MAPI recipient into a simple SMTP address for use as Envelope-To.
+ *
+ * @props:    The recipient
+ * @org_name: This deployment's X500DN. Used as a paramter for the EX resolution.
+ * @list:     The list which the resolution result is appended to
+ * @id2user:  Conversion routine
+ */
 ec_error_t cu_rcpt_to_list(const TPROPVAL_ARRAY &props, const char *org_name,
     std::vector<std::string> &list, GET_USERNAME id2user, bool resend) try
 {

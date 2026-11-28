@@ -8,7 +8,6 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <libHX/endian.h>
 #include <libHX/option.h>
 #include <libHX/scope.hpp>
 #include <libHX/string.h>
@@ -1246,28 +1245,6 @@ static ec_error_t op_read(rxparam &par, const rule_node &rule)
 	    nullptr, par.cur.mid, true, &cn))
 		return ecRpcFailed;
 	return ecSuccess;
-}
-
-static inline uint32_t cvidx_make_delta(uint64_t oldtime, uint64_t now)
-{
-	auto delta = now - oldtime;
-	return delta >= (1ULL << 48) ?
-	       (delta >> 23) | (1ULL << 31) :
-	       (delta >> 18) & ~(1ULL << 31);
-}
-
-/* PR_CONVERSATION_INDEX for a message answering one with index @bin */
-static bool cvidx_child(const BINARY *bin, uint64_t nt_time, std::string &out)
-{
-	if (bin == nullptr || bin->cb < 22)
-		return false;
-	out = *bin;
-	out.resize(bin->cb + 5);
-	/* Well that's just great, Y2057 problem */
-	auto oldtime = be64p_to_cpu(&out[1]) & 0xffffffffff000000ULL;
-	cpu_to_be32p(&out[bin->cb], cvidx_make_delta(oldtime, nt_time));
-	out[bin->cb+4] = gromox::rand();
-	return true;
 }
 
 /* Make @addr the sender of a message that ruleproc generates */

@@ -16,6 +16,7 @@ tentative=Tentative:
 declined=Declined:
 newtime=New Time Proposed:
 canceled=Canceled:
+fwdnotify=Meeting Forward Notification:
 hdr_from=From
 hdr_sent=Sent
 hdr_to=To

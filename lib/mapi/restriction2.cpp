@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2022–2025 grommunio GmbH
+// SPDX-FileCopyrightText: 2022–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <cstdarg>
 #include <cstdio>
@@ -7,6 +7,7 @@
 #include <string_view>
 #include <utility>
 #include <fmt/format.h>
+#include <libHX/endian.h>
 #include <libHX/string.h>
 #include <gromox/element_data.hpp>
 #include <gromox/mapidefs.h>
@@ -784,6 +785,94 @@ std::string guid2name(const FLATUID le)
 	char txt[39];
 	he.to_str(txt, std::size(txt), 38);
 	return txt;
+}
+
+static uint32_t cvidx_make_delta(mapitime_t oldtime, mapitime_t now)
+{
+	auto delta = now - oldtime;
+	return delta >= (1ULL << 48) ?
+	       (delta >> 23) | (1ULL << 31) :
+	       (delta >> 18) & ~(1ULL << 31);
+}
+
+/**
+ * Produce the PR_CONVERSATION_INDEX value for a (new) message.
+ * @bin:     Conversation index from the old/existing message
+ * @nt_time: Timestamp of the new message
+ */
+bool cvidx_child(const BINARY *bin, mapitime_t nt_time, std::string &out)
+{
+	if (bin == nullptr || bin->cb < 22)
+		return false;
+	out = *bin;
+	out.resize(bin->cb + 5);
+	/* Well that's just great, Y2057 problem */
+	auto oldtime = be64p_to_cpu(&out[1]) & 0xffffffffff000000ULL;
+	cpu_to_be32p(&out[bin->cb], cvidx_make_delta(oldtime, nt_time));
+	out[bin->cb+4] = gromox::rand();
+	return true;
+}
+
+/**
+ * Destination material: @row
+ * Source material: @rowid, @rcpt_type, @smtp, @name
+ *
+ * Based on just the recipient type, SMTP address and Display Name,
+ * produce properties essential for Meeting Forward Notifications.
+ * (The tarray_set for an MFN is supposed to be serialized with
+ * p_rcpt_stream later.)
+ *
+ * All entry IDs are Unicode one-offs, while Exchange writes PR_ENTRYID in 8
+ * bits.
+ */
+ec_error_t make_fwd_notif_rcpt_row(TPROPVAL_ARRAY &row, uint32_t rowid,
+    uint32_t rcpt_type, const char *smtp, const char *name) try
+{
+	ONEOFF_ENTRYID_view oneoff;
+	oneoff.ctrl_flags    = MAPI_ONE_OFF_NO_RICH_INFO | MAPI_ONE_OFF_UNICODE;
+	oneoff.pdisplay_name = name;
+	oneoff.paddress_type = "SMTP";
+	oneoff.pmail_address = smtp;
+	EXT_PUSH ep;
+	if (!ep.init(nullptr, 0, EXT_FLAG_UTF16))
+		return ecServerOOM;
+	if (ep.p_oneoff_eid(oneoff) != pack_result::ok)
+		return ecError;
+	BINARY eid;
+	eid.cb = ep.m_offset;
+	eid.pv = ep.m_vdata;
+	std::string skey = std::string("SMTP:") + smtp;
+	HX_strupper(skey.data());
+	BINARY skey_bin;
+	skey_bin.cb = skey.size() + 1;
+	skey_bin.pc = skey.data();
+	uint32_t ikey = 0;
+	cpu_to_le32p(&ikey, rowid);
+	BINARY ikey_bin;
+	ikey_bin.cb = sizeof(ikey);
+	ikey_bin.pv = &ikey;
+	uint32_t dtype = DT_MAILUSER, otype = static_cast<uint32_t>(MAPI_MAILUSER);
+	uint32_t flags = recipSendable;
+	uint8_t yes = 1, no = 0;
+	const TAGGED_PROPVAL vals[] = {
+		{PR_DISPLAY_NAME, deconst(name)}, {PR_ADDRTYPE, deconst("SMTP")},
+		{PR_EMAIL_ADDRESS, deconst(smtp)}, {PR_ROWID, &rowid},
+		{PR_INSTANCE_KEY, &ikey_bin}, {PR_RECIPIENT_TYPE, &rcpt_type},
+		{PR_ENTRYID, &eid}, {PR_SEARCH_KEY, &skey_bin},
+		{PR_TRANSMITABLE_DISPLAY_NAME, deconst(name)},
+		{PR_RESPONSIBILITY, &yes}, {PR_SEND_RICH_INFO, &no},
+		{PR_RECORD_KEY, &eid}, {PR_RECIPIENT_ENTRYID, &eid},
+		{PR_DISPLAY_TYPE, &dtype}, {PR_OBJECT_TYPE, &otype},
+		{PR_SMTP_ADDRESS, deconst(smtp)}, {PR_RECIPIENT_FLAGS, &flags},
+	};
+	for (const auto &v : vals) {
+		auto err = row.set(v.proptag, v.pvalue);
+		if (err != ecSuccess)
+			return err;
+	}
+	return ecSuccess;
+} catch (const std::bad_alloc &) {
+	return ecServerOOM;
 }
 
 }
