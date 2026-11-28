@@ -655,6 +655,97 @@ static bool fts_index_new(fts_job &j, uint64_t &watermark)
 }
 
 /**
+ * Compare the documents with the messages of the store. Remove those of
+ * deleted messages, and index the messages that have none.
+ *
+ * Returns false on error.
+ */
+static bool fts_index_sweep(fts_job &j)
+{
+	/*
+	 * The counts differ when a message was deleted, and when a message
+	 * has no document. If there is one of each, the counts are equal
+	 * and the sums over the low halves of the IDs differ.
+	 */
+	auto stm = gx_sql_prep(j.idx, "SELECT COUNT(*), "
+	           "SUM(mid&4294967295) FROM docs");
+	if (stm == nullptr || stm.step() != SQLITE_ROW)
+		return fts_fail(j);
+	auto n_docs = stm.col_int64(0), sum_docs = stm.col_int64(1);
+	stm = j.db->prep("SELECT COUNT(*), SUM(message_id&4294967295) "
+	      "FROM messages WHERE parent_fid IS NOT NULL");
+	if (stm == nullptr || stm.step() != SQLITE_ROW)
+		return false;
+	auto n_msgs = stm.col_int64(0), sum_msgs = stm.col_int64(1);
+	stm.finalize();
+	if (n_docs == n_msgs && sum_docs == sum_msgs)
+		return true;
+
+	std::vector<fts_doc> docs;
+	std::vector<uint64_t> gone;
+	{
+		auto xact = gx_sql_begin(j.db->psqlite, txn_mode::read);
+		if (!xact)
+			return false;
+		std::unordered_map<uint64_t, uint64_t> live;
+		stm = j.db->prep("SELECT message_id, change_number "
+		      "FROM messages WHERE parent_fid IS NOT NULL");
+		if (stm == nullptr)
+			return false;
+		int ret;
+		while ((ret = stm.step()) == SQLITE_ROW)
+			live.emplace(stm.col_uint64(0), stm.col_uint64(1));
+		if (ret != SQLITE_DONE)
+			return false;
+
+		stm = gx_sql_prep(j.idx, "SELECT mid FROM docs");
+		if (stm == nullptr)
+			return fts_fail(j);
+		while ((ret = stm.step()) == SQLITE_ROW) {
+			auto mid = stm.col_uint64(0);
+			if (live.erase(mid) == 0)
+				gone.push_back(mid);
+		}
+		if (ret != SQLITE_DONE)
+			return fts_fail(j);
+		stm.finalize();
+
+		/* What is left in @live has no document. */
+		for (const auto &[mid, cn] : live) {
+			if (docs.size() >= std::max(1U, g_fts_batch.load())) {
+				j.more = true;
+				break;
+			}
+			auto &d = docs.emplace_back();
+			d.mid = mid;
+			d.cn  = cn;
+		}
+		if (!fts_gather_batch(j, docs))
+			j.more = true;
+	}
+	if (!fts_write(j, docs, {}, 0))
+		return false;
+
+	/* The index is locked for one part of @gone at a time. */
+	size_t lim = std::max(1U, g_fts_batch.load()), n_gone = 0;
+	while (n_gone < gone.size()) {
+		if (n_gone > 0 && fts_over(j)) {
+			/* The next run finds the rest again. */
+			j.more = true;
+			break;
+		}
+		std::vector<uint64_t> part;
+		for (; n_gone < gone.size() && part.size() < lim; ++n_gone)
+			part.push_back(gone[n_gone]);
+		if (!fts_write(j, {}, part, 0))
+			return false;
+	}
+	if (n_gone > 0)
+		mlog(LV_DEBUG, "fts: %s: dropped %zu deleted messages", j.dir, n_gone);
+	return true;
+}
+
+/**
  * Bring the index of one store up to date, for five seconds at most.
  * @cancel:   set by another thread when the run has to end
  * @known_wm: change number at which the index was last found complete, or 0
@@ -702,6 +793,8 @@ static bool fts_catchup(const std::string &dir, bool is_private,
 	j.t_end     = tp_now() + std::chrono::seconds(5);
 	auto wm = static_cast<uint64_t>(watermark);
 	bool ok = fts_index_new(j, wm);
+	if (ok && !j.more)
+		ok = fts_index_sweep(j);
 	if (ok && !j.more && !ready) {
 		ok = fts_meta_set(j.idx, "ready", 1) || fts_fail(j);
 		if (ok)
