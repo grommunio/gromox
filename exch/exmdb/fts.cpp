@@ -10,8 +10,10 @@
 #include <cstdio>
 #include <cstring>
 #include <list>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <pthread.h>
 #include <sqlite3.h>
 #include <string>
@@ -19,6 +21,7 @@
 #include <tuple>
 #include <unistd.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <libHX/scope.hpp>
@@ -45,6 +48,11 @@ namespace {
 enum fts_col : unsigned int {
 	C_SUBJECT, C_BODY, C_SENDER, C_RCPT, C_ATTACH, C_OTHER, C_MAX,
 };
+
+static constexpr const char *fts_colname[] = {
+	"subject", "body", "sender", "recipients", "attachments", "other",
+};
+static constexpr unsigned int C_ALL = (1U << C_MAX) - 1;
 
 struct proptag_col {
 	proptag_t tag;
@@ -175,6 +183,21 @@ struct fts_job {
 	bool more = false;
 };
 
+enum class ctx_type { message, rcpt, attach };
+
+/**
+ * @err: result code of a query that failed
+ */
+struct fts_query_ctx {
+	sqlite3 *idx = nullptr;
+	cpid_t cpid = CP_UTF8;
+	int err = SQLITE_OK;
+	std::map<std::string, std::unordered_set<uint64_t>> cache;
+
+	std::optional<std::unordered_set<uint64_t>> match(std::string_view needle, unsigned int colmask);
+	std::optional<std::unordered_set<uint64_t>> eval(const SRestriction &, ctx_type);
+};
+
 }
 
 static constexpr int64_t FTS_SCHEMA = 3;
@@ -215,6 +238,324 @@ static inline bool fts_damaged(int ret)
 static std::string fts_path(const char *dir)
 {
 	return dir + "/exmdb/fts.sqlite3"s;
+}
+
+static inline bool is_string_type(uint16_t t)
+{
+	return t == PT_UNICODE || t == PT_STRING8 ||
+	       t == PT_MV_UNICODE || t == PT_MV_STRING8;
+}
+
+/**
+ * Build an FTS5 query that asks for the trigrams of @raw_needle in the
+ * columns of @colmask.
+ *
+ * Returns an empty string if the index cannot be asked for this needle.
+ */
+static std::string fts_make_query(std::string_view raw_needle,
+    unsigned int colmask)
+{
+	static constexpr size_t max_terms = 24;
+	/* The indexed text is folded in the same way. */
+	auto needle = utf8_fold(raw_needle, FTS_FOLD);
+	if (needle.find('\0') != needle.npos || !utf8_valid(needle.c_str()))
+		return {};
+
+	/* Start of every code point, and the end of the needle */
+	std::vector<size_t> off;
+	for (size_t i = 0; i < needle.size();
+	     i += utf8_byte_num[static_cast<unsigned char>(needle[i])])
+		off.push_back(i);
+	off.push_back(needle.size());
+	if (off.size() < 4)
+		return {};
+	size_t ntri = off.size() - 3;
+	/*
+	 * A subset of the trigrams still yields a superset of the matches.
+	 * Take them at even distances.
+	 */
+	std::vector<size_t> pick;
+	if (ntri <= max_terms) {
+		for (size_t i = 0; i < ntri; ++i)
+			pick.push_back(i);
+	} else {
+		for (size_t i = 0; i < max_terms; ++i)
+			pick.push_back(i * (ntri - 1) / (max_terms - 1));
+		pick.erase(std::unique(pick.begin(), pick.end()), pick.end());
+	}
+
+	std::string q;
+	if (colmask != C_ALL) {
+		q = "{";
+		for (unsigned int c = 0; c < C_MAX; ++c) {
+			if (!(colmask & (1U << c)))
+				continue;
+			if (q.size() > 1)
+				q += ' ';
+			q += fts_colname[c];
+		}
+		q += "}: ";
+	}
+
+	q += '(';
+	bool first = true;
+	for (auto i : pick) {
+		auto tri = std::string_view(needle).substr(off[i], off[i+3] - off[i]);
+		if (!first)
+			q += " AND ";
+		first = false;
+		q += '"';
+		for (auto ch : tri) {
+			if (ch == '"')
+				q += '"';
+			q += ch;
+		}
+		q += '"';
+	}
+	q += ')';
+	return q;
+}
+
+/* Returns the columns that hold @tag in @ctx, or 0 if it is not indexed. */
+static unsigned int fts_colmask(proptag_t tag, ctx_type ctx)
+{
+	/* The matcher reads a string property under either type. */
+	if (PROP_TYPE(tag) == PT_STRING8)
+		tag = CHANGE_PROP_TYPE(tag, PT_UNICODE);
+	switch (ctx) {
+	case ctx_type::message:
+		if (tag == PR_SEARCH_ALL_INDEXED_PROPS)
+			return C_ALL;
+		for (const auto &e : fts_msg_props)
+			if (e.tag == tag)
+				return 1U << e.col;
+		/* All named props are indexed */
+		return PROP_ID(tag) >= 0x8000 ? 1U << C_OTHER : 0;
+	case ctx_type::rcpt:
+		for (auto t : fts_rcpt_props)
+			if (t == tag)
+				return 1U << C_RCPT;
+		return 0;
+	case ctx_type::attach:
+		for (auto t : fts_attach_props)
+			if (t == tag)
+				return 1U << C_ATTACH;
+		return 0;
+	}
+	return 0;
+}
+
+/**
+ * Fill @colmask and @needle for a content restriction.
+ *
+ * Returns false if the index cannot be used for it.
+ */
+static bool fts_leaf(const SContentRestriction &rc, cpid_t cpid, ctx_type ctx,
+    unsigned int &colmask, std::string_view &needle)
+{
+	if (!rc.comparable() || !is_string_type(PROP_TYPE(rc.proptag)))
+		return false;
+	auto ntype = PROP_TYPE(rc.propval.proptag);
+	if (ntype != PT_UNICODE && ntype != PT_STRING8)
+		return false;
+	/* Values are indexed as UTF-8 */
+	auto ltype = PROP_TYPE(rc.proptag);
+	if ((ltype == PT_STRING8 || ltype == PT_MV_STRING8 || ntype == PT_STRING8) &&
+	    cpid != CP_UTF8)
+		return false;
+	switch (rc.fuzzy_level & 0xFFFF & ~(FL_PREFIX_ON_ANY_WORD | FL_PHRASE_MATCH)) {
+	case FL_FULLSTRING:
+	case FL_SUBSTRING:
+	case FL_PREFIX:
+		break;
+	default:
+		return false;
+	}
+	if (rc.propval.pvalue == nullptr)
+		return false;
+	colmask = fts_colmask(rc.proptag, ctx);
+	if (colmask == 0)
+		return false;
+	auto raw = static_cast<const char *>(rc.propval.pvalue);
+	/* The matcher compares ill-formed bytes as they are. */
+	if (!utf8_valid(raw))
+		return false;
+	needle = raw;
+	return !fts_make_query(needle, colmask).empty();
+}
+
+/**
+ * Returns whether @res is RES_AND{EXIST X, NOT EXIST X}. Outlook pads its
+ * quick search with such a term.
+ */
+static bool fts_contradiction(const SRestriction &res)
+{
+	if (res.rt != RES_AND)
+		return false;
+	for (const auto &a : *res.andor) {
+		if (a.rt != RES_EXIST)
+			continue;
+		for (const auto &b : *res.andor)
+			if (b.rt == RES_NOT && b.xnot->res.rt == RES_EXIST &&
+			    b.xnot->res.exist->proptag == a.exist->proptag)
+				return true;
+	}
+	return false;
+}
+
+/**
+ * Returns whether @res has a RES_COUNT for messages. Such a term counts the
+ * messages that the matcher is asked for, and no message may be left out.
+ */
+static bool fts_has_count(const SRestriction &res)
+{
+	switch (res.rt) {
+	case RES_AND:
+	case RES_OR:
+		return std::any_of(res.andor->begin(), res.andor->end(), fts_has_count);
+	case RES_NOT:
+		return fts_has_count(res.xnot->res);
+	case RES_COMMENT:
+	case RES_ANNOTATION:
+		return res.comment->pres != nullptr &&
+		       fts_has_count(*res.comment->pres);
+	case RES_COUNT:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* Whether fts_query_ctx::eval can narrow @res down */
+static bool fts_narrowable(const SRestriction &res, cpid_t cpid, ctx_type ctx)
+{
+	unsigned int colmask = 0;
+	std::string_view needle;
+	switch (res.rt) {
+	case RES_AND:
+		for (const auto &sub : *res.andor)
+			if (fts_narrowable(sub, cpid, ctx))
+				return true;
+		return fts_contradiction(res);
+	case RES_OR:
+		for (const auto &sub : *res.andor)
+			if (!fts_narrowable(sub, cpid, ctx))
+				return false;
+		return true;
+	case RES_CONTENT:
+		return fts_leaf(*res.cont, cpid, ctx, colmask, needle);
+	case RES_SUBRESTRICTION:
+		if (ctx != ctx_type::message)
+			return false;
+		if (res.sub->subobject == PR_MESSAGE_RECIPIENTS)
+			return fts_narrowable(res.sub->res, cpid, ctx_type::rcpt);
+		if (res.sub->subobject == PR_MESSAGE_ATTACHMENTS)
+			return fts_narrowable(res.sub->res, cpid, ctx_type::attach);
+		return false;
+	case RES_COMMENT:
+	case RES_ANNOTATION:
+		return res.comment->pres != nullptr &&
+		       fts_narrowable(*res.comment->pres, cpid, ctx);
+	default:
+		return false;
+	}
+}
+
+std::optional<std::unordered_set<uint64_t>>
+fts_query_ctx::match(std::string_view needle, unsigned int colmask)
+{
+	auto q = fts_make_query(needle, colmask);
+	if (q.empty())
+		return std::nullopt;
+	auto it = cache.find(q);
+	if (it != cache.end())
+		return it->second;
+	auto stm = gx_sql_prep(idx, "SELECT rowid FROM text WHERE text MATCH ?");
+	if (stm == nullptr) {
+		err = sqlite3_errcode(idx);
+		return std::nullopt;
+	}
+	stm.bind_text(1, q);
+	std::unordered_set<uint64_t> set;
+	int ret;
+	while ((ret = stm.step()) == SQLITE_ROW)
+		set.insert(stm.col_uint64(0));
+	if (ret != SQLITE_DONE) {
+		err = ret;
+		return std::nullopt;
+	}
+	return cache.emplace(std::move(q), std::move(set)).first->second;
+}
+
+std::optional<std::unordered_set<uint64_t>>
+fts_query_ctx::eval(const SRestriction &res, ctx_type ctx)
+{
+	unsigned int colmask = 0;
+	std::string_view needle;
+
+	switch (res.rt) {
+	case RES_AND: {
+		if (fts_contradiction(res))
+			return std::unordered_set<uint64_t>{};
+		std::optional<std::unordered_set<uint64_t>> acc;
+		for (const auto &sub : *res.andor) {
+			auto r = eval(sub, ctx);
+			if (!r.has_value())
+				continue;
+			if (!acc.has_value()) {
+				acc = std::move(r);
+				continue;
+			}
+			std::erase_if(*acc, [&](uint64_t m) { return !r->contains(m); });
+		}
+		return acc;
+	}
+	case RES_OR: {
+		/*
+		 * Outlook tests one needle against many properties. Run one
+		 * query per needle.
+		 */
+		std::map<std::string_view, unsigned int> by_needle;
+		std::unordered_set<uint64_t> acc;
+		for (const auto &sub : *res.andor) {
+			if (sub.rt == RES_CONTENT &&
+			    fts_leaf(*sub.cont, cpid, ctx, colmask, needle)) {
+				by_needle[needle] |= colmask;
+				continue;
+			}
+			auto r = eval(sub, ctx);
+			if (!r.has_value())
+				return std::nullopt;
+			acc.merge(*r);
+		}
+		for (const auto &[n, mask] : by_needle) {
+			auto r = match(n, mask);
+			if (!r.has_value())
+				return std::nullopt;
+			acc.insert(r->begin(), r->end());
+		}
+		return acc;
+	}
+	case RES_CONTENT:
+		if (!fts_leaf(*res.cont, cpid, ctx, colmask, needle))
+			return std::nullopt;
+		return match(needle, colmask);
+	case RES_SUBRESTRICTION:
+		if (ctx != ctx_type::message)
+			return std::nullopt;
+		if (res.sub->subobject == PR_MESSAGE_RECIPIENTS)
+			return eval(res.sub->res, ctx_type::rcpt);
+		if (res.sub->subobject == PR_MESSAGE_ATTACHMENTS)
+			return eval(res.sub->res, ctx_type::attach);
+		return std::nullopt;
+	case RES_COMMENT:
+	case RES_ANNOTATION:
+		if (res.comment->pres == nullptr)
+			return std::nullopt;
+		return eval(*res.comment->pres, ctx);
+	default:
+		return std::nullopt;
+	}
 }
 
 /**
@@ -290,6 +631,115 @@ static bool fts_store_guid(const db_conn &db, std::string &guid,
 		return false;
 	last_cn = stm.col_uint64(0);
 	return true;
+}
+
+/**
+ * Look up the messages that can match @res.
+ *
+ * Returns the candidates, or nullopt if the index cannot narrow @res down.
+ * Messages that the index does not cover yet are among the candidates.
+ *
+ * A content table load calls this under the base lock, which it took before
+ * its read transaction. Every change of a message is committed under that
+ * lock, so the index is never ahead of what the caller reads. The search
+ * folder population holds neither. Its candidates are those of the moment
+ * of the index query, as if it had scanned the folders then.
+ * proc_dynamic_event applies the changes after that moment.
+ */
+std::optional<fts_candidates> fts_narrow(const db_conn &db, const char *dir,
+    cpid_t cpid, const SRestriction *res) try
+{
+	if (!g_fts_running || res == nullptr || dir == nullptr)
+		return std::nullopt;
+	if (!fts_narrowable(*res, cpid, ctx_type::message) || fts_has_count(*res))
+		return std::nullopt;
+	auto path = fts_path(dir);
+	sqlite_ptr idx;
+	auto ret = sqlite3_open_v2(path.c_str(), &unique_tie(idx),
+	           SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nullptr);
+	if (ret != SQLITE_OK)
+		/* There is no index yet. */
+		return std::nullopt;
+
+	sqlite3_busy_timeout(idx.get(), 2000);
+	auto t_start = tp_now();
+	int64_t schema = 0, watermark = 0, contentless = 0, fold = 0;
+	std::string guid, have_guid;
+	uint64_t last_cn = 0, cn_before = 0;
+	/*
+	 * cgkreset may set the change numbers back while this runs, and the
+	 * watermark is of no use then. last_cn is compared at the end.
+	 */
+	if (!fts_store_guid(db, guid, cn_before))
+		return std::nullopt;
+	/*
+	 * Matches, watermark and flags have to agree. Read them in one
+	 * transaction.
+	 */
+	auto xact = gx_sql_begin(idx.get(), txn_mode::read);
+	/* The writes of the indexer may never touch the damaged pages. */
+	auto failed = [&](int err) {
+		if (fts_damaged(err)) {
+			xact = xtransaction();
+			fts_invalidate(dir);
+		}
+		return std::nullopt;
+	};
+	if (!xact || fts_has_meta(idx.get()) != SQLITE_ROW ||
+	    !fts_meta_get(idx.get(), "schema", schema) || schema != FTS_SCHEMA ||
+	    !fts_meta_get(idx.get(), "fold", fold) ||
+	    fold != utf8_fold_version() ||
+	    !fts_meta_get(idx.get(), "contentless", contentless) ||
+	    (contentless && !g_fts_contentless) ||
+	    !fts_meta_get(idx.get(), "guid", have_guid) ||
+	    !fts_meta_get(idx.get(), "watermark", watermark) ||
+	    !fts_store_guid(db, guid, last_cn) || have_guid != guid)
+		return failed(sqlite3_errcode(idx.get()));
+	if (static_cast<uint64_t>(watermark) > last_cn)
+		/* The index is of a later state of the store than @db shows. */
+		return std::nullopt;
+
+	fts_query_ctx qc;
+	qc.idx  = idx.get();
+	qc.cpid = cpid;
+	auto set = qc.eval(*res, ctx_type::message);
+	if (!set.has_value())
+		return failed(qc.err);
+
+	fts_candidates cand;
+	cand.mids = std::move(*set);
+	size_t n_hits = cand.mids.size();
+	/* Messages that the index does not cover in full */
+	auto stm = gx_sql_prep(idx.get(), "SELECT mid FROM docs WHERE flags!=0");
+	if (stm == nullptr)
+		return failed(sqlite3_errcode(idx.get()));
+	while ((ret = stm.step()) == SQLITE_ROW)
+		cand.mids.insert(stm.col_uint64(0));
+	if (ret != SQLITE_DONE)
+		return failed(ret);
+	stm.finalize();
+
+	/* Messages that are not indexed yet or have changed since */
+	stm = db.prep("SELECT message_id FROM messages WHERE change_number>?");
+	if (stm == nullptr)
+		return std::nullopt;
+	stm.bind_int64(1, watermark);
+	size_t n_delta = 0;
+	while ((ret = stm.step()) == SQLITE_ROW) {
+		cand.mids.insert(stm.col_uint64(0));
+		++n_delta;
+	}
+	if (ret != SQLITE_DONE)
+		return std::nullopt;
+	if (!fts_store_guid(db, guid, last_cn) || last_cn < cn_before)
+		return std::nullopt;
+	auto t_diff = std::chrono::duration<double>(tp_now() - t_start).count();
+	mlog(LV_DEBUG, "fts: %s: %zu hits, %zu unindexed, %zu candidates in %.3fs",
+	     dir, n_hits, n_delta, cand.mids.size(), t_diff);
+	return cand;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return std::nullopt;
 }
 
 /**

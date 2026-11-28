@@ -34,6 +34,7 @@
 #include <gromox/textmaps.hpp>
 #include <gromox/util.hpp>
 #include "db_engine.hpp"
+#include "fts.hpp"
 #include "parser.hpp"
 
 using LLU = unsigned long long;
@@ -1014,6 +1015,10 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 		pstmt1.finalize();
 	}
 
+	std::optional<fts_candidates> fts_cand;
+	if (prestriction != nullptr && conv_id == nullptr)
+		fts_cand = fts_narrow(db, exmdb_server::get_dir(), cpid, prestriction);
+
 	/*
 	 * [Block 3] Loop for reading the folder content. The first pass either
 	 * fills the MAPI content table, or, in case a sort criteria is
@@ -1022,6 +1027,8 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 	uint64_t last_row_id = 0;
 	while (!rows_done && pstmt.step() == SQLITE_ROW) {
 		uint64_t mid_val = pstmt.col_uint64(0);
+		if (fts_cand.has_value() && !fts_cand->contains(mid_val))
+			continue;
 		if (conv_id != nullptr) {
 			uint64_t parent_fid = 0;
 			if (cu_msg_is_fai(db, mid_val))
