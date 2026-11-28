@@ -953,7 +953,7 @@ void dg_notify(db_conn::NOTIFQ &&notifq)
 
 static bool db_engine_search_folder(const char *dir, cpid_t cpid,
     uint64_t search_fid, uint64_t scope_fid, const RESTRICTION *prestriction,
-    db_conn &db) try
+    db_conn &db, const std::optional<fts_candidates> &fts_cand) try
 {
 	char sql_string[128];
 	auto sql_transact = gx_sql_begin(db.psqlite, txn_mode::read); // ends before writes take place
@@ -980,8 +980,12 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 		return FALSE;
 
 	std::vector<uint64_t> pmessage_ids;
-	while (pstmt.step() == SQLITE_ROW)
-		pmessage_ids.emplace_back(pstmt.col_int64(0));
+	while (pstmt.step() == SQLITE_ROW) {
+		uint64_t mid = pstmt.col_int64(0);
+		if (fts_cand.has_value() && !fts_cand->contains(mid))
+			continue;
+		pmessage_ids.emplace_back(mid);
+	}
 	pstmt.finalize();
 	auto t_start = tp_now();
 	auto cl_1 = HX::make_scope_exit([&]() {
@@ -1191,12 +1195,14 @@ static void *sf_popul_thread(void *param)
 		auto pdb = db_engine_get_db(psearch->dir.c_str());
 		if (!pdb)
 			continue;
+		auto fts_cand = fts_narrow(*pdb, psearch->dir.c_str(),
+		                psearch->cpid, psearch->prestriction);
 		for (auto fld : pfolder_ids) {
 			if (g_dbeng_stop)
 				break;
 			if (!db_engine_search_folder(psearch->dir.c_str(),
 			    psearch->cpid, psearch->folder_id,
-			    fld, psearch->prestriction, *pdb))
+			    fld, psearch->prestriction, *pdb, fts_cand))
 				break;
 		}
 		if (g_dbeng_stop)
