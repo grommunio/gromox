@@ -1820,7 +1820,7 @@ BOOL exmdb_server::movecopy_folder(const char *dir, cpid_t cpid, BOOL b_guest,
 
 BOOL exmdb_server::get_search_criteria(const char *dir, eid_t folder_id,
     uint32_t *psearch_status, RESTRICTION **pprestriction,
-    EID_ARRAY *pfolder_ids)
+    EID_ARRAY *pfolder_ids) try
 {
 	char sql_string[256];
 	
@@ -1848,10 +1848,8 @@ BOOL exmdb_server::get_search_criteria(const char *dir, eid_t folder_id,
 		*psearch_status = SEARCH_STATUS_NOT_INITIALIZED;
 		if (pprestriction != nullptr)
 			*pprestriction = NULL;
-		if (NULL != pfolder_ids) {
-			pfolder_ids->count = 0;
-			pfolder_ids->pids  = nullptr;
-		}
+		if (pfolder_ids != nullptr)
+			pfolder_ids->clear();
 		return TRUE;
 	}
 	uint32_t search_flags = pstmt.col_uint64(1);
@@ -1873,12 +1871,9 @@ BOOL exmdb_server::get_search_criteria(const char *dir, eid_t folder_id,
 	pdb.reset();
 
 	if (pfolder_ids != nullptr) {
-		pfolder_ids->count = src_fo.size();
-		pfolder_ids->pids = cu_alloc<eid_t>(pfolder_ids->count);
-		if (pfolder_ids->pids == nullptr)
-			return false;
-		for (size_t i = 0; i < pfolder_ids->count; ++i)
-			pfolder_ids->pids[i] = eid_t(1, src_fo[i]);
+		pfolder_ids->resize(src_fo.size());
+		for (size_t i = 0; i < src_fo.size(); ++i)
+			(*pfolder_ids)[i] = eid_t(1, src_fo[i]);
 	}
 	*psearch_status = 0;
 	if (db_engine_check_populating(dir, fid_val))
@@ -1893,6 +1888,9 @@ BOOL exmdb_server::get_search_criteria(const char *dir, eid_t folder_id,
 	if (search_flags & RECURSIVE_SEARCH)
 		*psearch_status |= SEARCH_RECURSIVE;
 	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return false;
 }
 
 static bool folder_clear_search_folder(db_conn &db,

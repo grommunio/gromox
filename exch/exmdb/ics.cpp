@@ -7,6 +7,7 @@
 #include <cstring>
 #include <mutex>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include <libHX/scope.hpp>
 #include <gromox/database.h>
@@ -33,20 +34,6 @@ struct ENUM_PARAM {
 
 static std::mutex ics_log_mtx;
 std::string g_exmdb_ics_log_file;
-
-static ec_error_t copy_eids(std::span<const eid_t> in, EID_ARRAY &out)
-{
-	out.count = in.size();
-	if (out.count == 0) {
-		out.pids = nullptr;
-		return ecSuccess;
-	}
-	out.pids = cu_alloc<eid_t>(out.count);
-	if (out.pids == nullptr)
-		return ecServerOOM;
-	memcpy(out.pids, in.data(), sizeof(eid_t) * out.count);
-	return ecSuccess;
-}
 
 static void ics_enum_content_idset(void *vparam, eid_t message_id) try
 {
@@ -126,11 +113,11 @@ BOOL exmdb_server::get_content_sync(const char *dir,
     eid_t folder_id, const char *username, const idset *pgiven,
     const idset *pseen, const idset *pseen_fai, const idset *pread,
     cpid_t cpid, const RESTRICTION *prestriction, BOOL b_ordered,
-	uint32_t *pfai_count, uint64_t *pfai_total, uint32_t *pnormal_count,
-	uint64_t *pnormal_total, EID_ARRAY *pupdated_mids, EID_ARRAY *pchg_mids,
-	uint64_t *plast_cn, EID_ARRAY *pgiven_mids, EID_ARRAY *pdeleted_mids,
-	EID_ARRAY *pnolonger_mids, EID_ARRAY *pread_mids,
-	EID_ARRAY *punread_mids, uint64_t *plast_readcn)
+    uint32_t *pfai_count, uint64_t *pfai_total, uint32_t *pnormal_count,
+    uint64_t *pnormal_total, EID_ARRAY *pupdated_mids, EID_ARRAY *pchg_mids,
+    uint64_t *plast_cn, EID_ARRAY *pgiven_mids, EID_ARRAY *pdeleted_mids,
+    EID_ARRAY *pnolonger_mids, EID_ARRAY *pread_mids,
+    EID_ARRAY *punread_mids, uint64_t *plast_readcn) try
 {
 	sqlite3 *psqlite;
 	
@@ -416,17 +403,8 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 		return FALSE;
 	count = sqlite3_column_int64(stm_select_chg, 0);
 	stm_select_chg.finalize();
-	pchg_mids->count = 0;
-	pupdated_mids->count = 0;
-	if (count > 0) {
-		pupdated_mids->pids = cu_alloc<eid_t>(count);
-		pchg_mids->pids = cu_alloc<eid_t>(count);
-		if (pupdated_mids->pids == nullptr || pchg_mids->pids == nullptr)
-			return FALSE;
-	} else {
-		pupdated_mids->pids = NULL;
-		pchg_mids->pids = NULL;
-	}
+	pchg_mids->clear();
+	pupdated_mids->clear();
 	} /* section 2a */
 
 	/*
@@ -471,9 +449,8 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 		return FALSE;	
 	enum_param.stm_exist.finalize();
 	enum_param.stm_msg.finalize();
-	if (copy_eids(enum_param.pdeleted_eids, *pdeleted_mids) != ecSuccess ||
-	    copy_eids(enum_param.pnolonger_mids, *pnolonger_mids) != ecSuccess)
-		return false;
+	*pdeleted_mids  = std::move(enum_param.pdeleted_eids);
+	*pnolonger_mids = std::move(enum_param.pnolonger_mids);
 	} /* section 3 */
 
 	/* Rollback transaction (no changes were made anyway) */
@@ -488,13 +465,8 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 		return FALSE;
 	int64_t count = sqlite3_column_int64(stm_select_exist, 0);
 	stm_select_exist.finalize();
-	pgiven_mids->count = 0;
-	if (count <= 0) {
-		pgiven_mids->pids = NULL;
-	} else {
-		pgiven_mids->pids = cu_alloc<eid_t>(count);
-		if (pgiven_mids->pids == nullptr)
-			return FALSE;
+	pgiven_mids->clear();
+	if (count > 0) {
 		auto stm_select_ex = gx_sql_prep(psqlite, "SELECT message_id"
 		                     " FROM existence ORDER BY message_id DESC");
 		if (stm_select_ex == nullptr)
@@ -517,18 +489,9 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 			return FALSE;
 		uint64_t count = sqlite3_column_int64(stm_select_rd, 0);
 		stm_select_rd.finalize();
-		pread_mids->count = 0;
-		punread_mids->count = 0;
-		if (count <= 0) {
-			pread_mids->pids = NULL;
-			punread_mids->pids = NULL;
-		} else {
-			pread_mids->pids = cu_alloc<eid_t>(count);
-			if (pread_mids->pids == nullptr)
-				return FALSE;
-			punread_mids->pids = cu_alloc<eid_t>(count);
-			if (punread_mids->pids == nullptr)
-				return FALSE;
+		pread_mids->clear();
+		punread_mids->clear();
+		if (count > 0) {
 			stm_select_rd = gx_sql_prep(psqlite,
 					"SELECT message_id, read_state FROM reads");
 			if (stm_select_rd == nullptr)
@@ -553,10 +516,8 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 				return false;
 		}
 	} else {
-		pread_mids->count = 0;
-		pread_mids->pids = NULL;
-		punread_mids->count = 0;
-		punread_mids->pids = NULL;
+		pread_mids->clear();
+		punread_mids->clear();
 	} /* section 5 */
 
 	if (g_exmdb_ics_log_file.empty())
@@ -598,6 +559,9 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 		fprintf(lf, "%llxh,", mid);
 	fprintf(lf, "}\nlastcn=%llxh\n", LLU{*plast_cn});
 	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return false;
 }
 
 static void ics_enum_hierarchy_idset(void *vparam, eid_t folder_id) try
@@ -799,13 +763,8 @@ BOOL exmdb_server::get_hierarchy_sync(const char *dir,
 		return FALSE;
 	ssize_t count = sqlite3_column_int64(stm_select_exist, 0);
 	stm_select_exist.finalize();
-	pgiven_fids->count = 0;
-	if (count <= 0) {
-		pgiven_fids->pids = NULL;
-	} else {
-		pgiven_fids->pids = cu_alloc<eid_t>(count);
-		if (pgiven_fids->pids == nullptr)
-			return FALSE;
+	pgiven_fids->clear();
+	if (count > 0) {
 		auto stm_select_ex = gx_sql_prep(psqlite, "SELECT folder_id"
 		                     " FROM existence ORDER BY folder_id DESC");
 		if (stm_select_ex == nullptr)
@@ -838,15 +797,7 @@ BOOL exmdb_server::get_hierarchy_sync(const char *dir,
 		    &enum_param, ics_enum_hierarchy_idset))
 			return FALSE;	
 
-	pdeleted_fids->count = enum_param.pdeleted_eids.size();
-	pdeleted_fids->pids = cu_alloc<eid_t>(pdeleted_fids->size());
-	if (NULL == pdeleted_fids->pids) {
-		pdeleted_fids->count = 0;
-		return FALSE;
-	}
-	if (pdeleted_fids->size() > 0)
-		memcpy(pdeleted_fids->pids, enum_param.pdeleted_eids.data(),
-			sizeof(uint64_t) * pdeleted_fids->size());
+	*pdeleted_fids = std::move(enum_param.pdeleted_eids);
 	} /* section 5 */
 
 	if (g_exmdb_ics_log_file.empty())

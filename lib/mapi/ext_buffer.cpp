@@ -1677,35 +1677,6 @@ pack_result EXT_PULL::g_flatentry_a(BINARY_ARRAY *r)
 	return pack_result::ok;
 }
 
-pack_result EXT_PULL::g_eid_a(EID_ARRAY *r, uint8_t ix)
-{
-	size_t count = 0;
-	if (ix == 2) {
-		uint16_t z;
-		TRY(g_uint16(&z));
-		CLAMP16(z);
-		count = z;
-	} else {
-		uint32_t z;
-		TRY(g_uint32(&z));
-		CLAMP32(z);
-		count = z;
-	}
-	r->count = count;
-	if (r->count == 0) {
-		r->pids = NULL;
-		return pack_result::ok;
-	}
-	r->pids = anew<eid_t>(r->count);
-	if (r->pids == nullptr) {
-		r->count = 0;
-		return pack_result::alloc;
-	}
-	for (size_t i = 0; i < r->count; ++i)
-		TRY(g_uint64(&r->pids[i].m_value));
-	return pack_result::ok;
-}
-
 pack_result EXT_PULL::g_systime(SYSTEMTIME *r)
 {
 	TRY(g_int16(&r->year));

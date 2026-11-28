@@ -4855,7 +4855,7 @@ ec_error_t zs_getsearchcriteria(GUID hsession,
 	if (pfolder_array->pbin == nullptr)
 		return ecServerOOM;
 	for (size_t i = 0; i < folder_ids.size(); ++i) {
-		auto pbin = cu_fid_to_entryid(*pstore, folder_ids.pids[i]);
+		auto pbin = cu_fid_to_entryid(*pstore, folder_ids[i]);
 		if (pbin == nullptr)
 			return ecError;
 		pfolder_array->pbin[i] = *pbin;

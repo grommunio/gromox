@@ -4374,21 +4374,24 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
 		mSyncFolderItemsResponseMessage msg;
 		msg.Changes.reserve(std::min(chg_mids.size() + deleted_mids.size() +
 			read_mids.size() + unread_mids.size(), static_cast<size_t>(maxItems)));
-		deleted_mids.count = std::min(deleted_mids.size(), static_cast<size_t>(maxItems));
+		if (deleted_mids.size() > maxItems)
+			deleted_mids.resize(maxItems);
 		maxItems -= deleted_mids.size();
 		for (auto mid : deleted_mids) {
 			msg.Changes.emplace_back(tSyncFolderItemsDelete(templId.messageId(mid).serialize()));
 			syncState.given.remove(mid);
 		}
 		clipped = clipped || nolonger_mids.size() > maxItems;
-		nolonger_mids.count = std::min(nolonger_mids.size(), static_cast<size_t>(maxItems));
+		if (nolonger_mids.size() > maxItems)
+			nolonger_mids.resize(maxItems);
 		maxItems -= nolonger_mids.size();
 		for (auto mid : nolonger_mids) {
 			msg.Changes.emplace_back(tSyncFolderItemsDelete(templId.messageId(mid).serialize()));
 			syncState.given.remove(mid);
 		}
 		clipped = clipped || chg_mids.size() > maxItems;
-		chg_mids.count = std::min(chg_mids.size(), static_cast<size_t>(maxItems));
+		if (chg_mids.size() > maxItems)
+			chg_mids.resize(maxItems);
 		maxItems -= chg_mids.size();
 		for (auto mid : chg_mids) {
 			auto changeNum = ctx.getItemProp<const uint64_t>(dir, mid, PidTagChangeNumber);
@@ -4408,14 +4411,14 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
 		}
 		uint32_t readSynced = syncState.readOffset;
 		uint32_t skip = std::min(static_cast<size_t>(syncState.readOffset), std::min(read_mids.size(), static_cast<size_t>(UINT32_MAX)));
-		read_mids.count = std::min(read_mids.size() - skip, static_cast<size_t>(maxItems)) + skip;
+		read_mids.resize(std::min(read_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
 		maxItems -= read_mids.size() - skip;
 		clipped = clipped || read_mids.size() - skip > maxItems;
 		for (auto mid : read_mids)
 			msg.Changes.emplace_back(tSyncFolderItemsReadFlag{{}, tItemId(templId.messageId(mid).serialize()), true});
 		readSynced += read_mids.size() - skip;
 		skip = std::min(unread_mids.size(), syncState.readOffset - read_mids.size() + skip);
-		unread_mids.count = std::min(unread_mids.size() - skip, static_cast<size_t>(maxItems)) + skip;
+		unread_mids.resize(std::min(unread_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
 		clipped = clipped || unread_mids.size() - skip > maxItems;
 		for (auto mid : unread_mids)
 			msg.Changes.emplace_back(tSyncFolderItemsReadFlag{{}, tItemId(templId.messageId(mid).serialize()), false});
