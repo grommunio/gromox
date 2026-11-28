@@ -1147,8 +1147,9 @@ void sCalendarMeetingRequestCommon::update(const sShape &shape)
 				std::optional<TZDEF> tzdef;
 				if (auto bin = shape.get<BINARY>(NtAppointmentTimeZoneDefinitionRecur, sShape::FL_ANY))
 					tzdef = EXT_PULL::bin_to_tzdef(*bin);
-				process_occurrences(entryid_propval, apprecurr, modOccs,
-					delOccs, tzdef ? &*tzdef : nullptr, tz_offset);
+				if (entryid_propval != nullptr)
+					process_occurrences(entryid_propval, apprecurr, modOccs,
+						delOccs, tzdef ? &*tzdef : nullptr, tz_offset);
 				if (modOccs.size() > 0)
 					ModifiedOccurrences.emplace(modOccs);
 				if (delOccs.size() > 0)
