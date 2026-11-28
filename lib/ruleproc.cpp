@@ -1400,7 +1400,7 @@ static ec_error_t rx_fwd_compose(const rxparam &par,
 	auto omid = p.get<const char>(PR_INTERNET_MESSAGE_ID);
 	if (!znoval(omid)) {
 		auto refs = p.get<const char>(PR_INTERNET_REFERENCES);
-		auto nrefs = znoval(refs) ? std::string(omid) : std::string(refs) + " " + omid;
+		std::string nrefs = znoval(refs) ? omid : std::string(refs) + " " + omid;
 		if ((err = o.set(PR_IN_REPLY_TO_ID, omid)) != ecSuccess ||
 		    (err = o.set(PR_INTERNET_REFERENCES, nrefs.c_str())) != ecSuccess)
 			return err;

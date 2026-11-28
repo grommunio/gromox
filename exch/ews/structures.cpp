@@ -946,7 +946,9 @@ void sCalendarMeetingRequestCommon::loadConflicts(const char *user,
 	std::vector<freebusy_event> events;
 	if (get_freebusy(user, dir, org, start, end, events) != ecSuccess)
 		return;
-	auto self = goid != nullptr ? goid_to_uid(*goid) : std::string();
+	std::string self;
+	if (goid != nullptr)
+		self = goid_to_uid(*goid);
 	bool selfSeen = false;
 	auto &conflicts = ConflictingMeetings.emplace();
 	auto &adjacent = AdjacentMeetings.emplace();
@@ -4277,7 +4279,9 @@ void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
 	if (dst.rt == mapi_rtype::property && PROP_TYPE(dst.prop->proptag) == PT_UNICODE) {
 		/* An address that does not resolve is compared as is */
 		auto addr = static_cast<const char *>(dst.prop->propval.pvalue);
-		auto essdn = getEssdn ? getEssdn(addr) : std::string();
+		std::string essdn;
+		if (getEssdn)
+			essdn = getEssdn(addr);
 		viaEx = retag(f->addr);
 		if (!essdn.empty())
 			viaEx->prop->propval.pvalue = EWSContext::cpystr(essdn);

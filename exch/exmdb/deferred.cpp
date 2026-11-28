@@ -255,7 +255,7 @@ static void *defer_thread(void *)
 			g_cv.wait_for(lk, std::chrono::seconds(secs));
 			continue;
 		}
-		auto dir = it->second.dir;
+		std::string dir = it->second.dir;
 		auto mid = it->second.mid;
 		g_queue.erase(it);
 		lk.unlock();
