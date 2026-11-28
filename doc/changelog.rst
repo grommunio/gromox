@@ -1,6 +1,9 @@
-Schedule
-========
-It's ready when it's ready.
+
+Description
+===========
+The intent of this file is to have a curated set, reduced to a managable size
+for the reader, not a replica of the Git history/changelog. The concept is
+sometimes known as the "NEWS" file in other software projects.
 
 
 Gromox 3.14 (2026-11-24)
