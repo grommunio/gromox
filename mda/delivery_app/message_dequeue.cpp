@@ -429,9 +429,8 @@ static void *mdq_thrwork(void *arg)
 				0 == strcmp(direntp->d_name, "..")) {
 				continue;
 			}
-			if (g_current_mem == g_max_memory) {
+			if (g_current_mem >= g_max_memory)
 				break;
-			}
 			std::string file_name;
 			try {
 				file_name = g_path_mess + "/" + direntp->d_name;
