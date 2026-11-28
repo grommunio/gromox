@@ -1762,6 +1762,12 @@ bool fts_affects_text(proptag_t tag)
 	return tag == PR_HTML || tag == PR_RTF_COMPRESSED;
 }
 
+/* Whether the index is in use in this process */
+bool fts_enabled()
+{
+	return g_fts_running;
+}
+
 void fts_reload(const config_file &cfg)
 {
 	g_fts_enabled = parse_bool(cfg.get_value("exmdb_fts_index"));

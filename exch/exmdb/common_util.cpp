@@ -1834,7 +1834,8 @@ static GP_RESULT gp_folderprop(proptag_t tag, TAGGED_PROPVAL &pv,
 		pv.pvalue = u;
 		if (u == nullptr)
 			return GP_ERR;
-		*u = false;
+		/* Outlook then searches via PR_SEARCH_ALL_INDEXED_PROPS */
+		*u = fts_enabled();
 		return GP_ADV;
 	}
 	case PR_SUBFOLDERS: {
