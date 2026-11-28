@@ -362,8 +362,10 @@ static void *mdl_thrwork(void *arg)
 			ptr += sizeof(uint32_t);
 			size -= sizeof(uint32_t);
 
-			if (size == 0)
+			if (size == 0) {
 				mlog(LV_WARN, "W-1559: garbage in %s; review and delete", temp_path.c_str());
+				continue;
+			}
 			auto zlen = strnlen(ptr, size);
 			if (zlen > INT32_MAX)
 				zlen = INT32_MAX;
@@ -373,13 +375,17 @@ static void *mdl_thrwork(void *arg)
 			         "%.*s", static_cast<int>(zlen), ptr);
 			ptr += zlen;
 			size -= zlen;
-			if (size == 0 || *ptr != '\0')
+			if (size == 0 || *ptr != '\0') {
 				mlog(LV_WARN, "W-1570: garbage in %s; review and delete", temp_path.c_str());
+				continue;
+			}
 			++ptr;
 			--size;
 
-			if (size == 0)
+			if (size == 0) {
 				mlog(LV_WARN, "W-1590: garbage in %s; review and delete", temp_path.c_str());
+				continue;
+			}
 			zlen = strnlen(ptr, size);
 			/* Need \0 for going on */
 			delivery_status deliv_ret;
