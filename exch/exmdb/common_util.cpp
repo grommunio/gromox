@@ -52,6 +52,7 @@
 #include <gromox/usercvt.hpp>
 #include <gromox/util.hpp>
 #include "db_engine.hpp"
+#include "fts.hpp"
 #define S2A(x) reinterpret_cast<const char *>(x)
 
 using XUI = unsigned int;
@@ -4551,6 +4552,11 @@ bool cu_eval_msg_restriction(const db_conn &psqlite,
 		auto rcon = pres->cont;
 		if (!rcon->comparable())
 			return FALSE;
+		if (PROP_ID(rcon->proptag) == PROP_ID(PR_SEARCH_ALL_INDEXED_PROPS))
+			/* The needle of a string tag is a string. */
+			return (PROP_TYPE(rcon->proptag) == PT_UNICODE ||
+			       PROP_TYPE(rcon->proptag) == PT_STRING8) &&
+			       fts_eval_all_indexed(psqlite, message_id, *rcon);
 		if (!cu_get_property(MAPI_MESSAGE,
 		    message_id, cpid, psqlite, rcon->proptag, &pvalue))
 			return FALSE;
