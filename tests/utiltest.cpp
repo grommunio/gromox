@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <libHX/endian.h>
 #include <libHX/string.h>
+#include <sys/stat.h>
 #include <gromox/cookie_parser.hpp>
 #include <gromox/element_data.hpp>
 #include <gromox/ext_buffer.hpp>
@@ -1259,6 +1260,7 @@ static int runner()
 
 int main(int argc, char **argv)
 {
+	umask(077);
 	static_assert(sizeof(cpu_to_le16(0)) == sizeof(uint16_t));
 	static_assert(sizeof(cpu_to_le32(0)) == sizeof(uint32_t));
 	static_assert(sizeof(cpu_to_le64(0)) == sizeof(uint64_t));
