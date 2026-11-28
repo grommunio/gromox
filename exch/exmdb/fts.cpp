@@ -121,12 +121,16 @@ static constexpr proptag_t fts_attach_props[] = {
 };
 
 /**
+ * %DOC_PARTIAL: the index does not hold the text as the matcher sees it.
+ *               A value was cut at exmdb_fts_max_text, is not UTF-8 or is
+ *               stored in a code page.
  * %DOC_FAILED:  the message could not be read
  * %DOC_DIRTY:   the message changed without a new change number
  * %DOC_READING: the indexer is reading the message again
  */
 enum {
-	DOC_FAILED = 0x2U, DOC_DIRTY = 0x4U, DOC_READING = 0x8U,
+	DOC_PARTIAL = 0x1U, DOC_FAILED = 0x2U, DOC_DIRTY = 0x4U,
+	DOC_READING = 0x8U,
 };
 
 /**
@@ -506,6 +510,45 @@ static size_t fts_cut(std::string_view s, size_t max)
 	return max;
 }
 
+/**
+ * Returns whether an indexed property of message @mid is a string in a code
+ * page. The matcher converts such a value by the code page of the client,
+ * and the index holds it unconverted. Some code pages read even ASCII bytes
+ * as other characters.
+ */
+static bool fts_has_cp_text(const db_conn &db, uint64_t mid)
+{
+	static const std::string query = [] {
+		std::string m, r, a;
+		for (const auto &e : fts_msg_props)
+			m += std::to_string(PROP_ID(e.tag)) + ",";
+		for (auto tag : fts_rcpt_props)
+			r += std::to_string(PROP_ID(tag)) + ",";
+		for (auto tag : fts_attach_props)
+			a += std::to_string(PROP_ID(tag)) + ",";
+		/*
+		 * The low 12 bits are the same for PT_STRING8 and
+		 * PT_MV_STRING8. No property has the ID 0.
+		 */
+		return "SELECT 1 FROM message_properties "
+		       "WHERE message_id=?1 AND proptag&4095=30 AND "
+		       "(proptag>=2147483648 OR proptag>>16 IN (" + m + "0)) "
+		       "UNION ALL SELECT 1 FROM recipients AS r "
+		       "JOIN recipients_properties AS p ON p.recipient_id=r.recipient_id "
+		       "WHERE r.message_id=?1 AND p.proptag&4095=30 AND "
+		       "p.proptag>>16 IN (" + r + "0) "
+		       "UNION ALL SELECT 1 FROM attachments AS a "
+		       "JOIN attachment_properties AS p ON p.attachment_id=a.attachment_id "
+		       "WHERE a.message_id=?1 AND p.proptag&4095=30 AND "
+		       "p.proptag>>16 IN (" + a + "0)";
+	}();
+	auto stm = db.prep(query.c_str());
+	if (stm == nullptr)
+		return true;
+	stm.bind_int64(1, mid);
+	return stm.step() != SQLITE_DONE;
+}
+
 /* Read the indexable text of one message from the store */
 static void fts_gather(const db_conn &db, fts_doc &doc)
 {
@@ -514,14 +557,21 @@ static void fts_gather(const db_conn &db, fts_doc &doc)
 	auto ok = fts_collect(db, doc.mid, [&](fts_col c, const char *raw) {
 		auto &dst = doc.col[c];
 		std::string_view text = raw;
-		if (text.size() > max_text)
+		/* The tokenizer reads ill-formed bytes its own way. */
+		if (!utf8_valid(raw))
+			doc.flags |= DOC_PARTIAL;
+		if (text.size() > max_text) {
 			/* What is beyond the limit need not be folded. */
 			text = text.substr(0, fts_cut(text, max_text));
+			doc.flags |= DOC_PARTIAL;
+		}
 		auto folded = utf8_fold(text, FTS_FOLD);
 		/* One byte is for the separator. */
 		size_t room = max_text > dst.size() + 1 ?
 		              max_text - dst.size() - 1 : 0;
 		auto len = fts_cut(folded, room);
+		if (len < folded.size())
+			doc.flags |= DOC_PARTIAL;
 		if (len == 0)
 			return true;
 		if (!dst.empty())
@@ -532,6 +582,8 @@ static void fts_gather(const db_conn &db, fts_doc &doc)
 	/* An unreadable body comes as a placeholder or not at all. */
 	if (!ok || g_fts_read_failed)
 		doc.flags |= DOC_FAILED;
+	else if (fts_has_cp_text(db, doc.mid))
+		doc.flags |= DOC_PARTIAL;
 }
 
 /* Whether the run has to end */
