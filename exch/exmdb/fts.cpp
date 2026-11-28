@@ -1271,6 +1271,19 @@ static bool fts_mark(const char *dir, uint64_t mid, bool all) try
 }
 
 /**
+ * Mark a message for reindexing. This is for a change of its text without a
+ * new change number, and for a change number that was allocated earlier.
+ *
+ * The caller is inside its write transaction on the store and has not
+ * changed the message yet, or it has and will not commit before this
+ * returns. It must not commit if the result is false.
+ */
+bool fts_mark_dirty(const char *dir, uint64_t mid)
+{
+	return fts_mark(dir, mid, false);
+}
+
+/**
  * Declare the index of a store void, for a change of all change numbers.
  * The same rules apply as they do for `fts_mark_dirty`.
  */
@@ -1283,6 +1296,20 @@ bool fts_invalidate(const char *dir)
 void fts_read_failed()
 {
 	g_fts_read_failed = true;
+}
+
+/* Whether a change of property @tag changes the indexed text of a message */
+bool fts_affects_text(proptag_t tag)
+{
+	switch (PROP_TYPE(tag)) {
+	case PT_UNICODE:
+	case PT_STRING8:
+	case PT_MV_UNICODE:
+	case PT_MV_STRING8:
+		return true;
+	}
+	/* PR_BODY may be made from these. */
+	return tag == PR_HTML || tag == PR_RTF_COMPRESSED;
 }
 
 void fts_reload(const config_file &cfg)

@@ -13,6 +13,8 @@ extern int fts_run();
 extern void fts_stop();
 extern void fts_touch(const char *dir, bool now = false);
 extern void fts_cancel(const char *dir);
+extern bool fts_mark_dirty(const char *dir, uint64_t mid);
 extern bool fts_invalidate(const char *dir);
 extern void fts_read_failed();
+extern bool fts_affects_text(gromox::proptag_t);
 extern bool fts_eval_all_indexed(const db_conn &, uint64_t msgid, const SContentRestriction &);
