@@ -56,10 +56,6 @@ using LLU = unsigned long long;
 using GCV_ARRAY = LONGLONG_ARRAY;
 using namespace gromox;
 
-struct db_close {
-	STATIC_IN_CXX23 void operator()(sqlite3 *x) CONST_BEFORE_CXX23;
-};
-
 namespace {
 
 struct POPULATING_NODE {
