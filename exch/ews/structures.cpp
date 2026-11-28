@@ -1087,7 +1087,7 @@ void sCalendarMeetingRequestCommon::update(const sShape &shape)
 		if (!tzid.empty()) {
 			timezoneId(tzid);
 			if (!tzstart && !tzend)
-				tzstart = TZDEF{tzid, {}};
+				tzstart.emplace(tzid);
 		}
 	}
 	if (tzstart || tzend) {

@@ -644,7 +644,7 @@ ec_error_t get_freebusy(const char *username, const char *dir, const char *org,
 		if (flag == nullptr || *flag == 0) {
 			fb_data.emplace_back(FBE{
 				.start_time = start_whole, .end_time = end_whole,
-				.id = id, .subject = FBE::optnul(subject),
+				.id = std::move(id), .subject = FBE::optnul(subject),
 				.location = FBE::optnul(location),
 				.busy_status = static_cast<uint32_t>(busy_type),
 				.has_details = detailed,

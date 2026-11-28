@@ -530,9 +530,12 @@ void process(mConvertIdRequest &&request, XMLElement *response, EWSContext &ctx)
 			auto mailbox = convertid_owner(ctx, id).value_or(aid.Mailbox);
 			if (request.DestinationFormat == Enum::EwsId ||
 			    request.DestinationFormat == Enum::EwsLegacyId)
-				msg.AlternateId = tAlternateId(request.DestinationFormat, base64_encode(id.serializeId()), mailbox);
+				msg.AlternateId = tAlternateId(request.DestinationFormat,
+				                  base64_encode(id.serializeId()),
+				                  std::move(mailbox));
 			else if (request.DestinationFormat == Enum::HexEntryId)
-				msg.AlternateId = tAlternateId(request.DestinationFormat, hexEncode(id.Id), mailbox);
+				msg.AlternateId = tAlternateId(request.DestinationFormat,
+				                  hexEncode(id.Id), std::move(mailbox));
 			else
 				throw EWSError::InternalServerError(E3253);
 			data.ResponseMessages.emplace_back(std::move(msg));
@@ -1416,8 +1419,8 @@ static void updateRef(const EWSContext &ctx, const tItemId &refId,
 	}
 	if (pf.location == sFolderSpec::PRIVATE && rights & frightsDeleteAny &&
 	    isRequest) {
-		refDir = rdir;
-		refMid = mid;
+		refDir = std::move(rdir);
+		refMid = std::move(mid);
 	}
 }
 

@@ -5311,7 +5311,7 @@ std::vector<TAGGED_PROPVAL> EWSContext::submitIdentity(const std::string &dir,
 	}
 	std::string sender = user;
 	if (!repr.empty() && strcasecmp(repr.c_str(), user) != 0 && sendAs(repr))
-		sender = repr;
+		sender = std::move(repr);
 	auto cur = smtpOf(PR_SENDER_SMTP_ADDRESS, PR_SENDER_ADDRTYPE,
 	           PR_SENDER_EMAIL_ADDRESS);
 	if (strcasecmp(cur.c_str(), sender.c_str()) != 0)
@@ -5628,7 +5628,7 @@ void EWSContext::send(const std::string &dir, uint64_t log_msg_id,
 		return;
 	if (rcpts.empty())
 		throw EWSError::MissingRecipients(E3115);
-	auto err = cu_send_vmail(mail, m_plugin.smtp_url.c_str(),
+	auto err = cu_send_vmail(std::move(mail), m_plugin.smtp_url.c_str(),
 	           m_auth_info.username, rcpts);
 	if (err != ecSuccess)
 		throw DispatchError(E3117(err));

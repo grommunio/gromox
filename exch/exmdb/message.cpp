@@ -1501,7 +1501,7 @@ ec_error_t exmdb_execute_deferred_send(const char *dir, uint64_t mid_val) try
 	if (ret != ecSuccess)
 		return ret;
 
-	ret = cu_send_vmail(vmail, g_exmdb_smtp_url.c_str(),
+	ret = cu_send_vmail(std::move(vmail), g_exmdb_smtp_url.c_str(),
 	      ev_from, rcpt_list);
 	if (ret != ecSuccess) {
 		mlog(LV_ERR, "E-1760: deferred send %s:m%llu via SMTP failed: %s",
