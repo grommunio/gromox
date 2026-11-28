@@ -1571,17 +1571,26 @@ static void *cu_get_object_text(sqlite3 *psqlite,
 		auto blk = cu_get_object_text_vx(dir, cid.c_str(), proptag, proptag1, cpid, 2);
 		if (blk != nullptr)
 			return blk;
-		if (errno != ENOENT)
+		if (errno != ENOENT) {
+			fts_read_failed();
 			return nullptr;
+		}
 		blk = cu_get_object_text_vx(dir, cid.c_str(), proptag, proptag1, cpid, 1);
 		if (blk != nullptr)
 			return blk;
-		if (errno != ENOENT)
+		if (errno != ENOENT) {
+			fts_read_failed();
 			return nullptr;
+		}
+		/* The v0 reader can fail without setting errno. */
+		errno = 0;
 		blk = cu_get_object_text_v0(dir, cid.c_str(), proptag, proptag1, cpid);
 		if (blk != nullptr)
 			return blk;
 	}
+	/* The replacement text must not get into the full-text index. */
+	if (g_dbg_synth_content != 2 && errno != ENOENT)
+		fts_read_failed();
 	auto str = fmt::format("[CID={} Tag={:x}] {}", cid, proptag,
 		   g_dbg_synth_content <= 1 ? "Property/Attachment absent" :
 		   "Filler text for debugging");

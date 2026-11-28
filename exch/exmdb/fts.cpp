@@ -121,22 +121,24 @@ static constexpr proptag_t fts_attach_props[] = {
 };
 
 /**
+ * %DOC_FAILED:  the message could not be read
  * %DOC_DIRTY:   the message changed without a new change number
  * %DOC_READING: the indexer is reading the message again
  */
 enum {
-	DOC_DIRTY = 0x4U, DOC_READING = 0x8U,
+	DOC_FAILED = 0x2U, DOC_DIRTY = 0x4U, DOC_READING = 0x8U,
 };
 
 /**
  * @changed:   a mark was set since the last run began
+ * @retry:     documents with DOC_FAILED have yet to be read again
  * @cancel:    the store is wanted elsewhere and the run has to end
  * @watermark: change number at which the index was last found complete,
  *             or 0 if that is not known
  */
 struct store_ent {
 	bool is_private = true, queued = false, running = false;
-	bool changed = false;
+	bool changed = false, retry = true;
 	gromox::atomic_bool cancel{false};
 	uint64_t watermark = 0;
 	time_point last_run{}, due{};
@@ -193,7 +195,7 @@ static std::condition_variable g_fts_cv;
 static std::unordered_map<std::string, store_ent> g_fts_stores;
 static std::list<std::string> g_fts_queue;
 static std::vector<pthread_t> g_fts_threads;
-static thread_local bool g_fts_in_worker;
+static thread_local bool g_fts_in_worker, g_fts_read_failed;
 
 /* Whether @ret says that the index file is broken */
 static inline bool fts_damaged(int ret)
@@ -508,7 +510,8 @@ static size_t fts_cut(std::string_view s, size_t max)
 static void fts_gather(const db_conn &db, fts_doc &doc)
 {
 	size_t max_text = g_fts_max_text;
-	fts_collect(db, doc.mid, [&](fts_col c, const char *raw) {
+	g_fts_read_failed = false;
+	auto ok = fts_collect(db, doc.mid, [&](fts_col c, const char *raw) {
 		auto &dst = doc.col[c];
 		std::string_view text = raw;
 		if (text.size() > max_text)
@@ -526,6 +529,9 @@ static void fts_gather(const db_conn &db, fts_doc &doc)
 		dst.append(folded, 0, len);
 		return true;
 	});
+	/* An unreadable body comes as a placeholder or not at all. */
+	if (!ok || g_fts_read_failed)
+		doc.flags |= DOC_FAILED;
 }
 
 /* Whether the run has to end */
@@ -887,11 +893,12 @@ static bool fts_index_sweep(fts_job &j)
  * Bring the index of one store up to date, for five seconds at most.
  * @cancel:   set by another thread when the run has to end
  * @known_wm: change number at which the index was last found complete, or 0
+ * @retry:    read the documents with DOC_FAILED again
  *
  * Returns true if work is left and the store has to be queued again.
  */
 static bool fts_catchup(const std::string &dir, bool is_private,
-    const gromox::atomic_bool &cancel, uint64_t &known_wm)
+    const gromox::atomic_bool &cancel, uint64_t &known_wm, bool &retry)
 {
 	unsigned int env_flags = is_private ? EM_PRIVATE : 0;
 	exmdb_server::build_env(env_flags, dir.c_str());
@@ -938,7 +945,19 @@ static bool fts_catchup(const std::string &dir, bool is_private,
 	j.last_cn   = last_cn;
 	j.t_end     = tp_now() + std::chrono::seconds(5);
 	auto wm = static_cast<uint64_t>(watermark);
-	bool ok = fts_index_new(j, wm);
+	bool ok = true;
+	if (retry) {
+		/* The cause of a read error may be gone after a restart. */
+		auto stm = gx_sql_prep(j.idx, "UPDATE docs SET flags=flags|? "
+		           "WHERE flags!=0 AND flags&?");
+		if (stm != nullptr) {
+			stm.bind_int64(1, DOC_DIRTY);
+			stm.bind_int64(2, DOC_FAILED);
+		}
+		ok = (stm != nullptr && stm.step() == SQLITE_DONE) || fts_fail(j);
+		retry = !ok;
+	}
+	ok = ok && fts_index_new(j, wm);
 	if (ok && !j.more)
 		ok = fts_index_dirty(j);
 	if (ok && !j.more)
@@ -993,20 +1012,21 @@ static void *fts_worker(void *)
 		ent.queued = false;
 		ent.running = true;
 		ent.cancel = false;
-		bool priv = ent.is_private;
+		bool priv = ent.is_private, retry = ent.retry;
 		/* A mark is a change that the watermark does not show. */
 		uint64_t known_wm = ent.changed ? 0 : ent.watermark;
 		ent.changed = false;
 		lk.unlock();
 		bool more = false;
 		try {
-			more = fts_catchup(cur.front(), priv, ent.cancel, known_wm);
+			more = fts_catchup(cur.front(), priv, ent.cancel, known_wm, retry);
 		} catch (const std::bad_alloc &) {
 			mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
 		}
 		lk.lock();
 		ent.running = false;
 		ent.watermark = known_wm;
+		ent.retry = retry;
 		ent.last_run = tp_now();
 
 		/* A cancelled run is not taken up again at once. */
@@ -1175,6 +1195,12 @@ static bool fts_mark(const char *dir, uint64_t mid, bool all) try
 bool fts_invalidate(const char *dir)
 {
 	return fts_mark(dir, 0, true);
+}
+
+/* A content file could not be read. This is for fts_gather. */
+void fts_read_failed()
+{
+	g_fts_read_failed = true;
 }
 
 void fts_reload(const config_file &cfg)
