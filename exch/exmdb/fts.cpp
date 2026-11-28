@@ -121,12 +121,22 @@ static constexpr proptag_t fts_attach_props[] = {
 };
 
 /**
+ * %DOC_DIRTY:   the message changed without a new change number
+ * %DOC_READING: the indexer is reading the message again
+ */
+enum {
+	DOC_DIRTY = 0x4U, DOC_READING = 0x8U,
+};
+
+/**
+ * @changed:   a mark was set since the last run began
  * @cancel:    the store is wanted elsewhere and the run has to end
  * @watermark: change number at which the index was last found complete,
  *             or 0 if that is not known
  */
 struct store_ent {
 	bool is_private = true, queued = false, running = false;
+	bool changed = false;
 	gromox::atomic_bool cancel{false};
 	uint64_t watermark = 0;
 	time_point last_run{}, due{};
@@ -136,6 +146,7 @@ using sqlite_ptr = std::unique_ptr<sqlite3, db_close>;
 
 struct fts_doc {
 	uint64_t mid = 0, cn = 0;
+	unsigned int flags = 0;
 	std::string col[C_MAX];
 };
 
@@ -160,13 +171,19 @@ struct fts_job {
 
 }
 
-static constexpr int64_t FTS_SCHEMA = 1;
+static constexpr int64_t FTS_SCHEMA = 2;
 static constexpr unsigned int FTS_FOLD = UTF8FOLD_CASE | UTF8FOLD_NONSPACE;
-/* One write transaction of the indexer holds this much text at most. */
+/*
+ * One write transaction of the indexer holds this much text at most.
+ * fts_mark waits for the transaction while its caller keeps the store locked.
+ */
 static constexpr size_t FTS_BATCH_BYTES = 256U << 10;
-/* The index is in use while the indexer runs in this process. */
+/*
+ * The index is in use while the indexer runs in this process. g_fts_off is
+ * set when fts_run did not start it.
+ */
 static gromox::atomic_bool g_fts_enabled{true}, g_fts_running{false};
-static gromox::atomic_bool g_fts_stop{false};
+static gromox::atomic_bool g_fts_off{false}, g_fts_stop{false};
 static std::atomic<unsigned int> g_fts_threads_num{1}, g_fts_batch{100};
 static std::atomic<size_t> g_fts_max_text{1U << 20};
 static std::atomic<long long> g_fts_interval_s{30};
@@ -391,7 +408,8 @@ static bool fts_create(sqlite3 *idx, const std::string &guid)
 {
 	static constexpr char schema[] =
 		"CREATE TABLE meta (key TEXT PRIMARY KEY, value);"
-		"CREATE TABLE docs (mid INTEGER PRIMARY KEY, cn INTEGER NOT NULL);"
+		"CREATE TABLE docs (mid INTEGER PRIMARY KEY, cn INTEGER NOT NULL, flags INTEGER NOT NULL DEFAULT 0);"
+		"CREATE INDEX docs_flags ON docs(flags) WHERE flags!=0;"
 		"CREATE VIRTUAL TABLE text USING fts5("
 		" subject, body, sender, recipients, attachments, other,"
 		" tokenize='trigram', detail='column', content='', contentless_delete=1);";
@@ -404,6 +422,16 @@ static bool fts_create(sqlite3 *idx, const std::string &guid)
 	    !fts_meta_set(idx, "ready", 0))
 		return false;
 	return xact.commit() == SQLITE_OK;
+}
+
+/* Remove the index of a store. No thread of this process may use it. */
+static void fts_unlink(const char *dir)
+{
+	auto path = fts_path(dir);
+	if (unlink(path.c_str()) != 0 && errno != ENOENT)
+		mlog(LV_ERR, "fts: unlink %s: %s", path.c_str(), strerror(errno));
+	unlink((path + "-wal").c_str());
+	unlink((path + "-shm").c_str());
 }
 
 /**
@@ -423,6 +451,7 @@ static sqlite_ptr fts_open_rw(const char *dir, const std::string &guid)
 		return nullptr;
 	}
 	sqlite3_busy_timeout(idx.get(), 10000);
+
 	int64_t schema = 0, fold = 0, any = 0;
 	std::string have_guid;
 	ret = fts_has_meta(idx.get());
@@ -454,6 +483,7 @@ static sqlite_ptr fts_open_rw(const char *dir, const std::string &guid)
 	}
 	if (!fit && !fts_reset(idx.get()))
 		return nullptr;
+
 	if (gx_sql_exec(idx.get(), "PRAGMA journal_mode=WAL") != SQLITE_OK ||
 	    gx_sql_exec(idx.get(), "PRAGMA synchronous=NORMAL") != SQLITE_OK)
 		/* keep going with existing mode */;
@@ -469,7 +499,7 @@ static size_t fts_cut(std::string_view s, size_t max)
 {
 	if (max >= s.size())
 		return s.size();
-	while (max > 0 && (static_cast<unsigned char>(s[max]) & 0xC0) == 0x80)
+	while (max > 0 && (static_cast<uint8_t>(s[max]) & 0xC0) == 0x80)
 		--max;
 	return max;
 }
@@ -548,10 +578,12 @@ static bool fts_gather_batch(const fts_job &j, std::vector<fts_doc> &docs)
  * Write one batch to the index.
  * @docs:      documents to store
  * @gone:      documents to remove
+ * @keep:      flags that an existing document keeps. A document that has
+ *             one of them is not removed.
  * @watermark: new watermark, or 0 to leave it as it is
  */
 static bool fts_write(fts_job &j, const std::vector<fts_doc> &docs,
-    const std::vector<uint64_t> &gone, uint64_t watermark)
+    const std::vector<uint64_t> &gone, unsigned int keep, uint64_t watermark)
 {
 	if (g_fts_stop || *j.cancel)
 		/* A write would delay the stop. A later run reads the batch. */
@@ -562,10 +594,13 @@ static bool fts_write(fts_job &j, const std::vector<fts_doc> &docs,
 	auto del = gx_sql_prep(j.idx, "DELETE FROM text WHERE rowid=?");
 	auto ins = gx_sql_prep(j.idx, "INSERT INTO text (rowid, subject, body, "
 	           "sender, recipients, attachments, other) VALUES (?,?,?,?,?,?,?)");
-	auto doc = gx_sql_prep(j.idx, "REPLACE INTO docs (mid, cn) VALUES (?,?)");
-	auto ddoc = gx_sql_prep(j.idx, "DELETE FROM docs WHERE mid=?");
+	auto doc = gx_sql_prep(j.idx, "INSERT INTO docs (mid, cn, flags) VALUES (?,?,?) "
+	           "ON CONFLICT(mid) DO UPDATE SET cn=excluded.cn, "
+	           "flags=excluded.flags|(docs.flags&?)");
+	auto ddoc = gx_sql_prep(j.idx, "DELETE FROM docs WHERE mid=? AND flags&?=0");
 	if (del == nullptr || ins == nullptr || doc == nullptr || ddoc == nullptr)
 		return fts_fail(j);
+
 	for (const auto &d : docs) {
 		del.reset();
 		del.bind_int64(1, d.mid);
@@ -580,14 +615,20 @@ static bool fts_write(fts_job &j, const std::vector<fts_doc> &docs,
 		doc.reset();
 		doc.bind_int64(1, d.mid);
 		doc.bind_int64(2, d.cn);
+		doc.bind_int64(3, d.flags);
+		doc.bind_int64(4, keep);
 		if (doc.step() != SQLITE_DONE)
 			return fts_fail(j);
 	}
 	for (auto mid : gone) {
 		ddoc.reset();
 		ddoc.bind_int64(1, mid);
+		ddoc.bind_int64(2, keep);
 		if (ddoc.step() != SQLITE_DONE)
 			return fts_fail(j);
+		if (sqlite3_changes(j.idx) == 0)
+			/* A mark was set on it meanwhile. */
+			continue;
 		del.reset();
 		del.bind_int64(1, mid);
 		if (del.step() != SQLITE_DONE)
@@ -599,6 +640,17 @@ static bool fts_write(fts_job &j, const std::vector<fts_doc> &docs,
 		return fts_fail(j);
 	j.n_done += docs.size();
 	return true;
+}
+
+/**
+ * Wait for the write transactions on the store to end. Every writer calls
+ * fts_mark inside its transaction, so the changes of all earlier marks are
+ * committed or rolled back afterwards.
+ */
+static bool fts_barrier(const db_conn &db)
+{
+	auto xact = gx_sql_begin(db.psqlite, txn_mode::write);
+	return xact && xact.commit() == SQLITE_OK;
 }
 
 /* Index the messages above @watermark. Returns false on error. */
@@ -646,11 +698,94 @@ static bool fts_index_new(fts_job &j, uint64_t &watermark)
 		if (batch_max == watermark)
 			/* No message is above the watermark. */
 			batch_max = j.last_cn;
-		if (!fts_write(j, docs, {}, batch_max))
+		if (!fts_write(j, docs, {}, DOC_DIRTY | DOC_READING, batch_max))
 			return false;
 		watermark = batch_max;
 	}
 	j.more = watermark < j.last_cn;
+	return true;
+}
+
+/* Read the documents with DOC_DIRTY again. Returns false on error. */
+static bool fts_index_dirty(fts_job &j)
+{
+	unsigned int batch = std::max(1U, g_fts_batch.load());
+	while (!fts_over(j)) {
+		std::vector<uint64_t> mids;
+		/* This uses the partial index docs_flags. */
+		auto stm = gx_sql_prep(j.idx, "SELECT mid FROM docs "
+		           "WHERE flags!=0 AND flags&? LIMIT ?");
+		if (stm == nullptr)
+			return fts_fail(j);
+		stm.bind_int64(1, DOC_DIRTY | DOC_READING);
+		stm.bind_int64(2, batch);
+		int ret;
+		while ((ret = stm.step()) == SQLITE_ROW)
+			mids.push_back(stm.col_uint64(0));
+		if (ret != SQLITE_DONE)
+			return fts_fail(j);
+		stm.finalize();
+		if (mids.empty())
+			return true;
+		/*
+		 * Replace the mark by DOC_READING before reading. A change
+		 * that races sets the mark again. DOC_READING keeps the
+		 * document a candidate until the new text is stored, even
+		 * if this run fails.
+		 */
+		{
+			auto xact = gx_sql_begin(j.idx, txn_mode::write);
+			if (!xact)
+				return fts_fail(j);
+			auto upd = gx_sql_prep(j.idx, "UPDATE docs SET "
+			           "flags=(flags&~?)|? WHERE mid=?");
+			if (upd == nullptr)
+				return fts_fail(j);
+			for (auto mid : mids) {
+				upd.reset();
+				upd.bind_int64(1, DOC_DIRTY);
+				upd.bind_int64(2, DOC_READING);
+				upd.bind_int64(3, mid);
+				if (upd.step() != SQLITE_DONE)
+					return fts_fail(j);
+			}
+			upd.finalize();
+			if (xact.commit() != SQLITE_OK)
+				return fts_fail(j);
+		}
+		/* The writers that set these marks may not have committed. */
+		if (!fts_barrier(*j.db))
+			return false;
+		std::vector<fts_doc> docs;
+		std::vector<uint64_t> gone;
+		{
+			auto xact = gx_sql_begin(j.db->psqlite, txn_mode::read);
+			auto msg = j.db->prep("SELECT change_number, parent_fid FROM messages WHERE message_id=?");
+			if (!xact || msg == nullptr)
+				return false;
+			for (auto mid : mids) {
+				msg.reset();
+				msg.bind_int64(1, mid);
+				ret = msg.step();
+				if (ret != SQLITE_ROW && ret != SQLITE_DONE)
+					return false;
+				if (ret == SQLITE_DONE ||
+				    sqlite3_column_type(msg, 1) == SQLITE_NULL) {
+					gone.push_back(mid);
+					continue;
+				}
+				auto &d = docs.emplace_back();
+				d.mid = mid;
+				d.cn  = msg.col_uint64(0);
+			}
+			msg.finalize();
+			/* What is cut off keeps DOC_READING for later. */
+			fts_gather_batch(j, docs);
+		}
+		if (!fts_write(j, docs, gone, DOC_DIRTY, 0))
+			return false;
+	}
+	j.more = true;
 	return true;
 }
 
@@ -723,10 +858,13 @@ static bool fts_index_sweep(fts_job &j)
 		if (!fts_gather_batch(j, docs))
 			j.more = true;
 	}
-	if (!fts_write(j, docs, {}, 0))
+	if (!fts_write(j, docs, {}, DOC_DIRTY | DOC_READING, 0))
 		return false;
-
-	/* The index is locked for one part of @gone at a time. */
+	/*
+	 * A document with a mark may belong to a message that is not
+	 * committed yet. It is left to fts_index_dirty. The index is locked
+	 * for one part of @gone at a time.
+	 */
 	size_t lim = std::max(1U, g_fts_batch.load()), n_gone = 0;
 	while (n_gone < gone.size()) {
 		if (n_gone > 0 && fts_over(j)) {
@@ -737,7 +875,7 @@ static bool fts_index_sweep(fts_job &j)
 		std::vector<uint64_t> part;
 		for (; n_gone < gone.size() && part.size() < lim; ++n_gone)
 			part.push_back(gone[n_gone]);
-		if (!fts_write(j, {}, part, 0))
+		if (!fts_write(j, {}, part, DOC_DIRTY | DOC_READING, 0))
 			return false;
 	}
 	if (n_gone > 0)
@@ -782,6 +920,14 @@ static bool fts_catchup(const std::string &dir, bool is_private,
 		mlog(LV_NOTICE, "fts: %s: change numbers went backwards, rebuilding", dir.c_str());
 		return fts_reset(idx.get());
 	}
+	/*
+	 * A writer may have called fts_mark when there was no index, or the
+	 * index from before a reset. Its transaction has to end before the
+	 * store is read for a new index. A cgkreset changes last_cn.
+	 */
+	if (watermark == 0 && (!fts_barrier(*pdb) ||
+	    !fts_store_guid(*pdb, guid, last_cn)))
+		return false;
 
 	fts_job j;
 	j.dir       = dir.c_str();
@@ -793,6 +939,8 @@ static bool fts_catchup(const std::string &dir, bool is_private,
 	j.t_end     = tp_now() + std::chrono::seconds(5);
 	auto wm = static_cast<uint64_t>(watermark);
 	bool ok = fts_index_new(j, wm);
+	if (ok && !j.more)
+		ok = fts_index_dirty(j);
 	if (ok && !j.more)
 		ok = fts_index_sweep(j);
 	if (ok && !j.more && !ready) {
@@ -846,7 +994,9 @@ static void *fts_worker(void *)
 		ent.running = true;
 		ent.cancel = false;
 		bool priv = ent.is_private;
-		uint64_t known_wm = ent.watermark;
+		/* A mark is a change that the watermark does not show. */
+		uint64_t known_wm = ent.changed ? 0 : ent.watermark;
+		ent.changed = false;
 		lk.unlock();
 		bool more = false;
 		try {
@@ -928,6 +1078,105 @@ void fts_cancel(const char *dir) try
 	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
 }
 
+/**
+ * Busy handler of fts_mark. The indexer gives up the write lock only for a
+ * moment between two batches, and a waiter that sleeps long misses it.
+ */
+static int fts_mark_wait(void *deadline, int)
+{
+	if (tp_now() >= *static_cast<const time_point *>(deadline))
+		return 0;
+	usleep(1000);
+	return 1;
+}
+
+/**
+ * Note in the index of @dir a change that the indexer does not see by the
+ * change numbers.
+ * @mid: the message that changed
+ * @all: the whole index is void and @mid is not used
+ *
+ * Returns false if the index could not be written.
+ */
+static bool fts_mark(const char *dir, uint64_t mid, bool all) try
+{
+	if (g_fts_off) {
+		/*
+		 * The index would be stale when exmdb_fts_index is turned
+		 * on again.
+		 */
+		fts_unlink(dir);
+		return true;
+	}
+	auto path = fts_path(dir);
+	/*
+	 * Without an index there is nothing to invalidate. The file's
+	 * presence is tested first, because the indexer may create it at any moment.
+	 */
+	if (access(path.c_str(), F_OK) != 0 && errno == ENOENT)
+		return true;
+	time_point deadline = tp_now() + std::chrono::nanoseconds(g_sqlite_busy_timeout_ns);
+	sqlite_ptr idx;
+	auto ret = sqlite3_open_v2(path.c_str(), &unique_tie(idx),
+	           SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, nullptr);
+	if (ret == SQLITE_OK) {
+		sqlite3_busy_handler(idx.get(), fts_mark_wait, &deadline);
+		/* The mark has to be on disk before the store commits. */
+		ret = gx_sql_exec(idx.get(), "PRAGMA synchronous=FULL");
+		if (ret == SQLITE_OK)
+			ret = fts_has_meta(idx.get());
+		if (ret == SQLITE_DONE)
+			return true;
+	}
+	if (ret == SQLITE_ROW && !all) {
+		/*
+		 * A new row gets cn 0. This way the mark survives a first
+		 * indexing that runs at the same time.
+		 */
+		auto stm = gx_sql_prep(idx.get(), "INSERT INTO docs (mid, cn, flags) "
+		           "VALUES (?1, 0, ?2) ON CONFLICT(mid) DO UPDATE SET flags=flags|?2");
+		if (stm != nullptr) {
+			stm.bind_int64(1, mid);
+			stm.bind_int64(2, DOC_DIRTY);
+		}
+		ret = stm != nullptr ? stm.step() : sqlite3_errcode(idx.get());
+	}
+	/*
+	 * SQLITE_ERROR means that another thread emptied the index after
+	 * fts_has_meta. The indexer makes an emptied index anew.
+	 */
+	bool ok = ret == SQLITE_DONE;
+	if (!ok && (ret == SQLITE_ROW || ret == SQLITE_ERROR || fts_damaged(ret))) {
+		ok = fts_reset(idx.get());
+		if (!ok)
+			ret = sqlite3_errcode(idx.get());
+	}
+	idx.reset();
+	if (!ok)
+		mlog(LV_ERR, "fts: %s: cannot note the change of message %llu: %s",
+			dir, LLU{mid}, sqlite3_errstr(ret));
+	{
+		std::lock_guard lk(g_fts_lock);
+		auto it = g_fts_stores.find(dir);
+		if (it != g_fts_stores.end())
+			it->second.changed = true;
+	}
+	fts_touch(dir, !ok);
+	return ok;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return false;
+}
+
+/**
+ * Declare the index of a store void, for a change of all change numbers.
+ * The same rules apply as they do for `fts_mark_dirty`.
+ */
+bool fts_invalidate(const char *dir)
+{
+	return fts_mark(dir, 0, true);
+}
+
 void fts_reload(const config_file &cfg)
 {
 	g_fts_enabled = parse_bool(cfg.get_value("exmdb_fts_index"));
@@ -957,18 +1206,21 @@ int fts_run() try
 	g_fts_stop = false;
 	if (!g_fts_enabled) {
 		mlog(LV_INFO, "fts: full-text index disabled");
+		g_fts_off = true;
 		return 0;
 	}
 	if (!fts_probe()) {
 		mlog(LV_WARN, "fts: SQLite %s has no FTS5 trigram tokenizer "
 		     "or is older than 3.43, full-text index disabled",
 		     sqlite3_libversion());
+		g_fts_off = true;
 		return 0;
 	}
 	/* Without the data of ICU, utf8_fold leaves diacritics in place. */
 	if (utf8_fold("\xC3\x89", FTS_FOLD) != "e") {
 		mlog(LV_ERR, "fts: Unicode folding does not work, "
 		     "full-text index disabled");
+		g_fts_off = true;
 		return 0;
 	}
 	auto n = std::max(1U, g_fts_threads_num.load());
@@ -986,6 +1238,7 @@ int fts_run() try
 		pthread_setname_np(tid, name);
 		g_fts_threads.push_back(tid);
 	}
+	g_fts_off = false;
 	g_fts_running = true;
 	mlog(LV_INFO, "fts: full-text index enabled, %u thread(s)", n);
 	return 0;

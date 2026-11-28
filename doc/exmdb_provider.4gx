@@ -130,8 +130,12 @@ Maintain a trigram full-text index per store in
 match a content restriction, for content tables and search folders. Results
 do not depend on the index.
 The file can be deleted at any time and is built anew, and so is a damaged
-index. The index needs SQLite 3.43 or later with the FTS5 trigram
-tokenizer. A change of this directive takes effect at the next start.
+index. A request that changes the text of a message without a new change
+number notes this in the index, and fails if the index cannot be written.
+With the directive off, such a request removes the index of the store
+instead. This way no outdated index is found at a later start. The index
+needs SQLite 3.43 or later with the FTS5 trigram tokenizer. A change of this
+directive takes effect at the next start.
 .br
 Default: \fIyes\fP
 .TP

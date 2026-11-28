@@ -557,6 +557,14 @@ BOOL db_engine_cgkreset(const char *dir, uint32_t flags)
 	auto succ = cgkreset_save_param(db->psqlite, last_cn);
 	if (!succ)
 		return false;
+	/* The watermark of the full-text index means nothing anymore. */
+	if (!fts_invalidate(dir))
+		return false;
+	/*
+	 * A content table load holds the base lock. It must not read the old
+	 * numbers from the store and then an index that has the new ones.
+	 */
+	auto dbase = db->lock_base_wr();
 	return xact.commit() == SQLITE_OK;
 }
 
