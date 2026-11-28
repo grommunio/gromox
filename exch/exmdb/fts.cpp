@@ -177,7 +177,7 @@ struct fts_job {
 
 }
 
-static constexpr int64_t FTS_SCHEMA = 2;
+static constexpr int64_t FTS_SCHEMA = 3;
 static constexpr unsigned int FTS_FOLD = UTF8FOLD_CASE | UTF8FOLD_NONSPACE;
 /*
  * One write transaction of the indexer holds this much text at most.
@@ -190,6 +190,11 @@ static constexpr size_t FTS_BATCH_BYTES = 256U << 10;
  */
 static gromox::atomic_bool g_fts_enabled{true}, g_fts_running{false};
 static gromox::atomic_bool g_fts_off{false}, g_fts_stop{false};
+/*
+ * contentless_delete needs SQLite 3.43. With an older library the index
+ * keeps a copy of the text.
+ */
+static gromox::atomic_bool g_fts_contentless{true};
 static std::atomic<unsigned int> g_fts_threads_num{1}, g_fts_batch{100};
 static std::atomic<size_t> g_fts_max_text{1U << 20};
 static std::atomic<long long> g_fts_interval_s{30};
@@ -412,16 +417,19 @@ static bool fts_reset(sqlite3 *idx)
 
 static bool fts_create(sqlite3 *idx, const std::string &guid)
 {
-	static constexpr char schema[] =
+	bool contentless = g_fts_contentless;
+	auto schema = std::string(
 		"CREATE TABLE meta (key TEXT PRIMARY KEY, value);"
 		"CREATE TABLE docs (mid INTEGER PRIMARY KEY, cn INTEGER NOT NULL, flags INTEGER NOT NULL DEFAULT 0);"
 		"CREATE INDEX docs_flags ON docs(flags) WHERE flags!=0;"
 		"CREATE VIRTUAL TABLE text USING fts5("
 		" subject, body, sender, recipients, attachments, other,"
-		" tokenize='trigram', detail='column', content='', contentless_delete=1);";
+		" tokenize='trigram', detail='column'") +
+		(contentless ? ", content='', contentless_delete=1);" : ");");
 	auto xact = gx_sql_begin(idx, txn_mode::write);
-	if (!xact || gx_sql_exec(idx, schema) != SQLITE_OK ||
+	if (!xact || gx_sql_exec(idx, schema.c_str()) != SQLITE_OK ||
 	    !fts_meta_set(idx, "schema", FTS_SCHEMA) ||
+	    !fts_meta_set(idx, "contentless", contentless) ||
 	    !fts_meta_set(idx, "fold", utf8_fold_version()) ||
 	    !fts_meta_set(idx, "guid", guid) ||
 	    !fts_meta_set(idx, "watermark", 0) ||
@@ -458,7 +466,7 @@ static sqlite_ptr fts_open_rw(const char *dir, const std::string &guid)
 	}
 	sqlite3_busy_timeout(idx.get(), 10000);
 
-	int64_t schema = 0, fold = 0, any = 0;
+	int64_t schema = 0, contentless = 0, fold = 0, any = 0;
 	std::string have_guid;
 	ret = fts_has_meta(idx.get());
 	bool fit = ret == SQLITE_ROW &&
@@ -466,6 +474,8 @@ static sqlite_ptr fts_open_rw(const char *dir, const std::string &guid)
 	     fts_meta_get(idx.get(), "guid", have_guid) && have_guid == guid &&
 	     fts_meta_get(idx.get(), "fold", fold) &&
 	     fold == utf8_fold_version() &&
+	     fts_meta_get(idx.get(), "contentless", contentless) &&
+	     (!contentless || g_fts_contentless) &&
 	     fts_meta_get(idx.get(), "watermark", any) &&
 	     fts_meta_get(idx.get(), "ready", any);
 	if (ret == SQLITE_ROW && !fit) {
@@ -924,6 +934,16 @@ static bool fts_index_sweep(fts_job &j)
 	 * for one part of @gone at a time.
 	 */
 	size_t lim = std::max(1U, g_fts_batch.load()), n_gone = 0;
+	/*
+	 * FTS5 tokenizes the stored text again to delete a document from an
+	 * index with content. A part therefore holds FTS_BATCH_BYTES of text
+	 * at most. The length is NULL in a contentless index.
+	 */
+	stm = gx_sql_prep(j.idx, "SELECT length(subject)+length(body)+"
+	      "length(sender)+length(recipients)+length(attachments)+"
+	      "length(other) FROM text WHERE rowid=?");
+	if (stm == nullptr)
+		return fts_fail(j);
 	while (n_gone < gone.size()) {
 		if (n_gone > 0 && fts_over(j)) {
 			/* The next run finds the rest again. */
@@ -931,8 +951,18 @@ static bool fts_index_sweep(fts_job &j)
 			break;
 		}
 		std::vector<uint64_t> part;
-		for (; n_gone < gone.size() && part.size() < lim; ++n_gone)
+		for (size_t size = 0; n_gone < gone.size() &&
+		     part.size() < lim && size < FTS_BATCH_BYTES; ++n_gone) {
 			part.push_back(gone[n_gone]);
+			stm.reset();
+			stm.bind_int64(1, gone[n_gone]);
+			auto ret = stm.step();
+			if (ret == SQLITE_ROW)
+				size += stm.col_int64(0);
+			else if (ret != SQLITE_DONE)
+				return fts_fail(j);
+		}
+		stm.reset();
 		if (!fts_write(j, {}, part, DOC_DIRTY | DOC_READING, 0))
 			return false;
 	}
@@ -1265,18 +1295,23 @@ void fts_reload(const config_file &cfg)
 }
 
 /**
- * Returns false if the SQLite library lacks the trigram tokenizer or
- * contentless_delete (SQLite 3.43).
+ * Check what the SQLite library supports, and set g_fts_contentless.
+ *
+ * Returns false if the trigram tokenizer is missing.
  */
 static bool fts_probe()
 {
 	sqlite3 *mem = nullptr;
-	bool ok = sqlite3_open(":memory:", &mem) == SQLITE_OK &&
-	     sqlite3_exec(mem, "CREATE VIRTUAL TABLE t USING fts5(a, tokenize='trigram', "
+	bool have_trigram = sqlite3_open(":memory:", &mem) == SQLITE_OK &&
+	     sqlite3_exec(mem, "CREATE VIRTUAL TABLE t USING fts5(a, "
+	                  "tokenize='trigram', detail='column')",
+	                  nullptr, nullptr, nullptr) == SQLITE_OK;
+	g_fts_contentless = have_trigram &&
+	     sqlite3_exec(mem, "CREATE VIRTUAL TABLE u USING fts5(a, tokenize='trigram', "
 	                  "content='', contentless_delete=1, detail='column')",
 	                  nullptr, nullptr, nullptr) == SQLITE_OK;
 	sqlite3_close(mem);
-	return ok;
+	return have_trigram;
 }
 
 int fts_run() try
@@ -1288,9 +1323,8 @@ int fts_run() try
 		return 0;
 	}
 	if (!fts_probe()) {
-		mlog(LV_WARN, "fts: SQLite %s has no FTS5 trigram tokenizer "
-		     "or is older than 3.43, full-text index disabled",
-		     sqlite3_libversion());
+		mlog(LV_WARN, "fts: SQLite %s has no FTS5 trigram tokenizer, "
+		     "full-text index disabled", sqlite3_libversion());
 		g_fts_off = true;
 		return 0;
 	}
@@ -1318,7 +1352,8 @@ int fts_run() try
 	}
 	g_fts_off = false;
 	g_fts_running = true;
-	mlog(LV_INFO, "fts: full-text index enabled, %u thread(s)", n);
+	mlog(LV_INFO, "fts: full-text index enabled, %u thread(s)%s", n,
+	     g_fts_contentless ? "" : ", storing text (SQLite < 3.43)");
 	return 0;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
