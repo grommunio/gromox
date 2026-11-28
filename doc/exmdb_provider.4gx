@@ -118,6 +118,45 @@ Compress content files (bodytexts and attachments). Possible values: \fBno\fP,
 .br
 Default: \fIzstd\-6\fP
 .TP
+\fBexmdb_fts_batch\fP
+The maximum number of messages that the full-text indexer reads from a store
+per transaction. A transaction also ends once it holds 256K of text.
+.br
+Default: \fI100\fP (max: \fI10000\fP)
+.TP
+\fBexmdb_fts_index\fP
+Maintain a trigram full-text index per store in
+\fImaildir\fP/exmdb/fts.sqlite3. It serves to find the messages that can
+match a content restriction, for content tables and search folders. Results
+do not depend on the index.
+The file can be deleted at any time and is built anew, and so is a damaged
+index. The index needs SQLite 3.43 or later with the FTS5 trigram
+tokenizer. A change of this directive takes effect at the next start.
+.br
+Default: \fIyes\fP
+.TP
+\fBexmdb_fts_interval\fP
+The minimum time between two index updates of the same store.
+.br
+Default: \fI30s\fP
+.br
+Lower limit: 1s
+.TP
+\fBexmdb_fts_max_text\fP
+The maximum amount of text that is indexed per message and column. The
+columns are subject, body, sender, recipients, attachment names and other
+properties.
+.br
+Default: \fI1M\fP
+.br
+Lower limit: 4K
+.TP
+\fBexmdb_fts_threads\fP
+The number of indexer threads per process. A change takes effect at the next
+start.
+.br
+Default: \fI1\fP (max: \fI64\fP)
+.TP
 \fBexmdb_hosts_allow\fP
 A space-separated list of individual host addresses that are allowed to
 converse with the exmdb service. The addresses must conform to gromox(7) \(sc

@@ -2,16 +2,43 @@
 // SPDX-FileCopyrightText: 2026 grommunio GmbH
 // This file is part of Gromox.
 #include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <list>
+#include <memory>
+#include <mutex>
+#include <pthread.h>
+#include <sqlite3.h>
+#include <string>
+#include <string_view>
 #include <tuple>
+#include <unistd.h>
+#include <unordered_map>
+#include <utility>
 #include <vector>
+#include <libHX/scope.hpp>
+#include <gromox/atomic.hpp>
+#include <gromox/clock.hpp>
+#include <gromox/config_file.hpp>
+#include <gromox/database.h>
 #include <gromox/exmdb_common_util.hpp>
+#include <gromox/exmdb_server.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/mapitags.hpp>
+#include <gromox/process.hpp>
+#include <gromox/tie.hpp>
+#include <gromox/util.hpp>
 #include "db_engine.hpp"
 #include "fts.hpp"
 
+using namespace std::string_literals;
 using namespace gromox;
+using LLU = unsigned long long;
 
 namespace {
 
@@ -93,11 +120,153 @@ static constexpr proptag_t fts_attach_props[] = {
 	PR_ATTACH_EXTENSION,
 };
 
+/**
+ * @cancel:    the store is wanted elsewhere and the run has to end
+ * @watermark: change number at which the index was last found complete,
+ *             or 0 if that is not known
+ */
+struct store_ent {
+	bool is_private = true, queued = false, running = false;
+	gromox::atomic_bool cancel{false};
+	uint64_t watermark = 0;
+	time_point last_run{}, due{};
+};
+
+using sqlite_ptr = std::unique_ptr<sqlite3, db_close>;
+
+struct fts_doc {
+	uint64_t mid = 0, cn = 0;
+	std::string col[C_MAX];
+};
+
+/**
+ * One run of the indexer on one store
+ * @last_cn: last change number of the store when the run began
+ * @more:    work is left for another run
+ * @err:     result code of the first index statement that failed
+ */
+struct fts_job {
+	const char *dir = nullptr;
+	const db_conn *db = nullptr;
+	sqlite3 *idx = nullptr;
+	const gromox::atomic_bool *cancel = nullptr;
+	uint64_t last_cn = 0;
+	time_point t_end{};
+	unsigned int env_flags = 0;
+	int err = SQLITE_OK;
+	size_t n_done = 0;
+	bool more = false;
+};
+
+}
+
+static constexpr int64_t FTS_SCHEMA = 1;
+static constexpr unsigned int FTS_FOLD = UTF8FOLD_CASE | UTF8FOLD_NONSPACE;
+/* One write transaction of the indexer holds this much text at most. */
+static constexpr size_t FTS_BATCH_BYTES = 256U << 10;
+/* The index is in use while the indexer runs in this process. */
+static gromox::atomic_bool g_fts_enabled{true}, g_fts_running{false};
+static gromox::atomic_bool g_fts_stop{false};
+static std::atomic<unsigned int> g_fts_threads_num{1}, g_fts_batch{100};
+static std::atomic<size_t> g_fts_max_text{1U << 20};
+static std::atomic<long long> g_fts_interval_s{30};
+/* g_fts_lock protects g_fts_stores and g_fts_queue. */
+static std::mutex g_fts_lock;
+static std::condition_variable g_fts_cv;
+static std::unordered_map<std::string, store_ent> g_fts_stores;
+static std::list<std::string> g_fts_queue;
+static std::vector<pthread_t> g_fts_threads;
+static thread_local bool g_fts_in_worker;
+
+/* Whether @ret says that the index file is broken */
+static inline bool fts_damaged(int ret)
+{
+	return ret == SQLITE_CORRUPT || ret == SQLITE_NOTADB;
+}
+
+static std::string fts_path(const char *dir)
+{
+	return dir + "/exmdb/fts.sqlite3"s;
+}
+
+/**
+ * Returns SQLITE_ROW if @idx has a meta table, and SQLITE_DONE if not. This
+ * avoids error logs on a fresh file.
+ */
+static int fts_has_meta(sqlite3 *idx)
+{
+	auto stm = gx_sql_prep(idx, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'");
+	return stm != nullptr ? stm.step() : sqlite3_errcode(idx);
+}
+
+static bool fts_meta_get(sqlite3 *idx, const char *key, int64_t &v)
+{
+	auto stm = gx_sql_prep(idx, "SELECT value FROM meta WHERE key=?");
+	if (stm == nullptr)
+		return false;
+	stm.bind_text(1, key);
+	if (stm.step() != SQLITE_ROW)
+		return false;
+	v = stm.col_int64(0);
+	return true;
+}
+
+static bool fts_meta_get(sqlite3 *idx, const char *key, std::string &v)
+{
+	auto stm = gx_sql_prep(idx, "SELECT value FROM meta WHERE key=?");
+	if (stm == nullptr)
+		return false;
+	stm.bind_text(1, key);
+	if (stm.step() != SQLITE_ROW)
+		return false;
+	v = stm.col_text(0);
+	return true;
+}
+
+static bool fts_meta_set(sqlite3 *idx, const char *key, int64_t v)
+{
+	auto stm = gx_sql_prep(idx, "REPLACE INTO meta (key, value) VALUES (?, ?)");
+	if (stm == nullptr)
+		return false;
+	stm.bind_text(1, key);
+	stm.bind_int64(2, v);
+	return stm.step() == SQLITE_DONE;
+}
+
+static bool fts_meta_set(sqlite3 *idx, const char *key, const std::string &v)
+{
+	auto stm = gx_sql_prep(idx, "REPLACE INTO meta (key, value) VALUES (?, ?)");
+	if (stm == nullptr)
+		return false;
+	stm.bind_text(1, key);
+	stm.bind_text(2, v);
+	return stm.step() == SQLITE_DONE;
+}
+
+/**
+ * Obtain the store GUID (PR_STORE_RECORD_KEY) and most recent CN.
+ */
+static bool fts_store_guid(const db_conn &db, std::string &guid,
+    uint64_t &last_cn)
+{
+	auto stm = db.prep("SELECT config_value FROM configurations WHERE config_id=?");
+	if (stm == nullptr)
+		return false;
+	stm.bind_int64(1, CONFIG_ID_MAILBOX_GUID);
+	if (stm.step() != SQLITE_ROW)
+		return false;
+	guid = stm.col_text(0);
+	stm.reset();
+	stm.bind_int64(1, CONFIG_ID_LAST_CHANGE_NUMBER);
+	if (stm.step() != SQLITE_ROW)
+		return false;
+	last_cn = stm.col_uint64(0);
+	return true;
 }
 
 /**
  * Call @f with the column and the UTF-8 text of every indexed value of
- * message @mid. The walk ends when @f returns false.
+ * message @mid (GCV form). The walk ends when @f returns false.
  *
  * Returns false if the message could not be read.
  */
@@ -204,4 +373,546 @@ bool fts_eval_all_indexed(const db_conn &db, uint64_t mid,
 		return !found;
 	});
 	return found;
+}
+
+/**
+ * Empty the index file. The file is in use by other connections and is
+ * therefore not removed. They find no meta table until fts_create has run.
+ */
+static bool fts_reset(sqlite3 *idx)
+{
+	sqlite3_db_config(idx, SQLITE_DBCONFIG_RESET_DATABASE, 1, nullptr);
+	auto ret = gx_sql_exec(idx, "VACUUM");
+	sqlite3_db_config(idx, SQLITE_DBCONFIG_RESET_DATABASE, 0, nullptr);
+	return ret == SQLITE_OK;
+}
+
+static bool fts_create(sqlite3 *idx, const std::string &guid)
+{
+	static constexpr char schema[] =
+		"CREATE TABLE meta (key TEXT PRIMARY KEY, value);"
+		"CREATE TABLE docs (mid INTEGER PRIMARY KEY, cn INTEGER NOT NULL);"
+		"CREATE VIRTUAL TABLE text USING fts5("
+		" subject, body, sender, recipients, attachments, other,"
+		" tokenize='trigram', detail='column', content='', contentless_delete=1);";
+	auto xact = gx_sql_begin(idx, txn_mode::write);
+	if (!xact || gx_sql_exec(idx, schema) != SQLITE_OK ||
+	    !fts_meta_set(idx, "schema", FTS_SCHEMA) ||
+	    !fts_meta_set(idx, "fold", utf8_fold_version()) ||
+	    !fts_meta_set(idx, "guid", guid) ||
+	    !fts_meta_set(idx, "watermark", 0) ||
+	    !fts_meta_set(idx, "ready", 0))
+		return false;
+	return xact.commit() == SQLITE_OK;
+}
+
+/**
+ * Open the index for writing. Make it anew if it is missing or unusable.
+ * @guid: Store GUID (PR_STORE_RECORD_KEY) from exchange.sqlite3
+ */
+static sqlite_ptr fts_open_rw(const char *dir, const std::string &guid)
+{
+	auto path = fts_path(dir);
+	sqlite_ptr idx;
+	auto ret = sqlite3_open_v2(path.c_str(), &unique_tie(idx),
+	           SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE |
+	           SQLITE_OPEN_NOMUTEX, nullptr);
+	if (ret != SQLITE_OK) {
+		mlog(LV_ERR, "fts: cannot open %s: %s", path.c_str(),
+			sqlite3_errstr(ret));
+		return nullptr;
+	}
+	sqlite3_busy_timeout(idx.get(), 10000);
+	int64_t schema = 0, fold = 0, any = 0;
+	std::string have_guid;
+	ret = fts_has_meta(idx.get());
+	bool fit = ret == SQLITE_ROW &&
+	     fts_meta_get(idx.get(), "schema", schema) && schema == FTS_SCHEMA &&
+	     fts_meta_get(idx.get(), "guid", have_guid) && have_guid == guid &&
+	     fts_meta_get(idx.get(), "fold", fold) &&
+	     fold == utf8_fold_version() &&
+	     fts_meta_get(idx.get(), "watermark", any) &&
+	     fts_meta_get(idx.get(), "ready", any);
+	if (ret == SQLITE_ROW && !fit) {
+		/* The last statement tells an error from a wrong value. */
+		ret = sqlite3_errcode(idx.get());
+		if (ret == SQLITE_OK) {
+			mlog(LV_NOTICE, "fts: %s: index was made for another schema, "
+			     "store or fold version, rebuilding", dir);
+			ret = SQLITE_DONE;
+		}
+	}
+	if (fts_damaged(ret)) {
+		mlog(LV_ERR, "fts: %s: index is damaged, rebuilding", dir);
+		ret = SQLITE_DONE;
+	}
+	if (!fit && ret != SQLITE_DONE) {
+		/* An error such as SQLITE_BUSY says nothing about the index. */
+		mlog(LV_ERR, "fts: %s: cannot read index: %s", dir,
+			sqlite3_errstr(ret));
+		return nullptr;
+	}
+	if (!fit && !fts_reset(idx.get()))
+		return nullptr;
+	if (gx_sql_exec(idx.get(), "PRAGMA journal_mode=WAL") != SQLITE_OK ||
+	    gx_sql_exec(idx.get(), "PRAGMA synchronous=NORMAL") != SQLITE_OK)
+		/* keep going with existing mode */;
+	if (!fit && !fts_create(idx.get(), guid)) {
+		mlog(LV_ERR, "fts: %s: cannot create index", dir);
+		return nullptr;
+	}
+	return idx;
+}
+
+/* Returns the largest size up to @max that splits no UTF-8 sequence of @s. */
+static size_t fts_cut(std::string_view s, size_t max)
+{
+	if (max >= s.size())
+		return s.size();
+	while (max > 0 && (static_cast<unsigned char>(s[max]) & 0xC0) == 0x80)
+		--max;
+	return max;
+}
+
+/* Read the indexable text of one message from the store */
+static void fts_gather(const db_conn &db, fts_doc &doc)
+{
+	size_t max_text = g_fts_max_text;
+	fts_collect(db, doc.mid, [&](fts_col c, const char *raw) {
+		auto &dst = doc.col[c];
+		std::string_view text = raw;
+		if (text.size() > max_text)
+			/* What is beyond the limit need not be folded. */
+			text = text.substr(0, fts_cut(text, max_text));
+		auto folded = utf8_fold(text, FTS_FOLD);
+		/* One byte is for the separator. */
+		size_t room = max_text > dst.size() + 1 ?
+		              max_text - dst.size() - 1 : 0;
+		auto len = fts_cut(folded, room);
+		if (len == 0)
+			return true;
+		if (!dst.empty())
+			dst += '\n';
+		dst.append(folded, 0, len);
+		return true;
+	});
+}
+
+/* Whether the run has to end */
+static bool fts_over(const fts_job &j)
+{
+	return g_fts_stop || *j.cancel || tp_now() >= j.t_end;
+}
+
+/**
+ * Note the result code of the index statement that failed most recently.
+ * Statements that are finalized after the failed statement overwrite the code
+ * of the connection.
+ */
+static bool fts_fail(fts_job &j)
+{
+	if (j.err == SQLITE_OK)
+		j.err = sqlite3_errcode(j.idx);
+	return false;
+}
+
+/**
+ * Read the text for @docs. The batch ends early when it holds
+ * FTS_BATCH_BYTES of text or when the run has to end.
+ *
+ * Returns false if @docs was cut short.
+ */
+static bool fts_gather_batch(const fts_job &j, std::vector<fts_doc> &docs)
+{
+	size_t bytes = 0;
+	for (size_t i = 0; i < docs.size(); ++i) {
+		fts_gather(*j.db, docs[i]);
+		/*
+		 * The values live in the memory of the env. Release it after
+		 * every message.
+		 */
+		exmdb_server::free_env();
+		exmdb_server::build_env(j.env_flags, j.dir);
+		for (const auto &c : docs[i].col)
+			bytes += c.size();
+		if (i + 1 < docs.size() &&
+		    (bytes >= FTS_BATCH_BYTES || fts_over(j))) {
+			docs.resize(i + 1);
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
+ * Write one batch to the index.
+ * @docs:      documents to store
+ * @gone:      documents to remove
+ * @watermark: new watermark, or 0 to leave it as it is
+ */
+static bool fts_write(fts_job &j, const std::vector<fts_doc> &docs,
+    const std::vector<uint64_t> &gone, uint64_t watermark)
+{
+	if (g_fts_stop || *j.cancel)
+		/* A write would delay the stop. A later run reads the batch. */
+		return false;
+	auto xact = gx_sql_begin(j.idx, txn_mode::write);
+	if (!xact)
+		return fts_fail(j);
+	auto del = gx_sql_prep(j.idx, "DELETE FROM text WHERE rowid=?");
+	auto ins = gx_sql_prep(j.idx, "INSERT INTO text (rowid, subject, body, "
+	           "sender, recipients, attachments, other) VALUES (?,?,?,?,?,?,?)");
+	auto doc = gx_sql_prep(j.idx, "REPLACE INTO docs (mid, cn) VALUES (?,?)");
+	auto ddoc = gx_sql_prep(j.idx, "DELETE FROM docs WHERE mid=?");
+	if (del == nullptr || ins == nullptr || doc == nullptr || ddoc == nullptr)
+		return fts_fail(j);
+	for (const auto &d : docs) {
+		del.reset();
+		del.bind_int64(1, d.mid);
+		if (del.step() != SQLITE_DONE)
+			return fts_fail(j);
+		ins.reset();
+		ins.bind_int64(1, d.mid);
+		for (unsigned int c = 0; c < C_MAX; ++c)
+			ins.bind_text(c + 2, d.col[c]);
+		if (ins.step() != SQLITE_DONE)
+			return fts_fail(j);
+		doc.reset();
+		doc.bind_int64(1, d.mid);
+		doc.bind_int64(2, d.cn);
+		if (doc.step() != SQLITE_DONE)
+			return fts_fail(j);
+	}
+	for (auto mid : gone) {
+		ddoc.reset();
+		ddoc.bind_int64(1, mid);
+		if (ddoc.step() != SQLITE_DONE)
+			return fts_fail(j);
+		del.reset();
+		del.bind_int64(1, mid);
+		if (del.step() != SQLITE_DONE)
+			return fts_fail(j);
+	}
+	if (watermark != 0 && !fts_meta_set(j.idx, "watermark", watermark))
+		return fts_fail(j);
+	if (xact.commit() != SQLITE_OK)
+		return fts_fail(j);
+	j.n_done += docs.size();
+	return true;
+}
+
+/* Index the messages above @watermark. Returns false on error. */
+static bool fts_index_new(fts_job &j, uint64_t &watermark)
+{
+	unsigned int batch = std::max(1U, g_fts_batch.load());
+	while (watermark < j.last_cn && !fts_over(j)) {
+		std::vector<fts_doc> docs;
+		uint64_t batch_max = watermark;
+		{
+			auto xact = gx_sql_begin(j.db->psqlite, txn_mode::read);
+			if (!xact)
+				return false;
+			/*
+			 * A message above last_cn stays above the watermark
+			 * for a later run.
+			 */
+			auto stm = j.db->prep("SELECT message_id, change_number, parent_fid "
+			           "FROM messages WHERE change_number>? AND "
+			           "change_number<=? ORDER BY change_number LIMIT ?");
+			if (stm == nullptr)
+				return false;
+			stm.bind_int64(1, watermark);
+			stm.bind_int64(2, j.last_cn);
+			stm.bind_int64(3, batch);
+			int ret;
+			while ((ret = stm.step()) == SQLITE_ROW) {
+				batch_max = stm.col_uint64(1);
+				/*
+				 * Embedded messages have no parent_fid and
+				 * are not searched.
+				 */
+				if (sqlite3_column_type(stm, 2) == SQLITE_NULL)
+					continue;
+				auto &d = docs.emplace_back();
+				d.mid = stm.col_uint64(0);
+				d.cn  = batch_max;
+			}
+			if (ret != SQLITE_DONE)
+				return false;
+			stm.finalize();
+			if (!fts_gather_batch(j, docs))
+				batch_max = docs.back().cn;
+		}
+		if (batch_max == watermark)
+			/* No message is above the watermark. */
+			batch_max = j.last_cn;
+		if (!fts_write(j, docs, {}, batch_max))
+			return false;
+		watermark = batch_max;
+	}
+	j.more = watermark < j.last_cn;
+	return true;
+}
+
+/**
+ * Bring the index of one store up to date, for five seconds at most.
+ * @cancel:   set by another thread when the run has to end
+ * @known_wm: change number at which the index was last found complete, or 0
+ *
+ * Returns true if work is left and the store has to be queued again.
+ */
+static bool fts_catchup(const std::string &dir, bool is_private,
+    const gromox::atomic_bool &cancel, uint64_t &known_wm)
+{
+	unsigned int env_flags = is_private ? EM_PRIVATE : 0;
+	exmdb_server::build_env(env_flags, dir.c_str());
+	auto cl_env = HX::make_scope_exit(exmdb_server::free_env);
+	auto pdb = db_engine_get_db(dir.c_str());
+	if (!pdb)
+		return false;
+	std::string guid;
+	uint64_t last_cn = 0;
+	if (!fts_store_guid(*pdb, guid, last_cn))
+		return false;
+	if (known_wm != 0 && known_wm == last_cn &&
+	    access(fts_path(dir.c_str()).c_str(), F_OK) == 0)
+		/* Nothing changed */
+		return false;
+	known_wm = 0;
+	auto idx = fts_open_rw(dir.c_str(), guid);
+	if (idx == nullptr)
+		return false;
+	int64_t watermark = 0, ready = 0;
+	if (!fts_meta_get(idx.get(), "watermark", watermark) ||
+	    !fts_meta_get(idx.get(), "ready", ready))
+		return false;
+	if (static_cast<uint64_t>(watermark) > last_cn) {
+		/* The store was restored or reset. */
+		mlog(LV_NOTICE, "fts: %s: change numbers went backwards, rebuilding", dir.c_str());
+		return fts_reset(idx.get());
+	}
+
+	fts_job j;
+	j.dir       = dir.c_str();
+	j.env_flags = env_flags;
+	j.db        = &*pdb;
+	j.idx       = idx.get();
+	j.cancel    = &cancel;
+	j.last_cn   = last_cn;
+	j.t_end     = tp_now() + std::chrono::seconds(5);
+	auto wm = static_cast<uint64_t>(watermark);
+	bool ok = fts_index_new(j, wm);
+	if (ok && !j.more && !ready) {
+		ok = fts_meta_set(j.idx, "ready", 1) || fts_fail(j);
+		if (ok)
+			mlog(LV_INFO, "fts: %s: initial index complete", dir.c_str());
+	}
+	if (j.n_done > 0)
+		mlog(LV_DEBUG, "fts: %s: indexed %zu messages (watermark %llu/%llu)",
+		     dir.c_str(), j.n_done, LLU{wm}, LLU{last_cn});
+	if (fts_damaged(j.err)) {
+		mlog(LV_ERR, "fts: %s: index is damaged, rebuilding", dir.c_str());
+		return fts_reset(j.idx);
+	}
+	if (ok && !j.more)
+		known_wm = last_cn;
+	return ok && j.more;
+}
+
+static void *fts_worker(void *)
+{
+	g_fts_in_worker = true;
+	/* Moving a queue element between lists allocates nothing. */
+	std::list<std::string> cur;
+	std::unique_lock lk(g_fts_lock);
+	while (!g_fts_stop) {
+		auto now = tp_now();
+		auto pick = g_fts_queue.end();
+		auto next_due = time_point::max();
+		for (auto it = g_fts_queue.begin(); it != g_fts_queue.end(); ++it) {
+			auto &e = g_fts_stores[*it];
+			if (e.running)
+				continue;
+			if (e.due <= now) {
+				pick = it;
+				break;
+			}
+			next_due = std::min(next_due, e.due);
+		}
+		if (pick == g_fts_queue.end()) {
+			if (next_due == time_point::max())
+				g_fts_cv.wait(lk);
+			else
+				g_fts_cv.wait_until(lk, next_due);
+			continue;
+		}
+		cur.splice(cur.begin(), g_fts_queue, pick);
+
+		auto &ent = g_fts_stores[cur.front()];
+		ent.queued = false;
+		ent.running = true;
+		ent.cancel = false;
+		bool priv = ent.is_private;
+		uint64_t known_wm = ent.watermark;
+		lk.unlock();
+		bool more = false;
+		try {
+			more = fts_catchup(cur.front(), priv, ent.cancel, known_wm);
+		} catch (const std::bad_alloc &) {
+			mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+		}
+		lk.lock();
+		ent.running = false;
+		ent.watermark = known_wm;
+		ent.last_run = tp_now();
+
+		/* A cancelled run is not taken up again at once. */
+		bool again = more && !ent.cancel;
+		if (!ent.queued && again) {
+			ent.queued = true;
+			g_fts_queue.splice(g_fts_queue.end(), cur);
+		}
+		cur.clear();
+		if (!ent.queued)
+			continue;
+
+		/* The other queued stores have their turn first. */
+		ent.due = ent.last_run;
+		if (!again)
+			ent.due += std::chrono::seconds(g_fts_interval_s.load());
+
+		/* A worker that skipped the running store may be asleep. */
+		g_fts_cv.notify_one();
+	}
+	return nullptr;
+}
+
+/**
+ * Queue a store for the indexer.
+ * @now: do not wait for exmdb_fts_interval to pass
+ *
+ * Every request that opens a store calls this.
+ */
+void fts_touch(const char *dir, bool now) try
+{
+	if (!g_fts_running || g_fts_in_worker || dir == nullptr || *dir == '\0')
+		return;
+	bool is_private = exmdb_server::is_private();
+	std::lock_guard lk(g_fts_lock);
+	auto &e = g_fts_stores[dir];
+	e.is_private = is_private;
+	auto due = tp_now();
+	if (!now)
+		due = std::max(due, e.last_run +
+		      std::chrono::seconds(g_fts_interval_s.load()));
+	if (e.queued && e.due <= due)
+		return;
+	if (!e.queued)
+		g_fts_queue.emplace_back(dir);
+	e.queued = true;
+	e.due = due;
+	g_fts_cv.notify_one();
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+}
+
+/**
+ * End the run of the indexer on a store and take the store off the queue.
+ * This is for a caller that wants the store closed.
+ */
+void fts_cancel(const char *dir) try
+{
+	std::lock_guard lk(g_fts_lock);
+	auto it = g_fts_stores.find(dir);
+	if (it == g_fts_stores.end())
+		return;
+	it->second.cancel = true;
+	if (!it->second.queued)
+		return;
+	it->second.queued = false;
+	std::erase(g_fts_queue, it->first);
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+}
+
+void fts_reload(const config_file &cfg)
+{
+	g_fts_enabled = parse_bool(cfg.get_value("exmdb_fts_index"));
+	g_fts_batch = cfg.get_ll("exmdb_fts_batch");
+	g_fts_max_text = cfg.get_ll("exmdb_fts_max_text");
+	g_fts_interval_s = cfg.get_ll("exmdb_fts_interval");
+	g_fts_threads_num = cfg.get_ll("exmdb_fts_threads");
+}
+
+/**
+ * Returns false if the SQLite library lacks the trigram tokenizer or
+ * contentless_delete (SQLite 3.43).
+ */
+static bool fts_probe()
+{
+	sqlite3 *mem = nullptr;
+	bool ok = sqlite3_open(":memory:", &mem) == SQLITE_OK &&
+	     sqlite3_exec(mem, "CREATE VIRTUAL TABLE t USING fts5(a, tokenize='trigram', "
+	                  "content='', contentless_delete=1, detail='column')",
+	                  nullptr, nullptr, nullptr) == SQLITE_OK;
+	sqlite3_close(mem);
+	return ok;
+}
+
+int fts_run() try
+{
+	g_fts_stop = false;
+	if (!g_fts_enabled) {
+		mlog(LV_INFO, "fts: full-text index disabled");
+		return 0;
+	}
+	if (!fts_probe()) {
+		mlog(LV_WARN, "fts: SQLite %s has no FTS5 trigram tokenizer "
+		     "or is older than 3.43, full-text index disabled",
+		     sqlite3_libversion());
+		return 0;
+	}
+	/* Without the data of ICU, utf8_fold leaves diacritics in place. */
+	if (utf8_fold("\xC3\x89", FTS_FOLD) != "e") {
+		mlog(LV_ERR, "fts: Unicode folding does not work, "
+		     "full-text index disabled");
+		return 0;
+	}
+	auto n = std::max(1U, g_fts_threads_num.load());
+	g_fts_threads.reserve(n);
+	for (unsigned int i = 0; i < n; ++i) {
+		pthread_t tid;
+		auto ret = pthread_create4(&tid, nullptr, fts_worker);
+		if (ret != 0) {
+			mlog(LV_ERR, "fts: cannot start indexer thread: %s", strerror(ret));
+			fts_stop();
+			return -1;
+		}
+		char name[16];
+		snprintf(name, sizeof(name), "fts/%u", i);
+		pthread_setname_np(tid, name);
+		g_fts_threads.push_back(tid);
+	}
+	g_fts_running = true;
+	mlog(LV_INFO, "fts: full-text index enabled, %u thread(s)", n);
+	return 0;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return -1;
+}
+
+void fts_stop()
+{
+	g_fts_running = false;
+	{
+		std::lock_guard lk(g_fts_lock);
+		g_fts_stop = true;
+	}
+	g_fts_cv.notify_all();
+	for (auto tid : g_fts_threads)
+		pthread_join(tid, nullptr);
+	g_fts_threads.clear();
+	std::lock_guard lk(g_fts_lock);
+	g_fts_queue.clear();
+	g_fts_stores.clear();
 }

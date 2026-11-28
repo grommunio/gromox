@@ -5,6 +5,12 @@
 #include <cstdint>
 #include <gromox/mapi_types.hpp>
 
+struct config_file;
 struct db_conn;
 
+extern void fts_reload(const config_file &);
+extern int fts_run();
+extern void fts_stop();
+extern void fts_touch(const char *dir, bool now = false);
+extern void fts_cancel(const char *dir);
 extern bool fts_eval_all_indexed(const db_conn &, uint64_t msgid, const SContentRestriction &);

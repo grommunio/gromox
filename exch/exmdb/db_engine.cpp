@@ -48,6 +48,7 @@
 #include <gromox/util.hpp>
 #include <gromox/fileio.h>
 #include "db_engine.hpp"
+#include "fts.hpp"
 #include "notification_agent.hpp"
 #define MAX_DYNAMIC_NODES				100
 
@@ -350,6 +351,8 @@ BOOL db_engine_vacuum(const char *path)
 
 BOOL db_engine_unload_db(const char *path)
 {
+	/* The indexer would hold the store for the length of its run. */
+	fts_cancel(path);
 	for (unsigned int i = 0; i < 20; ++i) {
 		std::unique_lock hhold(g_hash_lock);
 		auto it = g_hash_table.find(path);
@@ -382,6 +385,7 @@ void db_engine_release(const char *path)
  */
 bool db_engine_claim(const char *path)
 {
+	fts_cancel(path);
 	for (unsigned int i = 0; i < 20; ++i) {
 		std::unique_lock hhold(g_hash_lock);
 		auto it = g_hash_table.find(path);
@@ -817,7 +821,10 @@ db_conn &db_conn::operator=(db_conn &&o) noexcept
 bool db_conn::open(const char *dir) try
 {
 	m_base->get_dbs(dir, psqlite, m_sqlite_eph);
-	return psqlite && m_sqlite_eph;
+	if (!psqlite || !m_sqlite_eph)
+		return false;
+	fts_touch(dir);
+	return true;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
 	return false;

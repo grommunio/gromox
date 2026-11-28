@@ -469,6 +469,7 @@ int main(int argc, char **argv) try
 	/* Prune well-known files */
 	ustat wellknown;
 	for (const auto &fn : {"exmdb/exchange.sqlite3", "exmdb/exchange.sqlite3-shm", "exmdb/exchange.sqlite3-wal",
+	                       "exmdb/fts.sqlite3", "exmdb/fts.sqlite3-shm", "exmdb/fts.sqlite3-wal",
 	                       "exmdb/midb.sqlite3", "exmdb/midb.sqlite3-shm", "exmdb/midb.sqlite3-wal",
 	                       "tables.sqlite3", "tables.sqlite3-shm", "tables.sqlite3-wal",
 	                       "config/autoreply.cfg", "config/external-reply", "config/internal-reply",
