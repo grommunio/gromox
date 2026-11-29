@@ -96,6 +96,7 @@ static void *ctxp_thrwork(void *pparam)
 			pcontext->type = sctx_status::switching;
 			poll_hold.unlock();
 			contexts_pool_insert(pcontext, sctx_status::turning);
+			cov_retake(poll_hold);
 		}
 		if (num == 1)
 			threads_pool_wakeup_thread();
@@ -329,12 +330,14 @@ void contexts_pool_signal(SCHEDULE_CONTEXT *pcontext)
 {
 	if (pcontext == nullptr)
 		return;
-	std::unique_lock idle_hold(g_context_locks[static_cast<int>(sctx_status::idling)]);
-	if (pcontext->type != sctx_status::idling)
-		return;
-	double_list_remove(&g_context_lists[static_cast<int>(sctx_status::idling)], &pcontext->node);
-	pcontext->type = sctx_status::switching;
-	idle_hold.unlock();
+
+	{
+		std::unique_lock idle_hold(g_context_locks[static_cast<int>(sctx_status::idling)]);
+		if (pcontext->type != sctx_status::idling)
+			return;
+		double_list_remove(&g_context_lists[static_cast<int>(sctx_status::idling)], &pcontext->node);
+		pcontext->type = sctx_status::switching;
+	}
 	contexts_pool_insert(pcontext, sctx_status::turning);
 	threads_pool_wakeup_thread();
 }
@@ -360,9 +363,11 @@ BOOL contexts_pool_wakeup_context(schedule_context *pcontext, sctx_status type)
 		usleep(100000);
 		mlog(LV_DEBUG, "contexts_pool: waiting context %p to be sctx_status::sleeping", pcontext);
 	}
-	std::unique_lock sleep_hold(g_context_locks[static_cast<int>(sctx_status::sleeping)]);
-	double_list_remove(&g_context_lists[static_cast<int>(sctx_status::sleeping)], &pcontext->node);
-	sleep_hold.unlock();
+
+	{
+		std::unique_lock sleep_hold(g_context_locks[static_cast<int>(sctx_status::sleeping)]);
+		double_list_remove(&g_context_lists[static_cast<int>(sctx_status::sleeping)], &pcontext->node);
+	}
 	/* put the context into waiting queue */
 	contexts_pool_insert(pcontext, type);
 	if (type == sctx_status::turning)

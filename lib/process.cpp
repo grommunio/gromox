@@ -1050,10 +1050,7 @@ void workqueue::mainloop()
 		if (period == time_duration{}) {
 			/* That was a run-once task */
 			delete_task(name);
-#ifdef COVERITY
-			/* <https://github.com/llvm/llvm-project/issues/204304> */
-			lk.lock();
-#endif
+			cov_retake(lk);
 			continue;
 		}
 
