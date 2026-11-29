@@ -1317,15 +1317,11 @@ static void imap_parser_event_touch(const char *username, const char *folder)
 			other->async_change_mask |= REPORT_NEWMAIL;
 }
 
-void imap_parser_bcast_flags(const imap_context &current, uint32_t uid,
-    bcastfl is_flag) try
+static void bcast_flags2(const imap_context &current, uint32_t uid,
+    bcastfl is_flag, const char *user_lo)
 {
-	char buff[1024];
-
-	gx_strlcpy(buff, current.username, std::size(buff));
-	HX_strlower(buff);
 	std::unique_lock hl_hold(g_hash_lock);
-	auto plist = sh_query(buff);
+	auto plist = sh_query(user_lo);
 	if (plist == nullptr)
 		return;
 	for (auto other : *plist) {
@@ -1336,7 +1332,16 @@ void imap_parser_bcast_flags(const imap_context &current, uint32_t uid,
 		other->f_flags.emplace(uid);
 		other->async_change_mask |= REPORT_FLAGS;
 	}
-	hl_hold.unlock();
+}
+
+void imap_parser_bcast_flags(const imap_context &current, uint32_t uid,
+    bcastfl is_flag) try
+{
+	char buff[1024];
+
+	gx_strlcpy(buff, current.username, std::size(buff));
+	HX_strlower(buff);
+	bcast_flags2(current, uid, is_flag, buff);
 	auto buf = "MESSAGE-UFLAG "s + current.username + " " +
 	           current.selected_folder + " " + std::to_string(uid);
 	system_services_broadcast_event(buf.c_str());
