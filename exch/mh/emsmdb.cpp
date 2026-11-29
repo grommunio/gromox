@@ -652,8 +652,10 @@ MhEmsmdbPlugin::ProcRes MhEmsmdbPlugin::loadCookies(MhEmsmdbContext& ctx)
 		removeSession(it);
 		hl_hold.unlock();
 		emsmdb_bridge_disconnect(guid);
-		return is_connect ? fresh() :
-		       ctx.error_responsecode(resp_code::ctx_not_found);
+		auto ret = is_connect ? fresh() :
+		           ctx.error_responsecode(resp_code::ctx_not_found);
+		cov_retake(hl_hold);
+		return ret;
 	}
 	if (strcasecmp(it->second.username, ctx.auth_info.username) != 0)
 		return is_connect ? fresh() :
@@ -721,6 +723,7 @@ MhEmsmdbPlugin::ProcRes MhEmsmdbPlugin::connect(MhEmsmdbContext &ctx)
 				ctx.session->session_guid = ctx.session_guid;
 				hl_hold.unlock();
 				emsmdb_bridge_disconnect(old_guid);
+				cov_retake(hl_hold);
 			}
 		} else {
 			produce_session(ctx.auth_info.username, ctx.session_string);
@@ -732,14 +735,18 @@ MhEmsmdbPlugin::ProcRes MhEmsmdbPlugin::connect(MhEmsmdbContext &ctx)
 				if (!emplaced.second) {
 					hl_hold.unlock();
 					emsmdb_bridge_disconnect(ctx.session_guid);
-					return ctx.failure_response(ecInsufficientResrc);
+					auto ret = ctx.failure_response(ecInsufficientResrc);
+					cov_retake(hl_hold);
+					return ret;
 				}
 				auto ucount = users.emplace(emplaced.first->second.username, 0);
 				++ucount.first->second;
 			} catch (const std::bad_alloc &) {
 				hl_hold.unlock();
 				emsmdb_bridge_disconnect(ctx.session_guid);
-				return ctx.failure_response(ecServerOOM);
+				auto ret = ctx.failure_response(ecServerOOM);
+				cov_retake(hl_hold);
+				return ret;
 			}
 		}
 	}
@@ -755,9 +762,12 @@ MhEmsmdbPlugin::ProcRes MhEmsmdbPlugin::disconnect(MhEmsmdbContext &ctx)
 	disconnect_response dr;
 	dr.status = 0;
 	dr.result = emsmdb_bridge_disconnect(ctx.session_guid);
-	std::unique_lock hl_hold(ses_lock);
-	removeSession(ctx.session_string);
-	hl_hold.unlock();
+
+	{
+		std::unique_lock hl_hold(ses_lock);
+		removeSession(ctx.session_string);
+	}
+
 	if (ctx.ext_push.p_disconnect_rsp(dr) != pack_result::ok)
 		return ctx.failure_response(RPC_X_BAD_STUB_DATA);
 	return std::nullopt;
