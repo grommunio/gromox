@@ -1455,8 +1455,10 @@ void imap_parser_echo_modify(imap_context *pcontext, STREAM *pstream,
 	int err;
 	bool b_first;
 	char buff[1024];
+	decltype(pcontext->f_flags) f_flags;
 	decltype(pcontext->f_expunged_uids) f_expunged;
 
+	{
 	std::unique_lock hl_hold(g_hash_lock);
 	/*
 	 * Test the mask under the lock. The event thread raises these bits
@@ -1476,9 +1478,9 @@ void imap_parser_echo_modify(imap_context *pcontext, STREAM *pstream,
 		f_expunged = std::move(pcontext->f_expunged_uids);
 		pcontext->async_change_mask &= ~REPORT_EXPUNGE;
 	}
-	auto f_flags = std::move(pcontext->f_flags);
+	f_flags = std::move(pcontext->f_flags);
 	pcontext->async_change_mask &= ~(REPORT_FLAGS | REPORT_NEWMAIL);
-	hl_hold.unlock();
+	}
 
 	imap_parser_echo_expunges(*pcontext, pstream, f_expunged);
 	/*
@@ -1743,25 +1745,27 @@ static void *imps_thrwork(void *argp)
 	char tmp_buff;
 
 	while (!g_parser_stop) {
-		std::unique_lock ll_hold(g_list_lock);
 		imap_context *ptail = nullptr, *pcontext = nullptr;
-		if (g_sleeping_list.size() > 0)
-			ptail = g_sleeping_list.back();
-		ll_hold.unlock();
+		{
+			std::unique_lock ll_hold(g_list_lock);
+			if (g_sleeping_list.size() > 0)
+				ptail = g_sleeping_list.back();
+		}
 		if (ptail == nullptr) {
 			usleep(100000);
 			continue;
 		}
 
 		do {
-			ll_hold.lock();
-			if (g_sleeping_list.size() > 0) {
-				pcontext = g_sleeping_list.front();
-				g_sleeping_list.erase(g_sleeping_list.begin());
-			} else {
-				pcontext = nullptr;
+			{
+				std::unique_lock ll_hold(g_list_lock);
+				if (g_sleeping_list.size() > 0) {
+					pcontext = g_sleeping_list.front();
+					g_sleeping_list.erase(g_sleeping_list.begin());
+				} else {
+					pcontext = nullptr;
+				}
 			}
-			ll_hold.unlock();
 			if (pcontext == nullptr)
 				break;
 			if (pcontext->sched_stat == isched_stat::idling) {
@@ -1782,9 +1786,8 @@ static void *imps_thrwork(void *argp)
 					pcontext->sched_stat = isched_stat::autologout;
 					contexts_pool_wakeup_context(pcontext, sctx_status::turning);
 				} else {
-					ll_hold.lock();
+					std::unique_lock ll_hold(g_list_lock);
 					g_sleeping_list.emplace_back(pcontext);
-					ll_hold.unlock();
 				}
 			} else {
 				pcontext->sched_stat = isched_stat::disconnected;
