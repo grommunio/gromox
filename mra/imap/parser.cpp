@@ -1253,6 +1253,20 @@ static std::vector<imap_context *> *sh_query(const char *x)
 	return i == g_select_hash.end() ? nullptr : &i->second;
 }
 
+static bool bcast_touch2(const imap_context &current,
+    const std::string &folder, const char *user_lo)
+{
+	std::unique_lock hl_hold(g_hash_lock);
+	auto list = sh_query(user_lo);
+	if (list == nullptr)
+		return false;
+	for (auto other : *list)
+		if (&current != other &&
+		    folder == other->selected_folder)
+			other->async_change_mask |= REPORT_NEWMAIL;
+	return true;
+}
+
 /*
  * The event bus does not loopback messages to the same connection id (PID),
  * so, generally, anything that needs to be conveyed to imapd sibling threads
@@ -1282,15 +1296,8 @@ void imap_parser_bcast_touch(const imap_context *current, const char *username,
 
 	gx_strlcpy(buff, username, std::size(buff));
 	HX_strlower(buff);
-	std::unique_lock hl_hold(g_hash_lock);
-	auto plist = sh_query(buff);
-	if (plist == nullptr)
+	if (!bcast_touch2(*current, folder, buff))
 		return;
-	for (auto other : *plist)
-		if (current != other &&
-		    folder == other->selected_folder)
-			other->async_change_mask |= REPORT_NEWMAIL;
-	hl_hold.unlock();
 	snprintf(buff, 1024, "FOLDER-TOUCH %s %s", username, folder.c_str());
 	system_services_broadcast_event(buff);
 }
