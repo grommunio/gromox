@@ -61,10 +61,11 @@ void cmd_parser_init(unsigned int threads_num, int timeout, unsigned int debug)
 
 std::list<midb_conn> cmd_parser_make_conn() try
 {
-	std::unique_lock chold(g_connection_lock);
-	if (g_connlist_active.size() + 1 + g_connlist_idle.size() >= g_threads_num)
-		return {};
-	chold.unlock();
+	{
+		std::unique_lock chold(g_connection_lock);
+		if (g_connlist_active.size() + 1 + g_connlist_idle.size() >= g_threads_num)
+			return {};
+	}
 	std::list<midb_conn> holder;
 	holder.emplace_back();
 	return holder;
@@ -75,9 +76,10 @@ std::list<midb_conn> cmd_parser_make_conn() try
 
 void cmd_parser_insert_conn(std::list<midb_conn> &&holder)
 {	
-	std::unique_lock chold(g_connection_lock);
-	g_connlist_idle.splice(g_connlist_idle.end(), std::move(holder));
-	chold.unlock();
+	{
+		std::unique_lock chold(g_connection_lock);
+		g_connlist_idle.splice(g_connlist_idle.end(), std::move(holder));
+	}
 	g_waken_cond.notify_one();
 }
 

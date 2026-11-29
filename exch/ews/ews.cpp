@@ -885,12 +885,16 @@ void EWSPlugin::event(const char* dir, BOOL, uint32_t ID, const DB_NOTIFY* notif
 {
 	using namespace Structures;
 	detail::ExmdbSubscriptionKey key{dir, ID};
-	std::unique_lock lock(subscriptionLock);
-	auto it = subscriptions.find(key);
-	if (it == subscriptions.end())
-		return;
-	detail::SubscriptionKey subKey = it->second;
-	lock.unlock();
+	detail::SubscriptionKey subKey;
+
+	{
+		std::unique_lock lock(subscriptionLock);
+		auto it = subscriptions.find(key);
+		if (it == subscriptions.end())
+			return;
+		subKey = it->second;
+	}
+
 	sptr<SubManager> mgr;
 	try {
 		mgr = std::get<sptr<SubManager>>(cache.get(subKey));
@@ -898,9 +902,10 @@ void EWSPlugin::event(const char* dir, BOOL, uint32_t ID, const DB_NOTIFY* notif
 	}
 	if (mgr == nullptr)
 		return;
-	if (!mgr->folders.empty() && !in_folders(*notification, mgr->folders))
+	else if (!mgr->folders.empty() && !in_folders(*notification, mgr->folders))
 		return;
-	lock = std::unique_lock(mgr->lock);
+
+	std::unique_lock lock(subscriptionLock);
 	if (mgr->overflow)
 		/* Wait for the client to re-subscribe */
 		return;

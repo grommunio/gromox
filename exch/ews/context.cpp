@@ -5311,7 +5311,7 @@ std::vector<TAGGED_PROPVAL> EWSContext::submitIdentity(const std::string &dir,
 	}
 	std::string sender = user;
 	if (!repr.empty() && strcasecmp(repr.c_str(), user) != 0 && sendAs(repr))
-		sender = repr;
+		sender = std::move(repr);
 	auto cur = smtpOf(PR_SENDER_SMTP_ADDRESS, PR_SENDER_ADDRTYPE,
 	           PR_SENDER_EMAIL_ADDRESS);
 	if (strcasecmp(cur.c_str(), sender.c_str()) != 0)
@@ -5628,7 +5628,7 @@ void EWSContext::send(const std::string &dir, uint64_t log_msg_id,
 		return;
 	if (rcpts.empty())
 		throw EWSError::MissingRecipients(E3115);
-	auto err = cu_send_vmail(mail, m_plugin.smtp_url.c_str(),
+	auto err = cu_send_vmail(std::move(mail), m_plugin.smtp_url.c_str(),
 	           m_auth_info.username, rcpts);
 	if (err != ecSuccess)
 		throw DispatchError(E3117(err));
@@ -6620,9 +6620,6 @@ bool EWSContext::sendMeetingResponse(const tItemId &responseRef,
 	auto respUser = !principal && (actsAsOwner(refDir) || onSendAsList(refDir)) ?
 	                cpystr(attendee) :
 	                deconst(m_auth_info.username);
-	std::string respName, attName;
-	mysql_adaptor_get_user_displayname(respUser, respName);
-	mysql_adaptor_get_user_displayname(attendee.c_str(), attName);
 	content->proplist.set(PR_SENDER_SMTP_ADDRESS, respUser);
 	content->proplist.set(PR_SENDER_EMAIL_ADDRESS, respUser);
 	content->proplist.set(PR_SENDER_ADDRTYPE, deconst("SMTP"));
@@ -6632,9 +6629,15 @@ bool EWSContext::sendMeetingResponse(const tItemId &responseRef,
 	content->proplist.set(PR_SENT_REPRESENTING_ADDRTYPE, deconst("SMTP"));
 	content->proplist.erase(PR_SENT_REPRESENTING_ENTRYID);
 	content->proplist.erase(PR_SENT_REPRESENTING_SEARCH_KEY);
-	if (!respName.empty())
+
+	std::string respName, attName;
+	if (mysql_adaptor_get_user_displayname(respUser, respName) &&
+	    !respName.empty())
 		content->proplist.set(PR_SENDER_NAME, respName.c_str());
-	if (!attName.empty())
+	else
+		content->proplist.erase(PR_SENDER_NAME);
+	if (mysql_adaptor_get_user_displayname(attendee.c_str(), attName) &&
+	    !attName.empty())
 		content->proplist.set(PR_SENT_REPRESENTING_NAME, attName.c_str());
 	else
 		content->proplist.erase(PR_SENT_REPRESENTING_NAME);

@@ -9,6 +9,7 @@
  *  mail into file. after mail is saved, system will send a message to
  *  message queue to indicate there's a new mail arrived!
  */
+#include <atomic>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
@@ -55,12 +56,12 @@ static std::string g_path, g_path_mess, g_path_save;
 static int				g_msg_id;	    /* message queue id */
 static size_t			g_message_units;/* allocated message units number */
 static size_t			g_max_memory;   /* maximum allocated memory for mess*/
-static size_t			g_current_mem;  /*current allocated memory */
+static std::atomic<size_t> g_current_mem;  /*current allocated memory */
 static std::unique_ptr<MESSAGE[]> g_message_ptr;
 static std::unordered_map<int, MESSAGE *> g_mess_hash;
 static std::vector<MESSAGE *> g_free_list;
 static std::vector<MESSAGE *> g_used_list; /* protected by g_workitem_mutex */
-static std::mutex g_hash_mutex, g_free_mutex, g_mess_mutex;
+static std::mutex g_hash_mutex, g_free_mutex;
 static pthread_t		g_thread_id;
 static gromox::atomic_bool g_dequeue_stop;
 
@@ -209,9 +210,11 @@ void message_dequeue_put(MESSAGE *pmessage) try
 	auto name = g_path_mess + "/" + std::to_string(pmessage->message_data);
 	if (remove(name.c_str()) < 0 && errno != ENOENT)
 		mlog(LV_WARN, "W-1352: remove %s: %s", name.c_str(), strerror(errno));
-	std::unique_lock h(g_hash_mutex);
-	g_mess_hash.erase(pmessage->message_data);
-	h.unlock();
+
+	{
+		std::unique_lock h(g_hash_mutex);
+		g_mess_hash.erase(pmessage->message_data);
+	}
 	message_dequeue_put_to_free(pmessage);
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "mdq: MDQ-254");
@@ -249,6 +252,17 @@ static void message_dequeue_retrieve_to_message(MESSAGE *pmessage,
 	pmessage->envelope_rcpt = pmessage->envelope_from + strlen(pmessage->envelope_from) + 1;
 }
 
+static inline void cond_add(std::atomic<size_t> &a, size_t b, size_t c)
+{
+	size_t exp = a.load(std::memory_order_relaxed);
+	while (exp + b <= c) {
+		if (a.compare_exchange_weak(exp, exp + b,
+		    std::memory_order_relaxed, std::memory_order_relaxed))
+			return;
+		/* On compare_exchange_weak failure, 'expected' is updated */
+	}
+}
+
 /*
  *	get a message node back from free list
  *	@param
@@ -259,22 +273,19 @@ static void message_dequeue_retrieve_to_message(MESSAGE *pmessage,
 static MESSAGE *message_dequeue_get_from_free(int message_option, size_t size)
 {
 	/* at a certain time, number of mess message node is limited */
-	if (MESSAGE_MESS == message_option) {
-		std::unique_lock h(g_mess_mutex);
-		if (g_current_mem + size > g_max_memory) {
+	if (message_option == MESSAGE_MESS)
+		cond_add(g_current_mem, size, g_max_memory);
+
+	MESSAGE *pmessage = nullptr;
+	{
+		if (g_free_list.empty()) {
+			mlog(LV_DEBUG, "error in %s", __PRETTY_FUNCTION__);
 			return NULL;
-		} else {
-			g_current_mem += size;
 		}
+		pmessage = g_free_list.front();
+		g_free_list.erase(g_free_list.begin());
 	}
-	std::unique_lock fr_hold(g_free_mutex);
-	if (g_free_list.empty()) {
-		mlog(LV_DEBUG, "error in %s", __PRETTY_FUNCTION__);
-		return NULL;
-	}
-	auto pmessage = g_free_list.front();
-	g_free_list.erase(g_free_list.begin());
-	fr_hold.unlock();
+
 	pmessage->message_option = message_option;
 	if (MESSAGE_MESS == message_option) {
 		pmessage->size = size;
@@ -295,10 +306,8 @@ static MESSAGE *message_dequeue_get_from_free(int message_option, size_t size)
  */
 static void message_dequeue_put_to_free(MESSAGE *pmessage)
 {
-	if (MESSAGE_MESS == pmessage->message_option) {
-		std::unique_lock h(g_mess_mutex);
+	if (pmessage->message_option == MESSAGE_MESS)
 		g_current_mem -= pmessage->size;
-	}
 	std::unique_lock h(g_free_mutex);
 	g_free_list.emplace_back(pmessage);
 }
@@ -425,9 +434,8 @@ static void *mdq_thrwork(void *arg)
 				0 == strcmp(direntp->d_name, "..")) {
 				continue;
 			}
-			if (g_current_mem == g_max_memory) {
+			if (g_current_mem >= g_max_memory)
 				break;
-			}
 			std::string file_name;
 			try {
 				file_name = g_path_mess + "/" + direntp->d_name;

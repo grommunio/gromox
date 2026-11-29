@@ -343,8 +343,9 @@ BOOL exmdb_server::movecopy_messages(const char *dir, cpid_t cpid, BOOL b_guest,
 	// Prepare data for gromox-audit
 	auto mailbox = audit_store_location();
 	void *pv_src_folder = nullptr, *pv_dst_folder = nullptr;
-	cu_get_property(MAPI_FOLDER, src_val, CP_ACP, *pdb, PR_DISPLAY_NAME, &pv_src_folder);
-	cu_get_property(MAPI_FOLDER, dst_val, CP_ACP, *pdb, PR_DISPLAY_NAME, &pv_dst_folder);
+	if (!cu_get_property(MAPI_FOLDER, src_val, CP_ACP, *pdb, PR_DISPLAY_NAME, &pv_src_folder) ||
+	    !cu_get_property(MAPI_FOLDER, dst_val, CP_ACP, *pdb, PR_DISPLAY_NAME, &pv_dst_folder))
+		/* ignore */;
 	auto src_folder = static_cast<const char *>(pv_src_folder);
 	auto dst_folder = static_cast<const char *>(pv_dst_folder);
 
@@ -598,7 +599,9 @@ BOOL exmdb_server::delete_messages(const char *dir, cpid_t cpid,
 	}
 
 	void *pv_src_folder = nullptr;
-	cu_get_property(MAPI_FOLDER, src_val, CP_ACP, *pdb, PR_DISPLAY_NAME, &pv_src_folder);
+	if (!cu_get_property(MAPI_FOLDER, src_val, CP_ACP, *pdb,
+	    PR_DISPLAY_NAME, &pv_src_folder) != ecSuccess)
+		/* ignore */;
 	auto src_folder = static_cast<const char *>(pv_src_folder);
 	auto mailbox = audit_store_location();
 
@@ -1501,7 +1504,7 @@ ec_error_t exmdb_execute_deferred_send(const char *dir, uint64_t mid_val) try
 	if (ret != ecSuccess)
 		return ret;
 
-	ret = cu_send_vmail(vmail, g_exmdb_smtp_url.c_str(),
+	ret = cu_send_vmail(std::move(vmail), g_exmdb_smtp_url.c_str(),
 	      ev_from, rcpt_list);
 	if (ret != ecSuccess) {
 		mlog(LV_ERR, "E-1760: deferred send %s:m%llu via SMTP failed: %s",
@@ -2846,11 +2849,5 @@ BOOL exmdb_server::read_message(const char *dir, const char *username,
 	return sql_transact.commit() == SQLITE_OK ? TRUE : false;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
-	return false;
-}
-
-BOOL exmdb_server::rule_new_message(const char *dir, const char *username,
-    cpid_t cpid, uint64_t folder_id, uint64_t message_id)
-{
 	return false;
 }

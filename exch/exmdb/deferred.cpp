@@ -215,7 +215,10 @@ static void defer_migrate_timertxt()
 		exmdb_server::free_env();
 	}
 	fp.reset();
-	::rename(path.c_str(), (path + ".migrated").c_str());
+	auto newpath = path + ".migrated";
+	if (::rename(path.c_str(), newpath.c_str()) != 0)
+		mlog(LV_ERR, "%s: rename %s -> %s: %s", __func__, path.c_str(),
+		     newpath.c_str(), strerror(errno));
 	if (migrated != 0)
 		mlog(LV_NOTICE, "deferred: migrated %zu job(s) from timer.txt", migrated);
 }
@@ -255,7 +258,7 @@ static void *defer_thread(void *)
 			g_cv.wait_for(lk, std::chrono::seconds(secs));
 			continue;
 		}
-		auto dir = it->second.dir;
+		std::string dir = it->second.dir;
 		auto mid = it->second.mid;
 		g_queue.erase(it);
 		lk.unlock();

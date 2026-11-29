@@ -812,13 +812,6 @@ struct exreq_unlink_message final : public exreq {
 	uint64_t folder_id = 0, message_id = 0;
 };
 
-struct exreq_rule_new_message final : public exreq {
-	using view_t = exreq_rule_new_message;
-	char *username = nullptr;
-	cpid_t cpid{};
-	uint64_t folder_id = 0, message_id = 0;
-};
-
 struct exreq_empty_folder_permission final : public exreq {
 	using view_t = exreq_empty_folder_permission;
 	uint64_t folder_id = 0;
@@ -1548,7 +1541,6 @@ using exresp_remove_store_properties = exresp;
 using exresp_mark_modified = exresp;
 using exresp_clear_submit = exresp;
 using exresp_unlink_message = exresp;
-using exresp_rule_new_message = exresp;
 using exresp_empty_folder_permission = exresp;
 using exresp_update_folder_permission = exresp;
 using exresp_empty_folder_rule = exresp;

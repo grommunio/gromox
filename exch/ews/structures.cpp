@@ -946,7 +946,9 @@ void sCalendarMeetingRequestCommon::loadConflicts(const char *user,
 	std::vector<freebusy_event> events;
 	if (get_freebusy(user, dir, org, start, end, events) != ecSuccess)
 		return;
-	auto self = goid != nullptr ? goid_to_uid(*goid) : std::string();
+	std::string self;
+	if (goid != nullptr)
+		self = goid_to_uid(*goid);
 	bool selfSeen = false;
 	auto &conflicts = ConflictingMeetings.emplace();
 	auto &adjacent = AdjacentMeetings.emplace();
@@ -1087,7 +1089,7 @@ void sCalendarMeetingRequestCommon::update(const sShape &shape)
 		if (!tzid.empty()) {
 			timezoneId(tzid);
 			if (!tzstart && !tzend)
-				tzstart = TZDEF{tzid, {}};
+				tzstart.emplace(tzid);
 		}
 	}
 	if (tzstart || tzend) {
@@ -1147,8 +1149,9 @@ void sCalendarMeetingRequestCommon::update(const sShape &shape)
 				std::optional<TZDEF> tzdef;
 				if (auto bin = shape.get<BINARY>(NtAppointmentTimeZoneDefinitionRecur, sShape::FL_ANY))
 					tzdef = EXT_PULL::bin_to_tzdef(*bin);
-				process_occurrences(entryid_propval, apprecurr, modOccs,
-					delOccs, tzdef ? &*tzdef : nullptr, tz_offset);
+				if (entryid_propval != nullptr)
+					process_occurrences(entryid_propval, apprecurr, modOccs,
+						delOccs, tzdef ? &*tzdef : nullptr, tz_offset);
 				if (modOccs.size() > 0)
 					ModifiedOccurrences.emplace(modOccs);
 				if (delOccs.size() > 0)
@@ -4276,7 +4279,9 @@ void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
 	if (dst.rt == mapi_rtype::property && PROP_TYPE(dst.prop->proptag) == PT_UNICODE) {
 		/* An address that does not resolve is compared as is */
 		auto addr = static_cast<const char *>(dst.prop->propval.pvalue);
-		auto essdn = getEssdn ? getEssdn(addr) : std::string();
+		std::string essdn;
+		if (getEssdn)
+			essdn = getEssdn(addr);
 		viaEx = retag(f->addr);
 		if (!essdn.empty())
 			viaEx->prop->propval.pvalue = EWSContext::cpystr(essdn);

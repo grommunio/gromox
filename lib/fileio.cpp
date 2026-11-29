@@ -570,8 +570,8 @@ static void wrap_lines(std::string &text, size_t width)
 		auto prefix = line.substr(0, ind == line.npos ? 0 : ind);
 		line.remove_prefix(prefix.size());
 		while (true) {
-			size_t cols = prefix.size(), brk = line.npos, i = 0;
-			for (; i < line.size(); ++i) {
+			size_t cols = prefix.size(), brk = line.npos;
+			for (size_t i = 0; i < line.size(); ++i) {
 				if ((static_cast<unsigned char>(line[i]) & 0xC0) == 0x80)
 					continue;
 				if (cols >= width && brk != line.npos)
@@ -580,7 +580,7 @@ static void wrap_lines(std::string &text, size_t width)
 					brk = i;
 				++cols;
 			}
-			if (i >= line.size())
+			if (brk == line.npos)
 				break;
 			out += prefix;
 			out.append(line.data(), brk);
@@ -633,6 +633,7 @@ int convert_doc_with_program(std::string_view inbuf, const char *cset,
 	                (conv == REND_RTFTOHTML ? ".rtf" : ".html");
 	std::string doc;
 	/* pandoc immediately switches to latin1 on funny characters; forbid that */
+	{
 	bool force_conv = cset == nullptr || rend >= REND_PANDOC;
 	if (cset == nullptr)
 		cset = "utf-8";
@@ -642,8 +643,9 @@ int convert_doc_with_program(std::string_view inbuf, const char *cset,
 		doc.assign(inbuf);
 	else
 		doc = iconvtext_csetforce(inbuf, cset, "utf-8");
+	}
 
-	if (prog == REND_SOFFICE && cset != nullptr &&
+	if (prog == REND_SOFFICE &&
 	    (conv == REND_HTMLTOPLAIN || conv == REND_HTMLTORTF))
 		html_meta_utf8(doc);
 	std::unique_ptr<FILE, file_deleter> fp(fopen(filename.c_str(), "w"));
@@ -710,12 +712,8 @@ int convert_doc_with_program(std::string_view inbuf, const char *cset,
 		return -1;
 	} else if (rend == REND_CHAWAN_HTP) {
 		argv[argc++] = "cha";
-		if (cset != nullptr) {
-			argv[argc++] = "-I";
-			argv[argc++] = "UTF-8";
-		} else {
-			/* Caller did not know the cset; so let program guess */
-		}
+		argv[argc++] = "-I";
+		argv[argc++] = "UTF-8";
 		argv[argc++] = "-O";
 		argv[argc++] = "UTF-8";
 		argv[argc++] = "--dump";
@@ -723,12 +721,8 @@ int convert_doc_with_program(std::string_view inbuf, const char *cset,
 		argv[argc++] = "-obuffer.mark-links=true";
 	} else if (rend == REND_W3M_HTP) {
 		argv[argc++] = "w3m";
-		if (cset != nullptr) {
-			argv[argc++] = "-I";
-			argv[argc++] = "UTF-8";
-		} else {
-			/* Caller did not know the cset; so let program guess */
-		}
+		argv[argc++] = "-I";
+		argv[argc++] = "UTF-8";
 		argv[argc++] = "-O";
 		argv[argc++] = "UTF-8";
 		argv[argc++] = "-o";

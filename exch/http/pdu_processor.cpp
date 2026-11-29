@@ -300,13 +300,15 @@ dcerpc_context::~dcerpc_context()
 	DOUBLE_LIST_NODE *pnode;
 	
 	while (true) {
-		std::unique_lock as_hold(g_async_lock);
-		pnode = double_list_pop_front(&pcontext->async_list);
-		if (pnode == nullptr)
-			break;
-		auto pasync_node = static_cast<ASYNC_NODE *>(pnode->pdata);
-		g_async_hash.erase(pasync_node->async_id);
-		as_hold.unlock();
+		ASYNC_NODE *pasync_node;
+		{
+			std::unique_lock as_hold(g_async_lock);
+			pnode = double_list_pop_front(&pcontext->async_list);
+			if (pnode == nullptr)
+				break;
+			pasync_node = static_cast<ASYNC_NODE *>(pnode->pdata);
+			g_async_hash.erase(pasync_node->async_id);
+		}
 		if (pcontext->pinterface->reclaim != nullptr)
 			pcontext->pinterface->reclaim(pasync_node->async_id);
 		pdu_processor_free_stack_root(pasync_node->pstack_root);
@@ -506,14 +508,12 @@ pdu_processor::~pdu_processor()
 void pdu_processor::wait_for_asyncs()
 {
 	auto pprocessor = this;
-	while (true) {
+	for (;; usleep(100000)) {
 		std::unique_lock as_hold(g_async_lock);
 		if (pprocessor->async_num <= 0) {
 			pprocessor->async_num = -1;
 			break;
 		}
-		as_hold.unlock();
-		usleep(100000);
 	}
 }
 
@@ -1620,6 +1620,7 @@ static uint32_t pdu_processor_apply_async_id()
 		as_hold.unlock();
 		delete pasync_node;
 		mlog(LV_ERR, "E-2045: g_async_hash reached maximum fill level (influenced by http.cfg:context_num,connection_ratio)");
+		cov_retake(as_hold);
 		return 0;
 	}
 	try {
@@ -1628,6 +1629,7 @@ static uint32_t pdu_processor_apply_async_id()
 		as_hold.unlock();
 		delete pasync_node;
 		mlog(LV_ERR, "E-2044: ENOMEM");
+		cov_retake(as_hold);
 		return 0;
 	}
 	pasync_node->async_id = async_id;
@@ -1687,6 +1689,7 @@ static void pdu_processor_cancel_async_id(uint32_t async_id)
 	 */
 	if (pnode != nullptr)
 		delete pasync_node;
+	cov_retake(as_hold);
 }
 
 /* to check if the async_id is still available and
@@ -1701,6 +1704,7 @@ static bool pdu_processor_rpc_build_environment(int async_id)
 	} else if (iter->second == nullptr) {
 		as_hold.unlock();
 		usleep(10000);
+		cov_retake(as_hold);
 		goto BUILD_BEGIN;
 	}
 	auto pasync_node = iter->second;
@@ -1713,6 +1717,8 @@ static bool pdu_processor_rpc_build_environment(int async_id)
 	g_call_key = pasync_node->pcall;
 	g_stack_key = pasync_node->pstack_root;
 	/* Later unset by calling free_call */
+
+	cov_retake(as_hold);
 	return TRUE;
 }
 
@@ -1763,6 +1769,7 @@ static void pdu_processor_async_reply(uint32_t async_id, const rpc_response *pou
 		pdu_processor_free_stack_root(pasync_node->pstack_root);
 		delete pasync_node->pcall;
 		delete pasync_node;
+		cov_retake(as_hold);
 		return;
 	}
 	pcall->pprocessor->async_num ++;
@@ -1782,6 +1789,7 @@ static void pdu_processor_async_reply(uint32_t async_id, const rpc_response *pou
 	}
 	delete pasync_node->pcall;
 	delete pasync_node;
+	cov_retake(as_hold);
 }
 
 static pduproc_result pdu_processor_process_request(dcerpc_call *pcall)
@@ -1913,6 +1921,7 @@ static void pdu_processor_process_cancel(const dcerpc_call *pcall)
 		delete pasync_node->pcall;
 		delete pasync_node;
 	}
+	cov_retake(as_hold);
 }
 
 static void pdu_processor_process_orphaned(const dcerpc_call *pcall)

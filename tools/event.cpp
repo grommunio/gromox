@@ -423,23 +423,14 @@ static void q_id(eq_iter_t eq_node)
 	penqueue->sk_write("TRUE\r\n");
 }
 
-static int q_listen(eq_iter_t eq_node)
+static int q_listen2(ENQUEUE_NODE *penqueue, DEQUEUE_NODE *pdequeue)
 {
-	auto penqueue = &*eq_node;
-	HOST_NODE *phost = nullptr;
-	std::shared_ptr<DEQUEUE_NODE> pdequeue;
-	try {
-		pdequeue = std::make_shared<DEQUEUE_NODE>();
-	} catch (const std::bad_alloc &) {
-		penqueue->sk_write("FALSE\r\n");
-		return 0;
-	}
-	gx_strlcpy(pdequeue->res_id, &penqueue->line[7], std::size(pdequeue->res_id));
-	pdequeue->fifo = FIFO(FIFO_AVERAGE_LENGTH);
 	std::unique_lock hl_hold(g_host_lock);
 	auto host_it = ct_find_if(g_host_list, [&](const HOST_NODE &h) {
 	               	return strcmp(h.res_id, penqueue->line + 7) == 0;
 	               });
+	HOST_NODE *phost = nullptr;
+
 	if (host_it == g_host_list.end()) {
 		try {
 			g_host_list.emplace_back();
@@ -470,7 +461,23 @@ static int q_listen(eq_iter_t eq_node)
 	}
 	pdequeue->sockd = penqueue->sockd;
 	penqueue->sockd = -1;
-	hl_hold.unlock();
+	return 1;
+}
+
+static int q_listen(eq_iter_t eq_node)
+{
+	auto penqueue = &*eq_node;
+	std::shared_ptr<DEQUEUE_NODE> pdequeue;
+	try {
+		pdequeue = std::make_shared<DEQUEUE_NODE>();
+	} catch (const std::bad_alloc &) {
+		penqueue->sk_write("FALSE\r\n");
+		return 0;
+	}
+	gx_strlcpy(pdequeue->res_id, &penqueue->line[7], std::size(pdequeue->res_id));
+	pdequeue->fifo = FIFO(FIFO_AVERAGE_LENGTH);
+	if (q_listen2(penqueue, pdequeue.get()) == 0)
+		return 0;
 	pdequeue->sk_write("TRUE\r\n");
 	g_dequeue_waken_cond.notify_one();
 
@@ -493,10 +500,12 @@ static void q_select(eq_iter_t eq_node) try
 	temp_string += &pspace[1];
 
 	bool b_result = false;
-	std::unique_lock hl_hold(g_host_lock);
-	for (auto &hnode : g_host_list) {
-		auto phost = &hnode;
-		if (0 == strcmp(penqueue->res_id, phost->res_id)) {
+	{
+		std::unique_lock hl_hold(g_host_lock);
+		for (auto &hnode : g_host_list) {
+			auto phost = &hnode;
+			if (strcmp(penqueue->res_id, phost->res_id) != 0)
+				continue;
 			time_t cur_time = time(nullptr);
 			auto time_it = phost->hash.find(temp_string);
 			if (time_it != phost->hash.end())
@@ -507,7 +516,6 @@ static void q_select(eq_iter_t eq_node) try
 			break;
 		}
 	}
-	hl_hold.unlock();
 	penqueue->sk_write(b_result ? "TRUE\r\n" : "FALSE\r\n");
 } catch (const std::bad_alloc &) {
 	eq_node->sk_write("FALSE\r\n");
@@ -526,13 +534,14 @@ static void q_unselect(eq_iter_t eq_node) try
 	HX_strlower(temp_string.data());
 	temp_string += &pspace[1];
 
-	std::unique_lock hl_hold(g_host_lock);
-	auto phost = ct_find_if(g_host_list, [&](const HOST_NODE &h) {
-	             	return strcmp(penqueue->res_id, h.res_id) == 0;
-	             });
-	if (phost != g_host_list.end())
-		phost->hash.erase(temp_string);
-	hl_hold.unlock();
+	{
+		std::unique_lock hl_hold(g_host_lock);
+		auto phost = ct_find_if(g_host_list, [&](const HOST_NODE &h) {
+		             	return strcmp(penqueue->res_id, h.res_id) == 0;
+		             });
+		if (phost != g_host_list.end())
+			phost->hash.erase(temp_string);
+	}
 	penqueue->sk_write("TRUE\r\n");
 } catch (const std::bad_alloc &) {
 	eq_node->sk_write("FALSE\r\n");
@@ -582,25 +591,27 @@ static void q_else(eq_iter_t eq_node)
 	memcpy(temp_string + temp_len, pspace1 + 1, pspace2 - pspace1 - 1);
 	temp_string[temp_len + (pspace2 - pspace1 - 1)] = '\0';
 
-	std::unique_lock hl_hold(g_host_lock);
-	for (auto &hnode : g_host_list) {
-		auto phost = &hnode;
-		if (0 == strcmp(penqueue->res_id, phost->res_id) ||
-		    phost->hash.find(temp_string) == phost->hash.cend())
-			continue;
-
-		if (phost->list.size() > 0) {
+	{
+		std::unique_lock hl_hold(g_host_lock);
+		for (auto &hnode : g_host_list) {
+			auto phost = &hnode;
+			if (0 == strcmp(penqueue->res_id, phost->res_id) ||
+			    phost->hash.find(temp_string) == phost->hash.cend())
+				continue;
+			if (phost->list.empty())
+				continue;
 			auto pdequeue = phost->list.front();
 			phost->list.erase(phost->list.begin());
-			std::unique_lock dl_hold(pdequeue->lock);
-			auto b_result = pdequeue->fifo.enqueue(penqueue->line);
-			dl_hold.unlock();
+			bool b_result = false;
+			{
+				std::unique_lock dl_hold(pdequeue->lock);
+				b_result = pdequeue->fifo.enqueue(penqueue->line);
+			}
 			if (b_result)
 				pdequeue->waken_cond.notify_one();
 			phost->list.emplace_back(std::move(pdequeue));
 		}
 	}
-	hl_hold.unlock();
 	penqueue->sk_write("TRUE\r\n");
 }
 

@@ -2013,13 +2013,15 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 
 static IDB_REF me_peek_idb(const char *path)
 {
-	std::unique_lock hhold(g_hash_lock);
-	auto it = g_hash_table.find(path);
-	if (it == g_hash_table.end())
-		return {};
-	auto pidb = &it->second;
-	pidb->reference ++;
-	hhold.unlock();
+	IDB_ITEM *pidb = nullptr;
+	{
+		std::unique_lock hhold(g_hash_lock);
+		auto it = g_hash_table.find(path);
+		if (it == g_hash_table.end())
+			return {};
+		auto pidb = &it->second;
+		pidb->reference ++;
+	}
 	/*
 	 * Bound the wait like me_get_idb does. The exmdb notification dispatch
 	 * is serial per connection, so an unbounded lock() here would let one
@@ -2029,9 +2031,10 @@ static IDB_REF me_peek_idb(const char *path)
 	 * later (re)sync reconciles the missed delta.
 	 */
 	if (!pidb->giant_lock.try_lock_for(DB_LOCK_TIMEOUT)) {
-		hhold.lock();
-		pidb->reference --;
-		hhold.unlock();
+		{
+			std::unique_lock hhold(g_hash_lock);
+			pidb->reference --;
+		}
 		mlog(LV_ERR, "E-2405: mail_engine: timed out peeking a reference on %s", path);
 		return {};
 	}
@@ -2039,9 +2042,8 @@ static IDB_REF me_peek_idb(const char *path)
 		return IDB_REF(pidb);
 	pidb->last_time = 0;
 	pidb->giant_lock.unlock();
-	hhold.lock();
+	std::unique_lock hhold(g_hash_lock);
 	pidb->reference --;
-	hhold.unlock();
 	return {};
 }
 
@@ -2087,6 +2089,7 @@ static IDB_REF me_get_idb(const char *path, bool force_resync = false)
 	} catch (const std::bad_alloc &) {
 		hhold.unlock();
 		mlog(LV_ERR, "E-1294: me_get_idb ENOMEM");
+		cov_retake(hhold);
 		return {};
 	}
 	auto pidb = &xp.first->second;
@@ -2127,6 +2130,7 @@ static IDB_REF me_get_idb(const char *path, bool force_resync = false)
 		hhold.unlock();
 		mlog(LV_ERR, "E-2402: mail_engine: there are already %u threads waiting on %s",
 			MAX_DB_WAITING_THREADS, path);
+		cov_retake(hhold);
 		return {};
 	}
 	pidb->reference ++;
@@ -2136,6 +2140,7 @@ static IDB_REF me_get_idb(const char *path, bool force_resync = false)
 		pidb->reference --;
 		hhold.unlock();
 		mlog(LV_ERR, "E-2403: mail_engine: timed out obtaining a reference on %s", path);
+		cov_retake(hhold);
 		return {};
 	}
 	if (b_load || force_resync) {
@@ -2144,6 +2149,7 @@ static IDB_REF me_get_idb(const char *path, bool force_resync = false)
 			hhold.lock();
 			pidb->reference--;
 			hhold.unlock();
+			cov_retake(hhold);
 			return {};
 		}
 	} else if (pidb->psqlite == nullptr) {
@@ -2153,8 +2159,10 @@ static IDB_REF me_get_idb(const char *path, bool force_resync = false)
 		pidb->reference--;
 		hhold.unlock();
 		mlog(LV_ERR, "E-2404: sqlite object went away on %s, retry", path);
+		cov_retake(hhold);
 		return {};
 	}
+	cov_retake(hhold);
 	return IDB_REF(pidb);
 }
 
@@ -2290,6 +2298,7 @@ static void *midbme_scanwork(void *param)
 				cu_free_environment();
 			}
 		}
+		cov_retake(hhold);
 	}
 	std::unique_lock hhold(g_hash_lock);
 	for (auto it = g_hash_table.begin(); it != g_hash_table.end(); ) {
@@ -2301,7 +2310,6 @@ static void *midbme_scanwork(void *param)
 		}
 		it = g_hash_table.erase(it);
 	}
-	hhold.unlock();
 	return nullptr;
 }
 

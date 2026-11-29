@@ -282,7 +282,6 @@ static BOOL emsmdb_interface_create_handle(const char *username,
 			mlog(LV_WARN, "W-2301: The global limit exchange_emsmdb.cfg:ems_max_active_users (%zu) has been reached.",
 				ems_max_active_users);
 			g_handle_hash.erase(phandle->guid);
-			gl_hold.unlock();
 			return FALSE;
 		}
 		try {
@@ -293,6 +292,7 @@ static BOOL emsmdb_interface_create_handle(const char *username,
 			g_handle_hash.erase(phandle->guid);
 			gl_hold.unlock();
 			mlog(LV_ERR, "E-1579: ENOMEM");
+			cov_retake(gl_hold);
 			return FALSE;
 		}
 	} else {
@@ -301,7 +301,6 @@ static BOOL emsmdb_interface_create_handle(const char *username,
 			mlog(LV_WARN, "W-1580: \"%s\" has reached the limit exchange_emsmdb.cfg:emsmdb_max_cxh_per_user (%u)",
 			        phandle->username, emsmdb_max_cxh_per_user);
 			g_handle_hash.erase(phandle->guid);
-			gl_hold.unlock();
 			return FALSE;
 		}
 	}
@@ -315,6 +314,7 @@ static BOOL emsmdb_interface_create_handle(const char *username,
 	gl_hold.unlock();
 	pcxh->handle_type = HANDLE_EXCHANGE_EMSMDB;
 	pcxh->guid = phandle->guid;
+	cov_retake(gl_hold);
 	return TRUE;
 }
 
@@ -327,16 +327,17 @@ void emsmdb_interface_remove_handle(const CXH &cxh)
 	auto phandle = ei_lookup_session(*pcxh);
 	if (phandle == nullptr)
 		return;
+
 	{
-	std::unique_lock gl_hold(g_lock);
-	auto uh_iter = g_user_hash.find(phandle->username);
-	if (uh_iter != g_user_hash.end()) {
-		auto &uhv = uh_iter->second;
-		gromox::erase_first(uhv, phandle.get());
-		if (uhv.empty())
-			g_user_hash.erase(phandle->username);
-	}
-	g_handle_hash.erase(pcxh->guid);
+		std::unique_lock gl_hold(g_lock);
+		auto uh_iter = g_user_hash.find(phandle->username);
+		if (uh_iter != g_user_hash.end()) {
+			auto &uhv = uh_iter->second;
+			gromox::erase_first(uhv, phandle.get());
+			if (uhv.empty())
+				g_user_hash.erase(phandle->username);
+		}
+		g_handle_hash.erase(pcxh->guid);
 	}
 	/*
 	 * Release an async wait still parked on this handle. Its tag
@@ -606,6 +607,7 @@ ec_error_t emsmdb_interface_rpc_ext2(CXH &cxh, uint32_t *pflags,
 		emsmdb_interface_remove_handle(cxh);
 		*pcb_out = 0;
 		*pcxh = {};
+		cov_retake(lk_processing);
 		return ecError;
 	}
 
@@ -639,9 +641,11 @@ ec_error_t emsmdb_interface_rpc_ext2(CXH &cxh, uint32_t *pflags,
 	g_handle_key.reset();
 	if (result != ecSuccess) {
 		*pcb_out = 0;
+		cov_retake(lk_processing);
 		return result;
 	}
 	*ptrans_time = std::chrono::duration_cast<std::chrono::milliseconds>(tp_now() - first_time).count();
+	cov_retake(lk_processing);
 	return ecSuccess;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
@@ -980,6 +984,7 @@ void emsmdb_interface_event_proc(const char *dir, BOOL b_table,
 		lk_occupied.unlock();
 		phandle.reset();
 		asyncemsmdb_interface_wakeup(std::move(username), cxr);
+		cov_retake(lk_occupied);
 		return;
 	case db_notify_type::message_modified:
 		if (!emsmdb_interface_merge_message_modified(pdb_notify,
@@ -1017,6 +1022,7 @@ void emsmdb_interface_event_proc(const char *dir, BOOL b_table,
 		phandle.reset();
 	}
 	asyncemsmdb_interface_wakeup(std::move(username), cxr);
+	cov_retake(lk_occupied);
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
 }

@@ -1253,6 +1253,20 @@ static std::vector<imap_context *> *sh_query(const char *x)
 	return i == g_select_hash.end() ? nullptr : &i->second;
 }
 
+static bool bcast_touch2(const imap_context &current,
+    const std::string &folder, const char *user_lo)
+{
+	std::unique_lock hl_hold(g_hash_lock);
+	auto list = sh_query(user_lo);
+	if (list == nullptr)
+		return false;
+	for (auto other : *list)
+		if (&current != other &&
+		    folder == other->selected_folder)
+			other->async_change_mask |= REPORT_NEWMAIL;
+	return true;
+}
+
 /*
  * The event bus does not loopback messages to the same connection id (PID),
  * so, generally, anything that needs to be conveyed to imapd sibling threads
@@ -1282,15 +1296,8 @@ void imap_parser_bcast_touch(const imap_context *current, const char *username,
 
 	gx_strlcpy(buff, username, std::size(buff));
 	HX_strlower(buff);
-	std::unique_lock hl_hold(g_hash_lock);
-	auto plist = sh_query(buff);
-	if (plist == nullptr)
+	if (!bcast_touch2(*current, folder, buff))
 		return;
-	for (auto other : *plist)
-		if (current != other &&
-		    folder == other->selected_folder)
-			other->async_change_mask |= REPORT_NEWMAIL;
-	hl_hold.unlock();
 	snprintf(buff, 1024, "FOLDER-TOUCH %s %s", username, folder.c_str());
 	system_services_broadcast_event(buff);
 }
@@ -1310,15 +1317,11 @@ static void imap_parser_event_touch(const char *username, const char *folder)
 			other->async_change_mask |= REPORT_NEWMAIL;
 }
 
-void imap_parser_bcast_flags(const imap_context &current, uint32_t uid,
-    bcastfl is_flag) try
+static void bcast_flags2(const imap_context &current, uint32_t uid,
+    bcastfl is_flag, const char *user_lo)
 {
-	char buff[1024];
-
-	gx_strlcpy(buff, current.username, std::size(buff));
-	HX_strlower(buff);
 	std::unique_lock hl_hold(g_hash_lock);
-	auto plist = sh_query(buff);
+	auto plist = sh_query(user_lo);
 	if (plist == nullptr)
 		return;
 	for (auto other : *plist) {
@@ -1329,7 +1332,16 @@ void imap_parser_bcast_flags(const imap_context &current, uint32_t uid,
 		other->f_flags.emplace(uid);
 		other->async_change_mask |= REPORT_FLAGS;
 	}
-	hl_hold.unlock();
+}
+
+void imap_parser_bcast_flags(const imap_context &current, uint32_t uid,
+    bcastfl is_flag) try
+{
+	char buff[1024];
+
+	gx_strlcpy(buff, current.username, std::size(buff));
+	HX_strlower(buff);
+	bcast_flags2(current, uid, is_flag, buff);
 	auto buf = "MESSAGE-UFLAG "s + current.username + " " +
 	           current.selected_folder + " " + std::to_string(uid);
 	system_services_broadcast_event(buf.c_str());
@@ -1357,14 +1369,9 @@ static void imap_parser_event_flag(const char *username, const char *folder,
 	mlog(LV_ERR, "E-1087: ENOMEM");
 }
 
-void imap_parser_bcast_expunge(const imap_context &current,
-    const std::vector<MITEM *> &exp_list, const std::string &folder) try
+static void bcast_expunge2(const char *user_lo,
+    const std::vector<MITEM *> &exp_list, const std::string &folder)
 {
-	char user_lo[UADDR_SIZE];
-	gx_strlcpy(user_lo, current.username, std::size(user_lo));
-	HX_strlower(user_lo);
-
-	/* Distribute expunges via shared memory as mentioned earlier. */
 	std::unique_lock hl_hold(g_hash_lock);
 	auto ctx_list = sh_query(user_lo);
 	if (ctx_list == nullptr)
@@ -1376,7 +1383,17 @@ void imap_parser_bcast_expunge(const imap_context &current,
 			other->f_expunged_uids.emplace_back(p->uid);
 		other->async_change_mask |= REPORT_EXPUNGE;
 	}
-	hl_hold.unlock();
+}
+
+void imap_parser_bcast_expunge(const imap_context &current,
+    const std::vector<MITEM *> &exp_list, const std::string &folder) try
+{
+	char user_lo[UADDR_SIZE];
+	gx_strlcpy(user_lo, current.username, std::size(user_lo));
+	HX_strlower(user_lo);
+
+	/* Distribute expunges via shared memory as mentioned earlier. */
+	bcast_expunge2(user_lo, exp_list, folder);
 	/* Bcast to other bus listeners (IOW, pop3) */
 	auto cmd = "MESSAGE-EXPUNGE "s + user_lo + " " + folder + " ";
 	auto csize = cmd.size();
@@ -1438,8 +1455,10 @@ void imap_parser_echo_modify(imap_context *pcontext, STREAM *pstream,
 	int err;
 	bool b_first;
 	char buff[1024];
+	decltype(pcontext->f_flags) f_flags;
 	decltype(pcontext->f_expunged_uids) f_expunged;
 
+	{
 	std::unique_lock hl_hold(g_hash_lock);
 	/*
 	 * Test the mask under the lock. The event thread raises these bits
@@ -1459,9 +1478,9 @@ void imap_parser_echo_modify(imap_context *pcontext, STREAM *pstream,
 		f_expunged = std::move(pcontext->f_expunged_uids);
 		pcontext->async_change_mask &= ~REPORT_EXPUNGE;
 	}
-	auto f_flags = std::move(pcontext->f_flags);
+	f_flags = std::move(pcontext->f_flags);
 	pcontext->async_change_mask &= ~(REPORT_FLAGS | REPORT_NEWMAIL);
-	hl_hold.unlock();
+	}
 
 	imap_parser_echo_expunges(*pcontext, pstream, f_expunged);
 	/*
@@ -1726,25 +1745,27 @@ static void *imps_thrwork(void *argp)
 	char tmp_buff;
 
 	while (!g_parser_stop) {
-		std::unique_lock ll_hold(g_list_lock);
 		imap_context *ptail = nullptr, *pcontext = nullptr;
-		if (g_sleeping_list.size() > 0)
-			ptail = g_sleeping_list.back();
-		ll_hold.unlock();
+		{
+			std::unique_lock ll_hold(g_list_lock);
+			if (g_sleeping_list.size() > 0)
+				ptail = g_sleeping_list.back();
+		}
 		if (ptail == nullptr) {
 			usleep(100000);
 			continue;
 		}
 
 		do {
-			ll_hold.lock();
-			if (g_sleeping_list.size() > 0) {
-				pcontext = g_sleeping_list.front();
-				g_sleeping_list.erase(g_sleeping_list.begin());
-			} else {
-				pcontext = nullptr;
+			{
+				std::unique_lock ll_hold(g_list_lock);
+				if (g_sleeping_list.size() > 0) {
+					pcontext = g_sleeping_list.front();
+					g_sleeping_list.erase(g_sleeping_list.begin());
+				} else {
+					pcontext = nullptr;
+				}
 			}
-			ll_hold.unlock();
 			if (pcontext == nullptr)
 				break;
 			if (pcontext->sched_stat == isched_stat::idling) {
@@ -1765,9 +1786,8 @@ static void *imps_thrwork(void *argp)
 					pcontext->sched_stat = isched_stat::autologout;
 					contexts_pool_wakeup_context(pcontext, sctx_status::turning);
 				} else {
-					ll_hold.lock();
+					std::unique_lock ll_hold(g_list_lock);
 					g_sleeping_list.emplace_back(pcontext);
-					ll_hold.unlock();
 				}
 			} else {
 				pcontext->sched_stat = isched_stat::disconnected;
@@ -1817,6 +1837,23 @@ static void imap_parser_event_proc(char *line)
 	}
 }
 
+static void add_select2(imap_context &ctx, const char *user_lo)
+{
+	std::unique_lock hl_hold(g_hash_lock);
+	auto ctx_list = sh_query(user_lo);
+	if (ctx_list != nullptr) {
+		/* Ensure the memory block pointed to by ctx is not going by accidents */
+		static_assert(!std::is_move_constructible_v<imap_context>);
+		static_assert(!std::is_move_assignable_v<imap_context>);
+		ctx_list->emplace_back(&ctx);
+		return;
+	}
+	if (g_select_hash.size() > g_context_num)
+		return;
+	auto xpair = g_select_hash.emplace(user_lo, std::vector<imap_context *>());
+	auto &list = xpair.first->second;
+	list.emplace_back(&ctx);
+}
 
 void imap_parser_add_select(imap_context *pcontext)
 {
@@ -1825,61 +1862,72 @@ void imap_parser_add_select(imap_context *pcontext)
 	gx_strlcpy(temp_string, pcontext->username, std::size(temp_string));
 	HX_strlower(temp_string);
 	pcontext->selected_time = time(nullptr);
-	std::unique_lock hl_hold(g_hash_lock);
-	auto plist = sh_query(temp_string);
-	if (plist == nullptr) {
-		if (g_select_hash.size() <= g_context_num) {
-			auto xpair = g_select_hash.emplace(temp_string, std::vector<imap_context *>());
-			auto &list = xpair.first->second;
-			list.emplace_back(pcontext);
-		}
-	} else {
-		/* Ensure the memory block pointed to by pcontext is not going by accidents */
-		static_assert(!std::is_move_constructible_v<imap_context>);
-		static_assert(!std::is_move_assignable_v<imap_context>);
-		plist->emplace_back(pcontext);
-	}
-	hl_hold.unlock();
+	add_select2(*pcontext, temp_string);
 	system_services_broadcast_select(pcontext->username, pcontext->selected_folder);
+}
+
+static bool remove_select2(imap_context &ctx, const char *user_lo)
+{
+	std::unique_lock hl_hold(g_hash_lock);
+	auto list = sh_query(user_lo);
+	if (list == nullptr)
+		return true;
+	std::erase(*list, &ctx);
+	if (list->size() == 0) {
+		g_select_hash.erase(user_lo);
+		return true;
+	}
+	ctx.async_change_mask = 0;
+	ctx.f_flags.clear();
+	ctx.f_expunged_uids.clear();
+	for (auto other : *list)
+		if (ctx.selected_folder == other->selected_folder)
+			return false;
+	return true;
 }
 
 void imap_parser_remove_select(imap_context *pcontext)
 {
-	bool should_remove;
 	char temp_string[UADDR_SIZE];
 
-	should_remove = true;
 	pcontext->selected_time = 0;
 	gx_strlcpy(temp_string, pcontext->username, std::size(temp_string));
 	HX_strlower(temp_string);
+	if (remove_select2(*pcontext, temp_string))
+		system_services_broadcast_unselect(pcontext->username, pcontext->selected_folder);
+}
+
+namespace {
+struct bk {
+	std::string user, dir, folder;
+};
+}
+
+static std::vector<bk> scan_t1()
+{
+	std::vector<bk> temp_file;
+	auto cur_time = time(nullptr);
 	std::unique_lock hl_hold(g_hash_lock);
-	auto plist = sh_query(temp_string);
-	if (plist != nullptr) {
-		std::erase(*plist, pcontext);
-		if (plist->size() == 0) {
-			g_select_hash.erase(temp_string);
-		} else {
-			pcontext->async_change_mask = 0;
-			pcontext->f_flags.clear();
-			pcontext->f_expunged_uids.clear();
-			for (auto pcontext1 : *plist) {
-				if (pcontext->selected_folder == pcontext1->selected_folder) {
-					should_remove = false;
-					break;
-				}
+
+	try {
+		for (const auto &xpair : g_select_hash) {
+			auto plist = &xpair.second;
+			for (auto ctx : *plist) {
+				if (cur_time - ctx->selected_time <= SELECT_INTERVAL)
+					continue;
+				temp_file.emplace_back(ctx->username,
+					ctx->maildir, ctx->selected_folder);
+				ctx->selected_time = cur_time;
 			}
 		}
+	} catch (const std::bad_alloc &) {
+		mlog(LV_ERR, "E-1816: ENOMEM");
 	}
-	hl_hold.unlock();
-	if (should_remove)
-		system_services_broadcast_unselect(pcontext->username, pcontext->selected_folder);
+	return temp_file;
 }
 
 static void *imps_scanwork(void *argp)
 {
-	struct bk {
-		std::string user, dir, folder;
-	};
 	int i = 0;
 	int err_num;
 
@@ -1888,27 +1936,8 @@ static void *imps_scanwork(void *argp)
 		sleep(1);
 		if (i < SCAN_INTERVAL)
 			continue;
-
 		i = 0;
-		std::vector<bk> temp_file;
-		std::unique_lock hl_hold(g_hash_lock);
-		auto cur_time = time(nullptr);
-		for (const auto &xpair : g_select_hash) {
-			auto plist = &xpair.second;
-			for (auto pcontext : *plist) {
-				if (cur_time - pcontext->selected_time > SELECT_INTERVAL) {
-					try {
-						temp_file.emplace_back(bk{pcontext->username,
-							pcontext->maildir, pcontext->selected_folder});
-					} catch (const std::bad_alloc &) {
-						mlog(LV_ERR, "E-1816: ENOMEM");
-					}
-					pcontext->selected_time = cur_time;
-				}
-			}
-		}
-		hl_hold.unlock();
-		for (const auto &e : temp_file) {
+		for (const auto &e : scan_t1()) {
 			system_services_broadcast_select(e.user.c_str(), e.folder);
 			midb_agent::ping_mailbox(e.dir.c_str(), &err_num);
 		}

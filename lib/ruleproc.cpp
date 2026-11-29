@@ -1400,7 +1400,7 @@ static ec_error_t rx_fwd_compose(const rxparam &par,
 	auto omid = p.get<const char>(PR_INTERNET_MESSAGE_ID);
 	if (!znoval(omid)) {
 		auto refs = p.get<const char>(PR_INTERNET_REFERENCES);
-		auto nrefs = znoval(refs) ? std::string(omid) : std::string(refs) + " " + omid;
+		std::string nrefs = znoval(refs) ? omid : std::string(refs) + " " + omid;
 		if ((err = o.set(PR_IN_REPLY_TO_ID, omid)) != ecSuccess ||
 		    (err = o.set(PR_INTERNET_REFERENCES, nrefs.c_str())) != ecSuccess)
 			return err;
@@ -1492,7 +1492,8 @@ static ec_error_t rx_fwd_new(rxparam &par,
 		vhead.appendField(std::move(entry));
 	for (auto &&entry : orig_head->findAllFields(rx_loop_hdr))
 		vhead.appendField(std::move(entry));
-	err = cu_send_vmail(vmail, rp_smtp_url.c_str(), par.ev_to, rcpt_list);
+	err = cu_send_vmail(std::move(vmail), rp_smtp_url.c_str(), par.ev_to,
+	      rcpt_list);
 	if (err != ecSuccess)
 		mlog(LV_ERR, "ruleproc: OP_FORWARD cu_send_mail: %s",
 			mapi_strerror(err));
@@ -1577,7 +1578,8 @@ static ec_error_t op_sms_alert(rxparam &par, const rule_node &rule,
 	msg->getBody()->setContents(std::move(cth),
 		vmime::mediaType(vmime::mediaTypes::TEXT, vmime::mediaTypes::TEXT_PLAIN),
 		vmime::charsets::UTF_8, std::move(enc));
-	auto ret = cu_send_vmail(std::move(msg), rp_smtp_url.c_str(), par.ev_to, rcpt_list);
+	auto ret = cu_send_vmail(std::move(msg), rp_smtp_url.c_str(),
+	           par.ev_to, rcpt_list);
 	if (ret != ecSuccess)
 		mlog(LV_ERR, "ruleproc: SMS alert cu_send_vmail: %s", mapi_strerror(ret));
 	return ecSuccess;
@@ -1706,7 +1708,8 @@ static ec_error_t op_forward2(rxparam &par, const rule_node &rule,
 
 		auto env_from = (flavor & FWD_PRESERVE_SENDER) ?
 		                par.ev_from : par.ev_to;
-		ret = cu_send_vmail(new_msg, rp_smtp_url.c_str(), env_from, rcpt_list);
+		ret = cu_send_vmail(std::move(new_msg), rp_smtp_url.c_str(),
+		      env_from, rcpt_list);
 	} else {
 		auto &vhdr = *vmail->getHeader();
 		auto hf_fac = vmime::headerFieldFactory::getInstance();
@@ -1717,7 +1720,8 @@ static ec_error_t op_forward2(rxparam &par, const rule_node &rule,
 		}
 		auto env_from = (flavor & FWD_PRESERVE_SENDER) ?
 		                par.ev_from : par.ev_to;
-		ret = cu_send_vmail(vmail, rp_smtp_url.c_str(), env_from, rcpt_list);
+		ret = cu_send_vmail(std::move(vmail), rp_smtp_url.c_str(),
+		      env_from, rcpt_list);
 	}
 	if (ret != ecSuccess)
 		mlog(LV_ERR, "ruleproc: OP_FORWARD cu_send_mail: %s",
@@ -1918,7 +1922,8 @@ static ec_error_t op_reply2(rxparam &par, uint8_t act_type, uint32_t flavor,
 	}
 	if (rcpt_list.empty())
 		return ecSuccess;
-	auto ret = cu_send_vmail(vmail, rp_smtp_url.c_str(), par.ev_to, rcpt_list);
+	auto ret = cu_send_vmail(std::move(vmail), rp_smtp_url.c_str(),
+	           par.ev_to, rcpt_list);
 	if (ret != ecSuccess) {
 		mlog(LV_ERR, "ruleproc: OP_REPLY cu_send_mail: %s", mapi_strerror(ret));
 		return ecSuccess;
@@ -2756,7 +2761,7 @@ static ec_error_t mr_send_response(rxparam &par, bool recurring_flg,
 		mlog(LV_ERR, "mr_send_response: oxcmail_export failed for an unspecified reason.");
 		return ecError;
 	}
-	return cu_send_vmail(vmsg, rp_smtp_url.c_str(), par.ev_to, {txt});
+	return cu_send_vmail(std::move(vmsg), rp_smtp_url.c_str(), par.ev_to, {txt});
 } catch (const std::bad_alloc &) {
 	return ecMAPIOOM;
 }

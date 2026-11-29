@@ -701,7 +701,7 @@ static int t_validate()
 	CHECK(has_error(validate(c, Operation::CREATE), "Condition:WithinSizeRange", "SizeLessThanZero"));
 
 	test_env env;
-	c = r;
+	c = std::move(r);
 	c.conditions.v[P_FromConnectedAccounts] = Value{.strings = {"a@b"}};
 	c.exceptions.v[P_MessageClassifications] = Value{.strings = {"c"}};
 	RESTRICTION *cond = nullptr;

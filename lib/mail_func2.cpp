@@ -299,8 +299,8 @@ static int vmail_to_mimes_digest(std::string_view omsg, vmime::bodyPart &part,
 			if (sub == nullptr)
 				continue;
 			++part_ctr;
-			auto sub_id = part_id.empty() ? std::to_string(part_ctr) :
-			              std::string(part_id) + "." + std::to_string(part_ctr);
+			std::string sub_id = part_id.empty() ? std::to_string(part_ctr) :
+			                     std::string(part_id) + "." + std::to_string(part_ctr);
 			auto ret = vmail_to_mimes_digest(omsg, *sub, sub_id, dsarray);
 			if (ret < 0)
 				return ret;

@@ -262,14 +262,19 @@ std::optional<db_conn> db_engine_get_db(const char *path)
 		pdb->last_time = tp_now();
 		std::optional<db_conn> conn(*pdb);
 		hhold.unlock(); /* The iterator is potentially invalid now */
-		if (!conn->open(path))
+		if (!conn->open(path)) {
+			cov_retake(hhold);
 			return std::nullopt;
-		if (getenv("SQLITE_WORKER") == nullptr)
+		} else if (getenv("SQLITE_WORKER") == nullptr) {
+			cov_retake(hhold);
 			return conn;
+		}
 		bool alive = gx_sql_exec(conn->psqlite, "PRAGMA zzz") == SQLITE_OK &&
 		             gx_sql_exec(conn->m_sqlite_eph, "PRAGMA zzz") == SQLITE_OK;
-		if (alive)
+		if (alive) {
+			cov_retake(hhold);
 			return conn;
+		}
 		conn.reset();
 		hhold.lock();
 		g_hash_table.erase(path);
@@ -277,6 +282,7 @@ std::optional<db_conn> db_engine_get_db(const char *path)
 	if (g_hash_table.size() >= g_table_size) {
 		hhold.unlock();
 		mlog(LV_ERR, "E-1297: Reached the maximum number of concurrently active users/mailboxes (exmdb_provider.cfg:table_size=%zu)", g_table_size);
+		cov_retake(hhold);
 		return std::nullopt;
 	}
 	try {
@@ -286,6 +292,7 @@ std::optional<db_conn> db_engine_get_db(const char *path)
 	} catch (const std::bad_alloc &) {
 		hhold.unlock();
 		mlog(LV_ERR, "E-1296: ENOMEM");
+		cov_retake(hhold);
 		return std::nullopt;
 	}
 
@@ -301,12 +308,16 @@ std::optional<db_conn> db_engine_get_db(const char *path)
 		pdb->ctor2_and_open(path);
 	} catch (const std::runtime_error& err) {
 		mlog(LV_ERR, "%s", err.what());
+		cov_retake(hhold);
 		return std::nullopt;
 	}
 
 	std::optional<db_conn> conn(*pdb);
-	if (!conn->open(path))
+	if (!conn->open(path)) {
+		cov_retake(hhold);
 		return std::nullopt;
+	}
+	cov_retake(hhold);
 	return conn;
 }
 
@@ -335,6 +346,7 @@ BOOL db_engine_unload_db(const char *path)
 		}
 		hhold.unlock();
 		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		cov_retake(hhold);
 	}
 	return FALSE;
 }
@@ -666,21 +678,23 @@ void db_base::handle_spares(sqlite3 *main, sqlite3 *eph)
 	static constexpr size_t unlimited = 0;
 	rollback_leaked_txn(main);
 	rollback_leaked_txn(eph);
-	std::unique_lock lock(sqlite_lock);
-	try {
-		if (eph != nullptr && g_exmdb_max_sqlite_spares != unlimited &&
-		    mx_sqlite_eph.size() < g_exmdb_max_sqlite_spares) {
-			mx_sqlite_eph.emplace_back(std::move(eph));
-			eph = nullptr;
+
+	{
+		std::unique_lock lock(sqlite_lock);
+		try {
+			if (eph != nullptr && g_exmdb_max_sqlite_spares != unlimited &&
+			    mx_sqlite_eph.size() < g_exmdb_max_sqlite_spares) {
+				mx_sqlite_eph.emplace_back(std::move(eph));
+				eph = nullptr;
+			}
+			if (main != nullptr && g_exmdb_max_sqlite_spares != unlimited &&
+			    mx_sqlite.size() < g_exmdb_max_sqlite_spares) {
+				mx_sqlite.emplace_back(std::move(main));
+				main = nullptr;
+			}
+		} catch (const std::bad_alloc &) {
 		}
-		if (main != nullptr && g_exmdb_max_sqlite_spares != unlimited &&
-		    mx_sqlite.size() < g_exmdb_max_sqlite_spares) {
-			mx_sqlite.emplace_back(std::move(main));
-			main = nullptr;
-		}
-	} catch (const std::bad_alloc &) {
 	}
-	lock.unlock();
 	if (eph != nullptr)
 		sqlite3_close_v2(eph);
 	if (main != nullptr)
@@ -1273,14 +1287,17 @@ bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t cpid,
 	psearch->cpid = cpid;
 	psearch->folder_id = folder_id;
 	psearch->b_recursive = b_recursive;
-	std::unique_lock lhold(g_list_lock);
-	/* Replace previously queued tasks */
-	auto dropped = std::erase_if(g_populating_list,
-	               [&](const POPULATING_NODE &n) {
-	               	return n.folder_id == folder_id && n.dir == dir;
-	               });
-	g_populating_list.splice(g_populating_list.end(), std::move(holder));
-	lhold.unlock();
+
+	size_t dropped;
+	{
+		std::unique_lock lhold(g_list_lock);
+		/* Replace previously queued tasks */
+		dropped = std::erase_if(g_populating_list,
+		          [&](const POPULATING_NODE &n) {
+		          	return n.folder_id == folder_id && n.dir == dir;
+		          });
+		g_populating_list.splice(g_populating_list.end(), std::move(holder));
+	}
 	if (dropped > 0)
 		mlog(LV_DEBUG, "db_eng_sf: %s fid 0x%llx: %zu queued population "
 			"request(s) superseded by a newer one",

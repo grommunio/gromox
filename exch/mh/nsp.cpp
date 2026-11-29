@@ -476,14 +476,18 @@ MhNspPlugin::ProcRes MhNspPlugin::bind(MhNspContext& ctx)
 			if (!emplaced.second) {
 				hl_hold.unlock();
 				nsp_bridge_unbind(ctx.session_guid);
-				return ctx.failure_response(ecInsufficientResrc);
+				auto ret = ctx.failure_response(ecInsufficientResrc);
+				cov_retake(hl_hold);
+				return ret;
 			}
 			auto ucount = users.emplace(emplaced.first->second.username, 0);
 			++ucount.first->second;
 		} catch (const std::bad_alloc &) {
 			hl_hold.unlock();
 			nsp_bridge_unbind(ctx.session_guid);
-			return ctx.failure_response(ecServerOOM);
+			auto ret = ctx.failure_response(ecServerOOM);
+			cov_retake(hl_hold);
+			return ret;
 		}
 	}
 	if (ctx.ext_push.p_nsp_response(response) != pack_result::ok)
@@ -498,9 +502,10 @@ MhNspPlugin::ProcRes MhNspPlugin::unbind(MhNspContext& ctx)
 		return ctx.error_responsecode(resp_code::invalid_rq_body);
 	unbind_response response;
 	response.result = nsp_bridge_unbind(ctx.session_guid);
-	std::unique_lock hl_hold(hashLock);
-	removeSession(ctx.session_string);
-	hl_hold.unlock();
+	{
+		std::unique_lock hl_hold(hashLock);
+		removeSession(ctx.session_string);
+	}
 	if (ctx.ext_push.p_nsp_response(response) != pack_result::ok)
 		return ctx.failure_response(RPC_X_BAD_STUB_DATA);
 	return std::nullopt;
