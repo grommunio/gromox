@@ -1824,6 +1824,23 @@ static void imap_parser_event_proc(char *line)
 	}
 }
 
+static void add_select2(imap_context &ctx, const char *user_lo)
+{
+	std::unique_lock hl_hold(g_hash_lock);
+	auto ctx_list = sh_query(user_lo);
+	if (ctx_list != nullptr) {
+		/* Ensure the memory block pointed to by ctx is not going by accidents */
+		static_assert(!std::is_move_constructible_v<imap_context>);
+		static_assert(!std::is_move_assignable_v<imap_context>);
+		ctx_list->emplace_back(&ctx);
+		return;
+	}
+	if (g_select_hash.size() > g_context_num)
+		return;
+	auto xpair = g_select_hash.emplace(user_lo, std::vector<imap_context *>());
+	auto &list = xpair.first->second;
+	list.emplace_back(&ctx);
+}
 
 void imap_parser_add_select(imap_context *pcontext)
 {
@@ -1832,21 +1849,7 @@ void imap_parser_add_select(imap_context *pcontext)
 	gx_strlcpy(temp_string, pcontext->username, std::size(temp_string));
 	HX_strlower(temp_string);
 	pcontext->selected_time = time(nullptr);
-	std::unique_lock hl_hold(g_hash_lock);
-	auto plist = sh_query(temp_string);
-	if (plist == nullptr) {
-		if (g_select_hash.size() <= g_context_num) {
-			auto xpair = g_select_hash.emplace(temp_string, std::vector<imap_context *>());
-			auto &list = xpair.first->second;
-			list.emplace_back(pcontext);
-		}
-	} else {
-		/* Ensure the memory block pointed to by pcontext is not going by accidents */
-		static_assert(!std::is_move_constructible_v<imap_context>);
-		static_assert(!std::is_move_assignable_v<imap_context>);
-		plist->emplace_back(pcontext);
-	}
-	hl_hold.unlock();
+	add_select2(*pcontext, temp_string);
 	system_services_broadcast_select(pcontext->username, pcontext->selected_folder);
 }
 
