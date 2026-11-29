@@ -287,6 +287,7 @@ void asyncemsmdb_interface_wakeup(std::string &&tag, uint16_t cxr) try
 		g_async_hash.erase(pwait->async_id);
 	as_hold.unlock();
 	g_waken_cond.notify_one();
+	cov_retake(as_hold);
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
 }

@@ -214,6 +214,17 @@ static inline const char *znul(const char *s) { return s != nullptr ? s : ""; }
 static inline bool zhasval(const char *s) { return s != nullptr && *s != '\0'; }
 static inline bool znoval(const char *s) { return s == nullptr || *s == '\0'; }
 
+/*
+ * cov-scan exhibits the same problem as
+ * <https://github.com/llvm/llvm-project/issues/204304>,
+ * even though rumous have it cov-scan is based on EDG.
+ */
+#ifdef COVERITY
+#	define cov_retake(obj) (obj).lock()
+#else
+#	define cov_retake(obj)
+#endif
+
 #if defined(COMPILE_DIAG) && !defined(__clang__)
 struct GX_EXPORT errno_t {
 	constexpr errno_t(int x) : m_value(x) {
