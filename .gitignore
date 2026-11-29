@@ -79,6 +79,7 @@ Makefile.in
 /tests/compress
 /tests/dnsbl_check
 /tests/epv_unpack
+/tests/ewsaqs
 /tests/exrpctest
 /tests/ewsrules
 /tests/gssauth
