@@ -633,6 +633,7 @@ int convert_doc_with_program(std::string_view inbuf, const char *cset,
 	                (conv == REND_RTFTOHTML ? ".rtf" : ".html");
 	std::string doc;
 	/* pandoc immediately switches to latin1 on funny characters; forbid that */
+	{
 	bool force_conv = cset == nullptr || rend >= REND_PANDOC;
 	if (cset == nullptr)
 		cset = "utf-8";
@@ -642,8 +643,9 @@ int convert_doc_with_program(std::string_view inbuf, const char *cset,
 		doc.assign(inbuf);
 	else
 		doc = iconvtext_csetforce(inbuf, cset, "utf-8");
+	}
 
-	if (prog == REND_SOFFICE && cset != nullptr &&
+	if (prog == REND_SOFFICE &&
 	    (conv == REND_HTMLTOPLAIN || conv == REND_HTMLTORTF))
 		html_meta_utf8(doc);
 	std::unique_ptr<FILE, file_deleter> fp(fopen(filename.c_str(), "w"));
@@ -710,12 +712,8 @@ int convert_doc_with_program(std::string_view inbuf, const char *cset,
 		return -1;
 	} else if (rend == REND_CHAWAN_HTP) {
 		argv[argc++] = "cha";
-		if (cset != nullptr) {
-			argv[argc++] = "-I";
-			argv[argc++] = "UTF-8";
-		} else {
-			/* Caller did not know the cset; so let program guess */
-		}
+		argv[argc++] = "-I";
+		argv[argc++] = "UTF-8";
 		argv[argc++] = "-O";
 		argv[argc++] = "UTF-8";
 		argv[argc++] = "--dump";
@@ -723,12 +721,8 @@ int convert_doc_with_program(std::string_view inbuf, const char *cset,
 		argv[argc++] = "-obuffer.mark-links=true";
 	} else if (rend == REND_W3M_HTP) {
 		argv[argc++] = "w3m";
-		if (cset != nullptr) {
-			argv[argc++] = "-I";
-			argv[argc++] = "UTF-8";
-		} else {
-			/* Caller did not know the cset; so let program guess */
-		}
+		argv[argc++] = "-I";
+		argv[argc++] = "UTF-8";
 		argv[argc++] = "-O";
 		argv[argc++] = "UTF-8";
 		argv[argc++] = "-o";
