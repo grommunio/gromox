@@ -210,9 +210,11 @@ void message_dequeue_put(MESSAGE *pmessage) try
 	auto name = g_path_mess + "/" + std::to_string(pmessage->message_data);
 	if (remove(name.c_str()) < 0 && errno != ENOENT)
 		mlog(LV_WARN, "W-1352: remove %s: %s", name.c_str(), strerror(errno));
-	std::unique_lock h(g_hash_mutex);
-	g_mess_hash.erase(pmessage->message_data);
-	h.unlock();
+
+	{
+		std::unique_lock h(g_hash_mutex);
+		g_mess_hash.erase(pmessage->message_data);
+	}
 	message_dequeue_put_to_free(pmessage);
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "mdq: MDQ-254");
@@ -273,14 +275,17 @@ static MESSAGE *message_dequeue_get_from_free(int message_option, size_t size)
 	/* at a certain time, number of mess message node is limited */
 	if (message_option == MESSAGE_MESS)
 		cond_add(g_current_mem, size, g_max_memory);
-	std::unique_lock fr_hold(g_free_mutex);
-	if (g_free_list.empty()) {
-		mlog(LV_DEBUG, "error in %s", __PRETTY_FUNCTION__);
-		return NULL;
+
+	MESSAGE *pmessage = nullptr;
+	{
+		if (g_free_list.empty()) {
+			mlog(LV_DEBUG, "error in %s", __PRETTY_FUNCTION__);
+			return NULL;
+		}
+		pmessage = g_free_list.front();
+		g_free_list.erase(g_free_list.begin());
 	}
-	auto pmessage = g_free_list.front();
-	g_free_list.erase(g_free_list.begin());
-	fr_hold.unlock();
+
 	pmessage->message_option = message_option;
 	if (MESSAGE_MESS == message_option) {
 		pmessage->size = size;

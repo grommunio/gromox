@@ -252,15 +252,18 @@ void transporter_stop()
 	DOUBLE_LIST_NODE *pnode;
 
 	g_transporter_stop = true;
-	std::unique_lock tl_hold(g_threads_list_mutex);
-	g_waken_cond.notify_all();
-	while ((pnode = double_list_pop_front(&g_threads_list)) != nullptr) {
-		auto pthr = static_cast<THREAD_DATA *>(pnode->pdata);
-		auto id = pthr->id;
-		pthread_kill(id, SIGALRM);
-		pthread_join(id, nullptr);
+
+	{
+		std::unique_lock tl_hold(g_threads_list_mutex);
+		g_waken_cond.notify_all();
+		while ((pnode = double_list_pop_front(&g_threads_list)) != nullptr) {
+			auto pthr = static_cast<THREAD_DATA *>(pnode->pdata);
+			auto id = pthr->id;
+			pthread_kill(id, SIGALRM);
+			pthread_join(id, nullptr);
+		}
 	}
-	tl_hold.unlock();
+
 	if (!pthread_equal(g_scan_id, {})) {
 		pthread_kill(g_scan_id, SIGALRM);
 		pthread_join(g_scan_id, nullptr);
@@ -363,16 +366,22 @@ static void *dxp_thrwork(void *arg)
 						tl_hold.unlock();
 						for (auto &plug : g_lib_list)
 							plug.lib_main(PLUGIN_THREAD_DESTROY, mda_funcs);
-						std::unique_lock ft_hold(g_free_threads_mutex);
-						double_list_append_as_tail(&g_free_threads,
-							&pthr_data->node);
-						ft_hold.unlock();
+
+						{
+							std::unique_lock ft_hold(g_free_threads_mutex);
+							double_list_append_as_tail(&g_free_threads,
+								&pthr_data->node);
+						}
 						pthread_detach(pthread_self());
+						cov_retake(tl_hold);
 						return nullptr;
 					}
 					tl_hold.unlock();
-					std::unique_lock cm_hold(g_cond_mutex);
-					g_waken_cond.wait(cm_hold);
+					{
+						std::unique_lock cm_hold(g_cond_mutex);
+						g_waken_cond.wait(cm_hold);
+					}
+					cov_retake(tl_hold);
 				}
 				continue;
 			}
@@ -446,30 +455,29 @@ static void *dxp_scanwork(void *arg)
 		sleep(SCAN_INTERVAL);
 		if (message_dequeue_get_param(MESSAGE_DEQUEUE_HOLDING) == 0)
 			continue;
-		std::unique_lock tl_hold(g_threads_list_mutex);
-		if (g_threads_max == double_list_get_nodes_num(&g_threads_list)) {
-			continue;
+
+		{
+			std::unique_lock tl_hold(g_threads_list_mutex);
+			if (g_threads_max == double_list_get_nodes_num(&g_threads_list))
+				continue;
 		}
-		tl_hold.unlock();
 		/* get a thread data node from free list */
-		std::unique_lock ft_hold(g_free_threads_mutex);
-		pnode = double_list_pop_front(&g_free_threads);
-		ft_hold.unlock();
-		if (NULL == pnode) {
-			continue;
+		{
+			std::unique_lock ft_hold(g_free_threads_mutex);
+			pnode = double_list_pop_front(&g_free_threads);
 		}
+		if (pnode == nullptr)
+			continue;
 		auto pthr_data = static_cast<THREAD_DATA *>(pnode->pdata);
 		auto ret = pthread_create4(&pthr_data->id, nullptr, dxp_thrwork, pthr_data);
 		if (ret == 0) {
 			pthread_setname_np(pthr_data->id, "xprt/+");
-			tl_hold.lock();
+			std::unique_lock tl_hold(g_threads_list_mutex);
 			double_list_append_as_tail(&g_threads_list, &pthr_data->node);
-			tl_hold.unlock();
 		} else {
 			mlog(LV_WARN, "W-1446: pthread_create: %s", strerror(ret));
-			tl_hold.lock();
+			std::unique_lock tl_hold(g_threads_list_mutex);
 			double_list_append_as_tail(&g_free_threads, &pthr_data->node);
-			tl_hold.unlock();
 		}
 	}
 	return NULL;
@@ -531,12 +539,14 @@ int transporter_load_library(const generic_module &mod) try
  */
 static MESSAGE_CONTEXT* transporter_get_context()
 {
-	std::unique_lock ctx_hold(g_context_lock);
-	if (g_free_list.size() == 0)
-		return NULL;
-	auto free_ctx = g_free_list.front();
-	g_free_list.erase(g_free_list.begin());
-	ctx_hold.unlock();
+	MESSAGE_CONTEXT *free_ctx = nullptr;
+	{
+		std::unique_lock ctx_hold(g_context_lock);
+		if (g_free_list.size() == 0)
+			return NULL;
+		free_ctx = g_free_list.front();
+		g_free_list.erase(g_free_list.begin());
+	}
 	auto pcontext = free_ctx;
 	pcontext->ctrl.bound_type = BOUND_SELF;
 	return pcontext;
@@ -594,7 +604,6 @@ static MESSAGE_CONTEXT* transporter_dequeue_context()
 		return NULL;
 	auto free_ctx = g_queue_list.front();
 	g_queue_list.erase(g_queue_list.begin());
-	q_hold.unlock();
 	return free_ctx;
 }
 
