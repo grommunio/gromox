@@ -1875,11 +1875,37 @@ void imap_parser_remove_select(imap_context *pcontext)
 		system_services_broadcast_unselect(pcontext->username, pcontext->selected_folder);
 }
 
+namespace {
+struct bk {
+	std::string user, dir, folder;
+};
+}
+
+static std::vector<bk> scan_t1()
+{
+	std::vector<bk> temp_file;
+	auto cur_time = time(nullptr);
+	std::unique_lock hl_hold(g_hash_lock);
+
+	try {
+		for (const auto &xpair : g_select_hash) {
+			auto plist = &xpair.second;
+			for (auto ctx : *plist) {
+				if (cur_time - ctx->selected_time <= SELECT_INTERVAL)
+					continue;
+				temp_file.emplace_back(ctx->username,
+					ctx->maildir, ctx->selected_folder);
+				ctx->selected_time = cur_time;
+			}
+		}
+	} catch (const std::bad_alloc &) {
+		mlog(LV_ERR, "E-1816: ENOMEM");
+	}
+	return temp_file;
+}
+
 static void *imps_scanwork(void *argp)
 {
-	struct bk {
-		std::string user, dir, folder;
-	};
 	int i = 0;
 	int err_num;
 
@@ -1888,27 +1914,8 @@ static void *imps_scanwork(void *argp)
 		sleep(1);
 		if (i < SCAN_INTERVAL)
 			continue;
-
 		i = 0;
-		std::vector<bk> temp_file;
-		std::unique_lock hl_hold(g_hash_lock);
-		auto cur_time = time(nullptr);
-		for (const auto &xpair : g_select_hash) {
-			auto plist = &xpair.second;
-			for (auto pcontext : *plist) {
-				if (cur_time - pcontext->selected_time > SELECT_INTERVAL) {
-					try {
-						temp_file.emplace_back(bk{pcontext->username,
-							pcontext->maildir, pcontext->selected_folder});
-					} catch (const std::bad_alloc &) {
-						mlog(LV_ERR, "E-1816: ENOMEM");
-					}
-					pcontext->selected_time = cur_time;
-				}
-			}
-		}
-		hl_hold.unlock();
-		for (const auto &e : temp_file) {
+		for (const auto &e : scan_t1()) {
 			system_services_broadcast_select(e.user.c_str(), e.folder);
 			midb_agent::ping_mailbox(e.dir.c_str(), &err_num);
 		}
