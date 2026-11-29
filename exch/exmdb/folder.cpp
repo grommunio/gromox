@@ -1674,15 +1674,13 @@ BOOL exmdb_server::movecopy_folder(const char *dir, cpid_t cpid, BOOL b_guest,
 		*errcode = ecDuplicateName;
 		return TRUE;
 	}
-	if (!b_copy) {
-		BOOL b_included = false;
-		if (!cu_is_descendant_folder(pdb->psqlite, dst_val,
-		    src_val, &b_included))
-			return FALSE;
-		if (b_included) {
-			*errcode = ecRootFolder;
-			return TRUE;
-		}
+	BOOL b_included = false;
+	if (!cu_is_descendant_folder(pdb->psqlite, dst_val,
+	    src_val, &b_included))
+		return FALSE;
+	if (b_included) {
+		*errcode = ecRootFolder;
+		return TRUE;
 	}
 
 	db_conn::NOTIFQ notifq;
