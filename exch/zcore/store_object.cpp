@@ -116,21 +116,23 @@ bool store_object::owner_mode() const
 	auto pinfo = zs_get_info();
 	if (pinfo->user_id == pstore->account_id)
 		return true;
-	std::unique_lock lk(pinfo->eowner_lock);
-	auto i = pinfo->extra_owner.find(pstore->account_id);
-	if (i == pinfo->extra_owner.end())
-		return false;
-	auto age = time(nullptr) - i->second;
-	if (age < 60)
-		return true;
-	lk.unlock();
+
+	{
+		std::unique_lock lk(pinfo->eowner_lock);
+		auto i = pinfo->extra_owner.find(pstore->account_id);
+		if (i == pinfo->extra_owner.end())
+			return false;
+		auto age = time(nullptr) - i->second;
+		if (age < 60)
+			return true;
+	}
 	uint32_t perm = rightsNone;
 	if (!exmdb_client->get_mbox_perm(pstore->dir, pinfo->get_username(), &perm))
 		return false;
 	if (!(perm & frightsGromoxStoreOwner))
 		return false;
-	lk.lock();
-	i = pinfo->extra_owner.find(pstore->account_id);
+	std::unique_lock lk(pinfo->eowner_lock);
+	auto i = pinfo->extra_owner.find(pstore->account_id);
 	if (i == pinfo->extra_owner.end())
 		return false;
 	i->second = time(nullptr);

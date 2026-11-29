@@ -113,16 +113,18 @@ static int zs_get_user_id(GUID hsession)
 USER_INFO_REF zs_query_session(GUID hsession)
 {
 	auto user_id = zs_get_user_id(hsession);
-	std::unique_lock tl_hold(g_table_lock);
-	auto iter = g_session_table.find(user_id);
-	if (iter == g_session_table.end())
-		return nullptr;
-	auto pinfo = &iter->second;
-	if (hsession != pinfo->hsession)
-		return nullptr;
-	pinfo->reference ++;
-	pinfo->last_query_at = tp_now();
-	tl_hold.unlock();
+	USER_INFO *pinfo = nullptr;
+	{
+		std::unique_lock tl_hold(g_table_lock);
+		auto iter = g_session_table.find(user_id);
+		if (iter == g_session_table.end())
+			return nullptr;
+		pinfo = &iter->second;
+		if (hsession != pinfo->hsession)
+			return nullptr;
+		pinfo->reference ++;
+		pinfo->last_query_at = tp_now();
+	}
 	/*
 	 * Bound the wait: when a handler wedges while holding the session
 	 * lock (e.g. on an EXRPC to an unresponsive exmdb peer), queued rpc
@@ -139,9 +141,8 @@ USER_INFO_REF zs_query_session(GUID hsession)
 		mlog(LV_WARN, "zs_query_session: timeout waiting for session "
 			"lock of user %d; another request is stuck on this session",
 			user_id);
-		tl_hold.lock();
+		std::unique_lock tl_hold(g_table_lock);
 		pinfo->reference --;
-		tl_hold.unlock();
 		return nullptr;
 	}
 	g_info_key = pinfo;
@@ -294,17 +295,20 @@ void zs_notification_proc(const char *dir, BOOL b_table, uint32_t notify_id,
 	if (b_table)
 		return;
 
+	GUID hsession{};
+	uint32_t hstore = 0;
 	char tmp_buff[256];
 	snprintf(tmp_buff, std::size(tmp_buff), "%u|%s", notify_id, dir);
 
-	std::unique_lock nl_hold(g_notify_lock);
-	auto iter = g_notify_table.find(tmp_buff);
-	if (iter == g_notify_table.end())
-		return;
-	auto pitem = &iter->second;
-	auto hsession = pitem->hsession;
-	auto hstore = pitem->hstore;
-	nl_hold.unlock();
+	{
+		std::unique_lock nl_hold(g_notify_lock);
+		auto iter = g_notify_table.find(tmp_buff);
+		if (iter == g_notify_table.end())
+			return;
+		auto pitem = &iter->second;
+		hsession = pitem->hsession;
+		hstore = pitem->hstore;
+	}
 
 	auto pinfo = zs_query_session(hsession);
 	if (pinfo == nullptr)
@@ -509,8 +513,9 @@ void zs_notification_proc(const char *dir, BOOL b_table, uint32_t notify_id,
 			return;
 		}
 	}
-	nl_hold.lock();
-	iter = g_notify_table.find(tmp_buff);
+
+	std::unique_lock nl_hold(g_notify_lock);
+	auto iter = g_notify_table.find(tmp_buff);
 	if (iter != g_notify_table.end())
 		iter->second.notify_list.emplace_back(std::move(zn));
 } catch (const std::bad_alloc &) {
@@ -2488,6 +2493,7 @@ ec_error_t zs_storeadvise(GUID hsession, uint32_t hstore,
 	if (g_notify_table.size() == g_table_size) {
 		nl_hold.unlock();
 		exmdb_client->unsubscribe_notification(dir, *psub_id);
+		cov_retake(nl_hold);
 		return ecError;
 	}
 	try {
@@ -2496,6 +2502,7 @@ ec_error_t zs_storeadvise(GUID hsession, uint32_t hstore,
 	} catch (const std::bad_alloc &) {
 		nl_hold.unlock();
 		exmdb_client->unsubscribe_notification(dir, *psub_id);
+		cov_retake(nl_hold);
 		return ecError;
 	}
 	return ecSuccess;
@@ -2561,6 +2568,7 @@ ec_error_t zs_notifdequeue(const NOTIF_SINK &sink, uint32_t timeout,
 			std::make_move_iterator(pnitem->notify_list.end()));
 		pnitem->notify_list.erase(pnitem->notify_list.begin(), pnitem->notify_list.begin() + limit);
 		nl_hold.unlock();
+		cov_retake(nl_hold);
 		if (ppnotifications.size() >= 1024)
 			break;
 	}
