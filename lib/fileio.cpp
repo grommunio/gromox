@@ -570,8 +570,8 @@ static void wrap_lines(std::string &text, size_t width)
 		auto prefix = line.substr(0, ind == line.npos ? 0 : ind);
 		line.remove_prefix(prefix.size());
 		while (true) {
-			size_t cols = prefix.size(), brk = line.npos, i = 0;
-			for (; i < line.size(); ++i) {
+			size_t cols = prefix.size(), brk = line.npos;
+			for (size_t i = 0; i < line.size(); ++i) {
 				if ((static_cast<unsigned char>(line[i]) & 0xC0) == 0x80)
 					continue;
 				if (cols >= width && brk != line.npos)
@@ -580,7 +580,7 @@ static void wrap_lines(std::string &text, size_t width)
 					brk = i;
 				++cols;
 			}
-			if (i >= line.size())
+			if (brk == line.npos)
 				break;
 			out += prefix;
 			out.append(line.data(), brk);
