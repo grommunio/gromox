@@ -1364,14 +1364,9 @@ static void imap_parser_event_flag(const char *username, const char *folder,
 	mlog(LV_ERR, "E-1087: ENOMEM");
 }
 
-void imap_parser_bcast_expunge(const imap_context &current,
-    const std::vector<MITEM *> &exp_list, const std::string &folder) try
+static void bcast_expunge2(const char *user_lo,
+    const std::vector<MITEM *> &exp_list, const std::string &folder)
 {
-	char user_lo[UADDR_SIZE];
-	gx_strlcpy(user_lo, current.username, std::size(user_lo));
-	HX_strlower(user_lo);
-
-	/* Distribute expunges via shared memory as mentioned earlier. */
 	std::unique_lock hl_hold(g_hash_lock);
 	auto ctx_list = sh_query(user_lo);
 	if (ctx_list == nullptr)
@@ -1383,7 +1378,17 @@ void imap_parser_bcast_expunge(const imap_context &current,
 			other->f_expunged_uids.emplace_back(p->uid);
 		other->async_change_mask |= REPORT_EXPUNGE;
 	}
-	hl_hold.unlock();
+}
+
+void imap_parser_bcast_expunge(const imap_context &current,
+    const std::vector<MITEM *> &exp_list, const std::string &folder) try
+{
+	char user_lo[UADDR_SIZE];
+	gx_strlcpy(user_lo, current.username, std::size(user_lo));
+	HX_strlower(user_lo);
+
+	/* Distribute expunges via shared memory as mentioned earlier. */
+	bcast_expunge2(user_lo, exp_list, folder);
 	/* Bcast to other bus listeners (IOW, pop3) */
 	auto cmd = "MESSAGE-EXPUNGE "s + user_lo + " " + folder + " ";
 	auto csize = cmd.size();
