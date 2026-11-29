@@ -1843,35 +1843,34 @@ void imap_parser_add_select(imap_context *pcontext)
 	system_services_broadcast_select(pcontext->username, pcontext->selected_folder);
 }
 
+static bool remove_select2(imap_context &ctx, const char *user_lo)
+{
+	std::unique_lock hl_hold(g_hash_lock);
+	auto list = sh_query(user_lo);
+	if (list == nullptr)
+		return true;
+	std::erase(*list, &ctx);
+	if (list->size() == 0) {
+		g_select_hash.erase(user_lo);
+		return true;
+	}
+	ctx.async_change_mask = 0;
+	ctx.f_flags.clear();
+	ctx.f_expunged_uids.clear();
+	for (auto other : *list)
+		if (ctx.selected_folder == other->selected_folder)
+			return false;
+	return true;
+}
+
 void imap_parser_remove_select(imap_context *pcontext)
 {
-	bool should_remove;
 	char temp_string[UADDR_SIZE];
 
-	should_remove = true;
 	pcontext->selected_time = 0;
 	gx_strlcpy(temp_string, pcontext->username, std::size(temp_string));
 	HX_strlower(temp_string);
-	std::unique_lock hl_hold(g_hash_lock);
-	auto plist = sh_query(temp_string);
-	if (plist != nullptr) {
-		std::erase(*plist, pcontext);
-		if (plist->size() == 0) {
-			g_select_hash.erase(temp_string);
-		} else {
-			pcontext->async_change_mask = 0;
-			pcontext->f_flags.clear();
-			pcontext->f_expunged_uids.clear();
-			for (auto pcontext1 : *plist) {
-				if (pcontext->selected_folder == pcontext1->selected_folder) {
-					should_remove = false;
-					break;
-				}
-			}
-		}
-	}
-	hl_hold.unlock();
-	if (should_remove)
+	if (remove_select2(*pcontext, temp_string))
 		system_services_broadcast_unselect(pcontext->username, pcontext->selected_folder);
 }
 
