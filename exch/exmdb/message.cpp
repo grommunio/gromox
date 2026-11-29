@@ -343,8 +343,9 @@ BOOL exmdb_server::movecopy_messages(const char *dir, cpid_t cpid, BOOL b_guest,
 	// Prepare data for gromox-audit
 	auto mailbox = audit_store_location();
 	void *pv_src_folder = nullptr, *pv_dst_folder = nullptr;
-	cu_get_property(MAPI_FOLDER, src_val, CP_ACP, *pdb, PR_DISPLAY_NAME, &pv_src_folder);
-	cu_get_property(MAPI_FOLDER, dst_val, CP_ACP, *pdb, PR_DISPLAY_NAME, &pv_dst_folder);
+	if (!cu_get_property(MAPI_FOLDER, src_val, CP_ACP, *pdb, PR_DISPLAY_NAME, &pv_src_folder) ||
+	    !cu_get_property(MAPI_FOLDER, dst_val, CP_ACP, *pdb, PR_DISPLAY_NAME, &pv_dst_folder))
+		/* ignore */;
 	auto src_folder = static_cast<const char *>(pv_src_folder);
 	auto dst_folder = static_cast<const char *>(pv_dst_folder);
 
@@ -598,7 +599,9 @@ BOOL exmdb_server::delete_messages(const char *dir, cpid_t cpid,
 	}
 
 	void *pv_src_folder = nullptr;
-	cu_get_property(MAPI_FOLDER, src_val, CP_ACP, *pdb, PR_DISPLAY_NAME, &pv_src_folder);
+	if (!cu_get_property(MAPI_FOLDER, src_val, CP_ACP, *pdb,
+	    PR_DISPLAY_NAME, &pv_src_folder) != ecSuccess)
+		/* ignore */;
 	auto src_folder = static_cast<const char *>(pv_src_folder);
 	auto mailbox = audit_store_location();
 

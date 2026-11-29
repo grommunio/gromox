@@ -876,7 +876,8 @@ static int t_tzdef()
 	d.rules[0].year = 1971;
 	d.rules[1].year = 1972;
 	int32_t ofs = 0;
-	tz_to_offset(d, 369 * 86400, ofs);
+	if (!tz_to_offset(d, 369 * 86400, ofs))
+		return EXIT_FAILURE;
 	return EXIT_SUCCESS;
 }
 

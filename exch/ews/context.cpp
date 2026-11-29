@@ -6620,9 +6620,6 @@ bool EWSContext::sendMeetingResponse(const tItemId &responseRef,
 	auto respUser = !principal && (actsAsOwner(refDir) || onSendAsList(refDir)) ?
 	                cpystr(attendee) :
 	                deconst(m_auth_info.username);
-	std::string respName, attName;
-	mysql_adaptor_get_user_displayname(respUser, respName);
-	mysql_adaptor_get_user_displayname(attendee.c_str(), attName);
 	content->proplist.set(PR_SENDER_SMTP_ADDRESS, respUser);
 	content->proplist.set(PR_SENDER_EMAIL_ADDRESS, respUser);
 	content->proplist.set(PR_SENDER_ADDRTYPE, deconst("SMTP"));
@@ -6632,9 +6629,15 @@ bool EWSContext::sendMeetingResponse(const tItemId &responseRef,
 	content->proplist.set(PR_SENT_REPRESENTING_ADDRTYPE, deconst("SMTP"));
 	content->proplist.erase(PR_SENT_REPRESENTING_ENTRYID);
 	content->proplist.erase(PR_SENT_REPRESENTING_SEARCH_KEY);
-	if (!respName.empty())
+
+	std::string respName, attName;
+	if (mysql_adaptor_get_user_displayname(respUser, respName) &&
+	    !respName.empty())
 		content->proplist.set(PR_SENDER_NAME, respName.c_str());
-	if (!attName.empty())
+	else
+		content->proplist.erase(PR_SENDER_NAME);
+	if (mysql_adaptor_get_user_displayname(attendee.c_str(), attName) &&
+	    !attName.empty())
 		content->proplist.set(PR_SENT_REPRESENTING_NAME, attName.c_str());
 	else
 		content->proplist.erase(PR_SENT_REPRESENTING_NAME);

@@ -523,7 +523,8 @@ BOOL exmdb_server::get_folder_all_proptags(const char *dir, uint64_t folder_id,
 	if (!cu_get_proptags(MAPI_FOLDER,
 	    eid_t(folder_id).gcv(), pdb->psqlite, tags))
 		return FALSE;
-	sql_transact.commit();
+	if (sql_transact.commit() != SQLITE_OK)
+		/* ignore failure to close readonly transactions */;
 	pdb.reset();
 	if (!ct_contains(tags, PR_SOURCE_KEY))
 		tags.emplace_back(PR_SOURCE_KEY);
