@@ -1929,10 +1929,9 @@ ec_error_t cu_send_message(logon_object &logon, message_object &msg,
 	    !cu_entryid_to_fid(logon, ptarget, &folder_id))
 		folder_id = eid_t(1, PRIVATE_FID_SENT_ITEMS);
 
-	const EID_ARRAY ids = {1, &message_id};
 	if (!exmdb_client->movecopy_messages(dir, cpid,
 	    false, STORE_OWNER_GRANTED, parent_id, folder_id, false,
-	    ids, &b_partial)) {
+	    {&message_id, 1}, &b_partial)) {
 		mlog2(LV_WARN, "W-1275: exrpc movecopy_message %s failed",
 			log_id.c_str());
 		return ecWarnWithErrors;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2022–2025 grommunio GmbH
+// SPDX-FileCopyrightText: 2022–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <cstdint>
 #include <cstdio>
@@ -47,7 +47,7 @@ int main(int argc, char **argv)
 	}
 	if (g_folderstr != nullptr)
 		g_folderid = gi_lookup_eid_any_way(g_storedir, g_folderstr);
-	if (rop_util_get_gc_value(g_folderid) == 0)
+	if (eid_t(g_folderid).gcv() == 0)
 		return help();
 	std::vector<eid_t> eids;
 	for (int uidx = 0; uidx < result.nargs; ++uidx) {

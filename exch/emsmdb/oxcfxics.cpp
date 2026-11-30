@@ -1265,7 +1265,6 @@ ec_error_t rop_syncimportdeletes(uint8_t flags, const TPROPVAL_ARRAY *ppropvals,
 	ems_objtype object_type;
 	uint16_t replid;
 	uint32_t permission;
-	EID_ARRAY message_ids;
 	
 	if (ppropvals->count != 1 ||
 	    ppropvals->ppropval[0].proptag != PROP_TAG(PT_MV_BINARY, 0)) {
@@ -1300,14 +1299,11 @@ ec_error_t rop_syncimportdeletes(uint8_t flags, const TPROPVAL_ARRAY *ppropvals,
 		else if (!(permission & frightsDeleteOwned))
 			return ecAccessDenied;
 	}
+
 	auto pinfo = emsmdb_interface_get_emsmdb_info();
 	auto pbins = static_cast<BINARY_ARRAY *>(ppropvals->ppropval[0].pvalue);
-	if (SYNC_TYPE_CONTENTS == sync_type) {
-		message_ids.count = 0;
-		message_ids.pids  = cu_alloc<eid_t>(pbins->count);
-		if (message_ids.pids == nullptr)
-			return ecServerOOM;
-	}
+	std::vector<eid_t> message_ids;
+
 	for (const auto &bxid : *pbins) {
 		if (bxid.cb != 22) {
 			mlog(LV_WARN, "W-2151: importdeletes expected 22-byte XID, "
@@ -1402,7 +1398,7 @@ ec_error_t rop_syncimportdeletes(uint8_t flags, const TPROPVAL_ARRAY *ppropvals,
 				return ecError;
 		}
 	}
-	if (sync_type == SYNC_TYPE_CONTENTS && message_ids.count > 0 &&
+	if (sync_type == SYNC_TYPE_CONTENTS && message_ids.size() > 0 &&
 	    (!exmdb_client->delete_messages(dir, pinfo->cpid, nullptr,
 	    folder_id, message_ids, b_hard, &b_partial) || b_partial))
 		return ecError;

@@ -337,7 +337,7 @@ ec_error_t container_object::load_user_table(const RESTRICTION *prestriction) tr
 			err = ppropvals->set(PR_PARENT_ENTRYID, pparent_entryid);
 			if (err != ecSuccess)
 				return err;
-			auto msgid = tmp_set.pparray[i]->get<uint64_t>(PidTagMid);
+			auto msgid = tmp_set.pparray[i]->get<const eid_t>(PidTagMid);
 			if (msgid == nullptr)
 				return ecError;
 			auto pvalue = zcsab_prepend(cu_mid_to_entryid(*pstore,
@@ -478,7 +478,7 @@ static ec_error_t
 container_object_fetch_folder_properties(const TPROPVAL_ARRAY *ppropvals,
      proptag_cspan tags, TPROPVAL_ARRAY *pout_propvals)
 {
-	auto pvfid = ppropvals->get<uint64_t>(PidTagFolderId);
+	auto pvfid = ppropvals->get<const eid_t>(PidTagFolderId);
 	if (pvfid == nullptr)
 		return ecNotFound;
 	auto folder_id = *pvfid;
@@ -517,7 +517,7 @@ container_object_fetch_folder_properties(const TPROPVAL_ARRAY *ppropvals,
 				if (err != ecSuccess)
 					return err;
 			} else {
-				auto fid = ppropvals->get<uint64_t>(PidTagParentFolderId);
+				auto fid = ppropvals->get<const eid_t>(PidTagParentFolderId);
 				if (fid == nullptr)
 					return ecNotFound;
 				pvalue = zcsab_prepend(cu_fid_to_entryid(*store, *fid),
@@ -667,7 +667,7 @@ static bool container_object_get_specialtables_from_node(const ab_tree::ab_node 
 	return TRUE;
 }
 
-static ec_error_t container_object_query_folder_hierarchy(uint64_t folder_id,
+static ec_error_t container_object_query_folder_hierarchy(eid_t folder_id,
     proptag_cspan pproptags, TARRAY_SET *pset)
 {
 	uint32_t row_num;

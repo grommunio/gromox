@@ -982,9 +982,13 @@ struct zcresp_messagetovcf final : public zcresp {
 	BINARY vcf_bin{};
 };
 
+struct zcresp_imtomessage2_v final : public zcresp {
+	std::span<const uint32_t> msg_handles;
+};
+
 struct zcresp_imtomessage2 final : public zcresp {
-	using view_t = zcresp_imtomessage2;
-	LONG_ARRAY msg_handles{};
+	using view_t = zcresp_imtomessage2_v;
+	std::vector<uint32_t> msg_handles;
 };
 
 struct zcresp_essdn_to_username final : public zcresp {

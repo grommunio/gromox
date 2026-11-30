@@ -434,13 +434,16 @@ ec_error_t rop_getsearchcriteria(uint8_t use_unicode, uint8_t include_restrictio
 		*ppres = NULL;
 		ppres = NULL;
 	}
-	if (0 == include_folders) {
-		pfolder_ids->count = 0;
-		pfolder_ids = NULL;
+	if (!include_folders) {
+		if (!exmdb_client->get_search_criteria(plogon->get_dir(),
+		    pfolder->folder_id, psearch_flags, ppres, nullptr))
+			return ecError;
+		pfolder_ids->clear();
+	} else {
+		if (!exmdb_client->get_search_criteria(plogon->get_dir(),
+		    pfolder->folder_id, psearch_flags, ppres, pfolder_ids))
+			return ecError;
 	}
-	if (!exmdb_client->get_search_criteria(plogon->get_dir(),
-	    pfolder->folder_id, psearch_flags, ppres, pfolder_ids))
-		return ecError;
 	if (use_unicode == 0 && ppres != nullptr && *ppres != nullptr &&
 	    !common_util_convert_restriction(false, *ppres))
 		return ecError;

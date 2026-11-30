@@ -12,7 +12,7 @@ namespace gromox {
 
 using REPLICA_MAPPING = BOOL (*)(BOOL, void *, uint16_t *, GUID *);
 using REPLIST_ENUM = void (*)(void *, uint16_t);
-using REPLICA_ENUM = void (*)(void *, uint64_t);
+using REPLICA_ENUM = void (*)(void *, eid_t);
 
 struct GX_EXPORT repl_node {
 	repl_node() = default;
@@ -41,11 +41,11 @@ class GX_EXPORT idset {
 	BOOL register_mapping(void *logon_obj, REPLICA_MAPPING);
 	void clear() { repl_list.clear(); }
 	bool empty() const { return repl_list.empty(); }
-	BOOL append(uint64_t eid);
+	BOOL append(eid_t);
 	BOOL append_range(uint16_t replid, uint64_t low_value, uint64_t high_value);
-	void remove(uint64_t eid);
+	void remove(eid_t);
 	BOOL concatenate(const idset *set_src);
-	bool contains(uint64_t eid) const;
+	bool contains(eid_t) const;
 	BINARY *serialize();
 	BINARY *serialize_replid() const;
 	BINARY *serialize_replguid();

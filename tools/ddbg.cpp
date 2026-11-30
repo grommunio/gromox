@@ -335,10 +335,10 @@ static void try_shortterm_eid(const std::string_view s, unsigned int ind)
 	printf("%-*sflags  = 0x%08x\n", lead(ind), "", flags);
 	printf("%-*stype   = 0x%02x <<%s>>\n", lead(ind), "", folder_type, objecttypename(folder_type));
 	printf("%-*s?      = 0x%08x\n", lead(ind), "", q2);
-	printf("%-*sinstid = 0x%llx\n", lead(ind), "", LLU{rop_util_get_gc_value(instid)});
+	printf("%-*sinstid = 0x%llx\n", lead(ind), "", LLU{eid_t(instid).gcv()});
 
 	if (ep.g_uint64(&instid) == pack_result::ok)
-		printf("%-*sinstid = 0x%llx\n", lead(ind), "", LLU{rop_util_get_gc_value(instid)});
+		printf("%-*sinstid = 0x%llx\n", lead(ind), "", LLU{eid_t(instid).gcv()});
 }
 
 static void try_folder_eid(const std::string_view s, unsigned int ind)

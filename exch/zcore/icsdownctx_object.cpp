@@ -78,8 +78,8 @@ ec_error_t icsdownctx_object::make_content(const BINARY &pstate_bin,
 	if (sync_flags & (SYNC_ASSOCIATED | SYNC_NORMAL)) {
 		pchg_eids.emplace(chg_messages.cbegin(), chg_messages.cend());
 		pupdated_eids.emplace(updated_messages.cbegin(), updated_messages.cend());
-		*pmsg_count = chg_messages.count;
-		if (chg_messages.count > 0)
+		*pmsg_count = std::min(pchg_eids->size(), static_cast<size_t>(UINT32_MAX));
+		if (*pmsg_count > 0)
 			*pb_changed = TRUE;
 	} else {
 		*pmsg_count = 0;
@@ -87,13 +87,13 @@ ec_error_t icsdownctx_object::make_content(const BINARY &pstate_bin,
 	if (!(sync_flags & SYNC_NO_DELETIONS)) {
 		pdeleted_eids.emplace(deleted_messages.cbegin(), deleted_messages.cend());
 		pnolonger_messages.emplace(nolonger_messages.cbegin(), nolonger_messages.cend());
-		if (deleted_messages.count > 0 || nolonger_messages.count > 0)
+		if (deleted_messages.size() > 0 || nolonger_messages.size() > 0)
 			*pb_changed = TRUE;
 	}
 	if (sync_flags & SYNC_READ_STATE) {
 		pread_messages.emplace(read_messages.cbegin(), read_messages.cend());
 		punread_messages.emplace(unread_messages.cbegin(), unread_messages.cend());
-		if (read_messages.count > 0 || unread_messages.count > 0)
+		if (pread_messages->size() > 0 || punread_messages->size() > 0)
 			*pb_changed = TRUE;
 	}
 	return ecSuccess;
@@ -126,12 +126,12 @@ ec_error_t icsdownctx_object::make_hierarchy(const BINARY &state,
 	pgiven_eids.emplace(given_folders.cbegin(), given_folders.cend());
 	if (!(sync_flags & SYNC_NO_DELETIONS)) {
 		pdeleted_eids.emplace(deleted_folders.cbegin(), deleted_folders.cend());
-		if (deleted_folders.count > 0)
+		if (pdeleted_eids->size() > 0)
 			*pb_changed = TRUE;
 	}
 	pchg_eids.emplace();
 	for (const auto &chg : fldchgs) {
-		auto pvalue = chg.get<const uint64_t>(PidTagFolderId);
+		auto pvalue = chg.get<const eid_t>(PidTagFolderId);
 		if (pvalue == nullptr)
 			return ecNotFound;
 		pchg_eids->emplace_back(*pvalue);
@@ -213,8 +213,8 @@ ec_error_t icsdownctx_object::sync_message_change(bool *pb_found, bool *pb_new,
 		return ecError;
 	*pb_found = TRUE;
 	if (!pctx->pstate->pgiven->append(message_id) ||
-	    !pctx->pstate->pseen->append(*static_cast<uint64_t *>(pvalue)) ||
-	    !pctx->pstate->pseen_fai->append(*static_cast<uint64_t *>(pvalue)))
+	    !pctx->pstate->pseen->append(*static_cast<eid_t *>(pvalue)) ||
+	    !pctx->pstate->pseen_fai->append(*static_cast<eid_t *>(pvalue)))
 		return ecServerOOM;
 	return ecSuccess;
 }
@@ -252,13 +252,13 @@ ec_error_t icsdownctx_object::sync_folder_change(bool *pb_found,
 	if (!exmdb_client->get_folder_properties(pctx->pstore->get_dir(), CP_ACP,
 	    fid, proptag_buff, &tmp_propvals))
 		return ecRpcFailed;
-	auto lnum = tmp_propvals.get<const uint64_t>(PidTagChangeNumber);
+	auto lnum = tmp_propvals.get<const eid_t>(PidTagChangeNumber);
 	if (lnum == nullptr) {
 		*pb_found = FALSE;
 		return ecSuccess;
 	}
 	auto change_num = *lnum;
-	lnum = tmp_propvals.get<uint64_t>(PidTagParentFolderId);
+	lnum = tmp_propvals.get<const eid_t>(PidTagParentFolderId);
 	if (lnum != nullptr) {
 		auto parent_fid = *lnum;
 		pvalue = cu_fid_to_sk(*pctx->pstore, parent_fid);

@@ -38,7 +38,7 @@ bool exmdb_client_get_named_propid(const char *dir, bool b_create,
 }
 
 BOOL exmdb_client_get_folder_property(const char *dir, cpid_t cpid,
-    uint64_t folder_id, proptag_t proptag, void **ppval)
+    eid_t folder_id, proptag_t proptag, void **ppval)
 {
 	TPROPVAL_ARRAY tmp_propvals;
 	if (!exmdb_client->get_folder_properties(dir, cpid, folder_id,
@@ -49,7 +49,7 @@ BOOL exmdb_client_get_folder_property(const char *dir, cpid_t cpid,
 }
 
 BOOL exmdb_client_get_message_property(const char *dir, const char *username,
-    cpid_t cpid, uint64_t message_id, proptag_t proptag, void **ppval)
+    cpid_t cpid, eid_t message_id, proptag_t proptag, void **ppval)
 {
 	PROPTAG_ARRAY tmp_proptags;
 	TPROPVAL_ARRAY tmp_propvals;
@@ -104,13 +104,13 @@ BOOL exmdb_client_remove_instance_property(const char *dir,
 }
 
 BOOL exmdb_client_remove_message_property(const char *dir,
-    cpid_t cpid, uint64_t message_id, proptag_t proptag)
+    cpid_t cpid, eid_t message_id, proptag_t proptag)
 {
 	return exmdb_client->remove_message_properties(dir, cpid, message_id, {&proptag, 1});
 }
 
 BOOL exmdb_client_check_message_owner(const char *dir,
-	uint64_t message_id, const char *username, BOOL *pb_owner)
+    eid_t message_id, const char *username, BOOL *pb_owner)
 {
 	BINARY *pbin;
 	EXT_PULL ext_pull;

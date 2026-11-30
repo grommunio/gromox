@@ -110,13 +110,11 @@ BOOL exmdb_client_shm::get_folder_property(const char *dir, cpid_t cpid,
 }
 
 BOOL exmdb_client_shm::delete_message(const char *dir, int account_id, cpid_t cpid,
-    uint64_t folder_id, uint64_t message_idn, BOOL b_hard, BOOL *pb_done)
+    eid_t folder_id, eid_t message_id, BOOL b_hard, BOOL *pb_done)
 {
 	BOOL b_partial;
-	eid_t message_id = message_idn;
-	const EID_ARRAY message_ids = {1, &message_id};
 	if (!exmdb_client->delete_messages(dir, cpid, nullptr, folder_id,
-	    message_ids, b_hard, &b_partial))
+	    {&message_id, 1}, b_hard, &b_partial))
 		return FALSE;	
 	*pb_done = !b_partial;
 	return TRUE;

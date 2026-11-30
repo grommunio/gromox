@@ -375,8 +375,8 @@ BOOL exmdb_server::allocate_ids(const char *dir,
 }
 
 BOOL exmdb_server::subscribe_notification(const char *dir,
-   uint16_t notification_type, BOOL b_whole, uint64_t folder_id,
-   uint64_t message_id, uint32_t *psub_id) try
+   uint16_t notification_type, BOOL b_whole, eid_t folder_id,
+   eid_t message_id, uint32_t *psub_id) try
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -396,19 +396,18 @@ BOOL exmdb_server::subscribe_notification(const char *dir,
 	if (0 == folder_id) {
 		pnsub->folder_id = 0;
 	} else if (exmdb_server::is_private()) {
-		pnsub->folder_id = rop_util_get_gc_value(folder_id);
+		pnsub->folder_id = folder_id.gcv();
 	} else {
-		auto replid = eid_t(folder_id).replid();
+		auto replid = folder_id.replid();
 		if (1 == replid) {
-			pnsub->folder_id = rop_util_get_gc_value(folder_id);
+			pnsub->folder_id = folder_id.gcv();
 		} else {
 			pnsub->folder_id = replid;
 			pnsub->folder_id <<= 48;
-			pnsub->folder_id |= rop_util_get_gc_value(folder_id);
+			pnsub->folder_id |= folder_id.gcv();
 		}
 	}
-	pnsub->message_id = message_id == 0 ? 0 :
-	                    rop_util_get_gc_value(message_id);
+	pnsub->message_id = message_id == 0 ? 0 : message_id.gcv();
 	dbase->nsub_list.emplace_back(std::move(sub));
 	*psub_id = last_id + 1;
 	return TRUE;

@@ -2202,7 +2202,8 @@ void sSyncState::convert()
  * @param     given_fids  Ids marked as given
  * @param     lastCn      Change number marked as seen
  */
-void sSyncState::update(const EID_ARRAY& given_fids, const EID_ARRAY& deleted_fids, uint64_t lastCn)
+void sSyncState::update(std::span<const eid_t> given_fids,
+    std::span<const eid_t> deleted_fids, uint64_t lastCn)
 {
 	for (auto pid : deleted_fids)
 		given.remove(pid);

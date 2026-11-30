@@ -31,14 +31,6 @@ static constexpr nt_dur nt_offset = std::chrono::seconds(TIME_FIXUP_CONSTANT_INT
 using namespace gromox;
 
 /**
- * The reverse of rop_util_make_eid, see there for details.
- */
-uint64_t rop_util_get_gc_value(eid_t eid)
-{
-	return __builtin_bswap64(eid.m_value) & eid_t::GCV_MASK;
-}
-
-/**
  * Extract the GC portion of a value produced by rop_util_make_eid.
  */
 GLOBCNT rop_util_get_gc_array(eid_t eid)

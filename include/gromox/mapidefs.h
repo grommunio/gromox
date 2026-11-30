@@ -1292,6 +1292,9 @@ struct GX_EXPORT TPROPVAL_ARRAY {
 	ec_error_t set_bin(gromox::proptag_t, std::string_view);
 	ec_error_t set(gromox::proptag_t, const void *d);
 	inline ec_error_t set(const TAGGED_PROPVAL &a) { return set(a.proptag, a.pvalue); }
+	void emplace_back(const TAGGED_PROPVAL &m) {
+		ppropval[count++] = m;
+	}
 	void emplace_back(gromox::proptag_t tag, const void *d) {
 		ppropval[count++] = TAGGED_PROPVAL{tag, deconst(d)};
 	}

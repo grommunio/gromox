@@ -1088,19 +1088,16 @@ static ec_error_t op_copy_other(rxparam &par, const rule_node &rule,
 	}
 	if (g_ruleproc_debug)
 		mlog(LV_DEBUG, "ruleproc: OP_COPY/MOVE to %s:f%llxh:m%llxh",
-			newdir, LLU{dst_fid}, LLU{rop_util_get_gc_value(outmid)});
+			newdir, LLU{dst_fid}, LLU{eid_t(outmid).gcv()});
 	if (act_type != OP_MOVE)
 		return ecSuccess;
 
 	/* Copy done, delete original message object */
-	EID_ARRAY del_mids{};
-	del_mids.count = 1;
-	del_mids.pids  = &par.cur.mid;
 	BOOL partial = false;
 	if (!exmdb_client->delete_messages(par.cur.dirc(), CP_UTF8, nullptr,
-	    par.cur.fid, del_mids, true, &partial))
+	    par.cur.fid, {&par.cur.mid, 1}, true, &partial))
 		mlog(LV_ERR, "ruleproc: OP_MOVE del_msg %s:%llxh failed",
-			par.cur.dirc(), LLU{rop_util_get_gc_value(par.cur.mid)});
+			par.cur.dirc(), LLU{par.cur.mid.gcv()});
 	par.cur.dir = newdir;
 	par.cur.fid = eid_t(dst_fid);
 	par.cur.mid = eid_t(dst_mid);
@@ -1123,18 +1120,18 @@ static ec_error_t op_copy(rxparam &par, const rule_node &rule,
 		return err;
 	}
 	auto &svreid = *static_cast<const SVREID *>(mc.pfolder_eid);
-	auto dst_fid = svreid.folder_id;
+	eid_t dst_fid{svreid.folder_id};
 	BOOL exist = false;
-	if (eid_t(dst_fid).replid() == 1 &&
+	if (dst_fid.replid() == 1 &&
 	    !exmdb_client->is_folder_present(par.cur.dirc(), dst_fid, &exist))
 		return ecRpcFailed;
 	if (!exist) {
 		mlog(LV_WARN, "ruleproc: %s: OP_MOVE/OP_COPY target folder %llxh does not exist",
-			par.cur.dirc(), LLU{rop_util_get_gc_value(dst_fid)});
+			par.cur.dirc(), LLU{dst_fid.gcv()});
 		rx_rule_error(par, rule, RULE_ERROR_MOVECOPY, true);
 		return ecSuccess;
 	}
-	if (eid_t(dst_fid) == par.cur.fid)
+	if (dst_fid == par.cur.fid)
 		return ecSuccess; /* already there */
 	uint64_t dst_mid = 0;
 	BOOL result = false;
@@ -1148,7 +1145,7 @@ static ec_error_t op_copy(rxparam &par, const rule_node &rule,
 		return ecSuccess;
 	}
 	if (act_type == OP_MOVE) {
-		par.cur.fid = eid_t(dst_fid);
+		par.cur.fid = dst_fid;
 		par.cur.mid = eid_t(dst_mid);
 	}
 	return ecSuccess;
@@ -1479,8 +1476,8 @@ static ec_error_t rx_fwd_new(rxparam &par,
 	auto err = rx_fwd_compose(par, rcpt_list, rcpt_names, *fwd);
 	if (err != ecSuccess)
 		return err;
-	auto log_id = "f" + std::to_string(rop_util_get_gc_value(par.cur.fid)) +
-	              ":m" + std::to_string(rop_util_get_gc_value(par.cur.mid));
+	auto log_id = "f" + std::to_string(par.cur.fid.gcv()) +
+	              ":m" + std::to_string(par.cur.mid.gcv());
 	auto vmail = vmime::make_shared<vmime::message>();
 	if (!rx_mapi_to_inet(par.orig_dir.c_str(), *fwd, par.ctnt, log_id,
 	    vmail) != ecSuccess) {
@@ -1655,8 +1652,8 @@ static ec_error_t op_forward2(rxparam &par, const rule_node &rule,
 			vmail->parse(vpctx, pre + *eml);
 		}
 	} else {
-		auto log_id = "f" + std::to_string(rop_util_get_gc_value(par.cur.fid)) +
-		              ":m" + std::to_string(rop_util_get_gc_value(par.cur.mid));
+		auto log_id = "f" + std::to_string(par.cur.fid.gcv()) +
+		              ":m" + std::to_string(par.cur.mid.gcv());
 		if (!rx_mapi_to_inet(par.orig_dir.c_str(), *par.ctnt,
 		    par.ctnt, log_id, vmail)) {
 			mlog(LV_ERR, "ruleproc: OP_FORWARD oxcmail_export failed");
@@ -1902,7 +1899,7 @@ static ec_error_t op_reply2(rxparam &par, uint8_t act_type, uint32_t flavor,
 		tprops.ppropval = stock_props.data();
 	}
 
-	auto log_id = par.orig_dir + ":m" + std::to_string(rop_util_get_gc_value(tpl_mid));
+	auto log_id = par.orig_dir + ":m" + std::to_string(tpl_mid.gcv());
 	auto vmail  = vmime::make_shared<vmime::message>();
 	if (!rx_mapi_to_inet(dir, *tpl, nullptr, log_id, vmail)) {
 		mlog(LV_ERR, "ruleproc: OP_REPLY oxcmail_export failed");
@@ -2755,8 +2752,8 @@ static ec_error_t mr_send_response(rxparam &par, bool recurring_flg,
 	}
 
 	auto vmsg = vmime::make_shared<vmime::message>();
-	auto log_id = "f" + std::to_string(rop_util_get_gc_value(par.cur.fid)) +
-	              ":m" + std::to_string(rop_util_get_gc_value(par.cur.mid));
+	auto log_id = "f" + std::to_string(par.cur.fid.gcv()) +
+	              ":m" + std::to_string(par.cur.mid.gcv());
 	if (!rx_mapi_to_inet(par.cur.dirc(), *rsp_ctnt, nullptr, log_id, vmsg)) {
 		mlog(LV_ERR, "mr_send_response: oxcmail_export failed for an unspecified reason.");
 		return ecError;
@@ -3742,7 +3739,7 @@ static ec_error_t mr_remove_occurrence(rxparam &par, const PROPID_ARRAY &propids
 	APPOINTMENT_RECUR_PAT apr{};
 	if (ep.g_apptrecpat(&apr) != pack_result::success) {
 		mlog(LV_WARN, "mr_remove_occurrence: %s:m%llu: unparsable recurrence blob",
-			par.cur.dirc(), LLU{rop_util_get_gc_value(cal_mid)});
+			par.cur.dirc(), LLU{cal_mid.gcv()});
 		return ecSuccess;
 	}
 	auto ret = apr.remove_instance(basedate);
@@ -4747,10 +4744,9 @@ ec_error_t rxparam::run_rules()
 	if (!del)
 		make_dams();
 	if (del && !moved_out) {
-		const EID_ARRAY ids = {1, &cur.mid};
 		BOOL partial;
 		if (!exmdb_client->delete_messages(cur.dirc(), CP_ACP, nullptr,
-		    cur.fid, ids, true/*hard*/, &partial))
+		    cur.fid, {&cur.mid, 1}, true/*hard*/, &partial))
 			mlog(LV_DEBUG, "ruleproc: deletion unsuccessful");
 	}
 	return ecSuccess;

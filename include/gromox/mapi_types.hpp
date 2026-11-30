@@ -610,14 +610,7 @@ struct GX_EXPORT GLOBALOBJECTID {
 	std::string third_party_uid() const;
 };
 
-struct GX_EXPORT EID_ARRAY {
-	uint32_t count = 0;
-	eid_t *pids = nullptr;
-	I_BEGIN_END(pids, count);
-	void emplace_back(eid_t t) { pids[count++] = t; }
-};
-
-using INDEX_ARRAY = PROPTAG_ARRAY;
+using EID_ARRAY = std::vector<eid_t>;
 
 #define MESSAGE_FORMAT_PLAIN_AND_HTML				0x00100000
 #define MESSAGE_FORMAT_HTML_ONLY					0x00080000

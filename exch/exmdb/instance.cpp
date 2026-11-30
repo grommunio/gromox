@@ -439,7 +439,7 @@ uint32_t db_base::next_instance_id() const
  * @username:   Used for operations on public store readstates
  */
 BOOL exmdb_server::load_message_instance(const char *dir, const char *username,
-    cpid_t cpid, BOOL b_new, uint64_t folder_id, uint64_t message_id,
+    cpid_t cpid, BOOL b_new, eid_t folder_id, eid_t message_id,
     uint32_t *pinstance_id) try
 {
 	uint32_t tmp_int32;
@@ -455,9 +455,9 @@ BOOL exmdb_server::load_message_instance(const char *dir, const char *username,
 
 	instance_node inode, *pinstance = &inode;
 	inode.instance_id = instance_id;
-	pinstance->folder_id = eid_t(folder_id).gcv();
+	pinstance->folder_id = folder_id.gcv();
 	pinstance->cpid = cpid;
-	pinstance->orig_msg_gcv = eid_t(message_id).gcv();
+	pinstance->orig_msg_gcv = message_id.gcv();
 	pinstance->type = instance_type::message;
 	if (!exmdb_server::is_private())
 		pinstance->username = znul(username);
