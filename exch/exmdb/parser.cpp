@@ -654,15 +654,6 @@ std::shared_ptr<router_connection> exmdb_parser_get_router(const char *remote_id
 	return it != g_router_list.end() ? *it : nullptr;
 }
 
-void exmdb_parser_insert_router(std::shared_ptr<router_connection> &&pconnection)
-{
-	std::lock_guard rhold(g_router_lock);
-	try {
-		g_router_list.insert(std::move(pconnection));
-	} catch (const std::bad_alloc &) {
-	}
-}
-
 BOOL exmdb_parser_erase_router(const std::shared_ptr<router_connection> &pconnection)
 {
 	std::lock_guard rhold(g_router_lock);
