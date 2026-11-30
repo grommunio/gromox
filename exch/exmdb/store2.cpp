@@ -798,9 +798,10 @@ static BOOL autoreply_setprop1(const char *dir, const TAGGED_PROPVAL &pv)
 	auto path = autoreply_fspath(dir, pv.proptag);
 
 	/* Ensure file exists for the sake of config_file_init() */
-	auto ret = gx_mkbasedir(path.c_str(), FMODE_PRIVATE | S_IXUSR | S_IXGRP);
-	if (ret < 0) {
-		mlog(LV_ERR, "E-1490: mkbasedir for %s: %s", path.c_str(), strerror(-ret));
+	auto config_dir = dir + "/config"s;
+	if (mkdir(config_dir.c_str(), FMODE_PRIVATE | S_IXUSR | S_IXGRP) != 0 &&
+	    errno != EEXIST) {
+		mlog(LV_ERR, "E-1490: mkdir %s: %s", config_dir.c_str(), strerror(errno));
 		return false;
 	}
 	auto fdtest = open(path.c_str(), O_CREAT | O_WRONLY, FMODE_PUBLIC);
@@ -1014,10 +1015,15 @@ BOOL exmdb_server::imapfile_write(const char *dir, const std::string &type,
 		return false;
 
 	auto tgt = fmt::format("{}/{}/{}", dir, type, mid);
-	auto ret = gx_mkbasedir(tgt.c_str(), FMODE_PRIVATE);
-	if (ret < 0) {
-		mlog(LV_ERR, "E-1941: mkbasedir for %s: %s", tgt.c_str(), strerror(-ret));
-		return false;
+	/* The store directory itself is not created. */
+	for (auto z = tgt.find('/', strlen(dir) + 1); z != tgt.npos;
+	     z = tgt.find('/', z + 1)) {
+		auto sub = tgt.substr(0, z);
+		if (mkdir(sub.c_str(), FMODE_PRIVATE | S_IXUSR | S_IXGRP) != 0 &&
+		    errno != EEXIST) {
+			mlog(LV_ERR, "E-1941: mkdir %s: %s", sub.c_str(), strerror(errno));
+			return false;
+		}
 	}
 	auto err = tf.link_to_overwrite(tgt.c_str());
 	if (err != 0) {
@@ -1073,9 +1079,9 @@ BOOL exmdb_server::write_delegates(const char *dir, uint32_t mode,
 		fn += "/sendas.txt";
 	else
 		return false;
-	int ie = gx_mkbasedir(fn.c_str(), FMODE_PUBLIC);
-	if (ie < 0) {
-		mlog(LV_ERR, "E-2345: mkbasedir for %s: %s", fn.c_str(), strerror(-ie));
+	if (mkdir(config_dir.c_str(), FMODE_PUBLIC | S_IXUSR | S_IXGRP | S_IXOTH) != 0 &&
+	    errno != EEXIST) {
+		mlog(LV_ERR, "E-2345: mkdir %s: %s", config_dir.c_str(), strerror(errno));
 		return false;
 	}
 	gromox::tmpfile fd;
