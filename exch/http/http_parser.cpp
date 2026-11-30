@@ -408,8 +408,8 @@ VCONN_REF http_parser::get_vconnection(const char *host,
 
 void VCONN_REF::put()
 {
-	pvconnection.reset();
 	m_hold.reset();
+	pvconnection.reset();
 }
 
 static char *
