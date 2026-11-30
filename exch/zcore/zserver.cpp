@@ -5001,7 +5001,7 @@ ec_error_t zs_icaltomessage(GUID hsession,
 }
 
 ec_error_t zs_imtomessage2(GUID session, uint32_t fld_handle,
-    uint32_t data_type, char *im_data, LONG_ARRAY *outhandles)
+    uint32_t data_type, char *im_data, std::vector<uint32_t> *outhandles)
 {
 	auto info = zs_query_session(session);
 	if (info == nullptr)
@@ -5021,13 +5021,10 @@ ec_error_t zs_imtomessage2(GUID session, uint32_t fld_handle,
 	if (ret != ecSuccess)
 		return ret;
 
-	outhandles->count = 0;
-	outhandles->pl = cu_alloc<uint32_t>(msgvec.size());
-	if (outhandles->pl == nullptr)
-		return ecServerOOM;
+	outhandles->clear();
 	auto cl_0 = HX::make_scope_exit([&]() {
-		for (size_t i = 0; i < outhandles->count; ++i)
-			zs_unloadobject(session, outhandles->pl[i]);
+		for (auto h : *outhandles)
+			zs_unloadobject(session, h);
 	});
 	for (auto &&msgctnt : msgvec) {
 		uint32_t msg_handle = 0;
@@ -5041,7 +5038,7 @@ ec_error_t zs_imtomessage2(GUID session, uint32_t fld_handle,
 		auto err = zmo->write_message(*msgctnt);
 		if (err != ecSuccess)
 			return err;
-		outhandles->pl[outhandles->count++] = msg_handle;
+		outhandles->emplace_back(msg_handle);
 	}
 	cl_0.release();
 	return ecSuccess;

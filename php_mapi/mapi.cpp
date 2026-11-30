@@ -3810,7 +3810,7 @@ static ZEND_FUNCTION(mapi_icaltomapi)
 	MAPI_G(hr) = ecSuccess;
 }
 
-static void imtomapi2_proc(INTERNAL_FUNCTION_PARAMETERS, GUID, LONG_ARRAY &);
+static void imtomapi2_proc(INTERNAL_FUNCTION_PARAMETERS, GUID, std::vector<uint32_t> &&);
 
 /**
  * mapi_icaltomapi2(resource $abook, resource $folder,
@@ -3837,26 +3837,26 @@ static ZEND_FUNCTION(mapi_icaltomapi2)
 	MAPI_RESOURCE *fld, *abk;
 	ZEND_FETCH_RESOURCE(abk, resabook, le_mapi_addressbook);
 	ZEND_FETCH_RESOURCE(fld, resfolder, le_mapi_folder);
-	LONG_ARRAY msg_handles{};
+	std::vector<uint32_t> msg_handles;
 	auto ret = zclient_imtomessage2(abk->hsession, fld->hobject,
 	           IMTOMESSAGE_ICAL, icsdata, &msg_handles);
 	if (ret != ecSuccess)
 		pthrow(ret);
 	imtomapi2_proc(INTERNAL_FUNCTION_PARAM_PASSTHRU,
-		fld->hsession, msg_handles);
+		fld->hsession, std::move(msg_handles));
 }
 
 static void imtomapi2_proc(INTERNAL_FUNCTION_PARAMETERS,
-    GUID session, LONG_ARRAY &msg_handles)
+    GUID session, std::vector<uint32_t> &&msg_handles)
 {
 	zarray_init(return_value);
-	for (size_t i = 0; i < msg_handles.count; ++i) {
+	for (size_t i = 0; i < msg_handles.size(); ++i) {
 		auto res = st_malloc<MAPI_RESOURCE>();
 		if (res == nullptr)
 			pthrow(ecMAPIOOM);
 		res->type = zs_objtype::message;
 		res->hsession = session;
-		res->hobject = msg_handles.pl[i];
+		res->hobject  = msg_handles[i];
 		zval mres;
 		ZVAL_RES(&mres, zend_register_resource(res, le_mapi_message));
 		add_index_zval(return_value, i, &mres);
@@ -3887,13 +3887,13 @@ static ZEND_FUNCTION(mapi_vcftomapi2)
 
 	MAPI_RESOURCE *fld;
 	ZEND_FETCH_RESOURCE(fld, resfolder, le_mapi_folder);
-	LONG_ARRAY msg_handles{};
+	std::vector<uint32_t> msg_handles;
 	auto ret = zclient_imtomessage2(fld->hsession, fld->hobject,
 	           IMTOMESSAGE_VCARD, vcdata, &msg_handles);
 	if (ret != ecSuccess)
 		pthrow(ret);
 	imtomapi2_proc(INTERNAL_FUNCTION_PARAM_PASSTHRU,
-		fld->hsession, msg_handles);
+		fld->hsession, std::move(msg_handles));
 }
 
 static ZEND_FUNCTION(mapi_mapitoical)
