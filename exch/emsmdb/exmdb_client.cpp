@@ -139,7 +139,7 @@ BOOL exmdb_client_shm::set_instance_property(const char *dir, uint32_t instance_
 	if (!exmdb_client->set_instance_properties(dir, instance_id,
 	    &tmp_propvals, &tmp_problems))
 		return FALSE;	
-	*presult = tmp_problems.count == 0 ? 0 : tmp_problems.pproblem->err;
+	*presult = tmp_problems.empty() ? ecSuccess : tmp_problems[0].err;
 	return TRUE;
 }
 
@@ -150,7 +150,7 @@ BOOL exmdb_client_shm::remove_instance_property(const char *dir, uint32_t instan
 	if (!exmdb_client->remove_instance_properties(dir, instance_id,
 	    {&proptag, 1}, &tmp_problems))
 		return FALSE;	
-	*presult = tmp_problems.count == 0 ? 0 : tmp_problems.pproblem->err;
+	*presult = tmp_problems.empty() ? ecSuccess : tmp_problems[0].err;
 	return TRUE;
 }
 
@@ -174,7 +174,7 @@ BOOL exmdb_client_shm::set_message_property(const char *dir, const char *usernam
 	if (!exmdb_client->set_message_properties(dir, username, cpid,
 	    message_id, &tmp_propvals, &tmp_problems))
 		return FALSE;	
-	*presult = tmp_problems.count == 0 ? 0 : tmp_problems.pproblem->err;
+	*presult = tmp_problems.empty() ? ecSuccess : tmp_problems[0].err;
 	return TRUE;
 }
 

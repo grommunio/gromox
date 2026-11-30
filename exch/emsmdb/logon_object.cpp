@@ -654,7 +654,7 @@ ec_error_t logon_object::set_props(const TPROPVAL_ARRAY *ppropvals,
 	if (!exmdb_client->set_store_properties(plogon->dir,
 	    pinfo->cpid, &tmp_propvals, &tmp_problems))
 		return ecRpcFailed;
-	if (tmp_problems.count == 0)
+	if (tmp_problems.empty())
 		return ecSuccess;
 	tmp_problems.transform(poriginal_indices);
 	*pproblems += std::move(tmp_problems);

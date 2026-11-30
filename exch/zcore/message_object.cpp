@@ -845,13 +845,13 @@ static ec_error_t message_object_set_properties_internal(message_object *pmessag
 		tmp_propvals.ppropval[tmp_propvals.count++] = pv;
 		poriginal_indices.emplace_back(i);
 	}
-	if (tmp_propvals.count == 0)
+	if (tmp_propvals.empty())
 		return ecSuccess;
 
 	if (!exmdb_client->set_instance_properties(pmessage->pstore->get_dir(),
 	    pmessage->instance_id, &tmp_propvals, &tmp_problems))
 		return ecRpcFailed;
-	if (tmp_problems.count > 0) {
+	if (tmp_problems.size() > 0) {
 		tmp_problems.transform(poriginal_indices);
 		problems += std::move(tmp_problems);
 	}
@@ -916,7 +916,7 @@ ec_error_t message_object::remove_properties(proptag_cspan pproptags) try
 	if (!exmdb_client->remove_instance_properties(pmessage->pstore->get_dir(),
 	    pmessage->instance_id, tmp_proptags, &tmp_problems))
 		return ecRpcFailed;
-	if (tmp_problems.count > 0) {
+	if (tmp_problems.size() > 0) {
 		tmp_problems.transform(poriginal_indices);
 		problems += std::move(tmp_problems);
 	}

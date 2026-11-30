@@ -296,7 +296,7 @@ ec_error_t stream_object::commit()
 	auto err = static_cast<folder_object *>(pstream->pparent)->set_props(&propvals, &problems);
 	if (err != ecSuccess)
 		return err;
-	if (problems.count > 0)
+	if (problems.size() > 0)
 		return ecError;
 	pstream->b_touched = FALSE;
 	return ecSuccess;

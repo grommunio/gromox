@@ -399,7 +399,7 @@ static errno_t setstoreprop(proptag_t proptag)
 	if (!exmdb_client->set_store_properties(g_storedir, CP_ACP, &tprop_arr, &prob)) {
 		mlog(LV_ERR, "set_store_prop RPC unsuccessful");
 		return EIO;
-	} else if (prob.count > 0) {
+	} else if (prob.size() > 0) {
 		mlog(LV_ERR, "set_store_prop action unsuccessful / property rejected");
 		return EIO;
 	}

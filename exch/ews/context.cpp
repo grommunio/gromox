@@ -3562,7 +3562,7 @@ bool EWSContext::saveRecurBlob(const std::string &dir, uint64_t mid,
 	PROBLEM_ARRAY rproblems;
 	return m_plugin.exmdb.set_message_properties(dir.c_str(),
 	       nullptr, CP_ACP, mid, &rpropvals, &rproblems) &&
-	       rproblems.count == 0;
+	       rproblems.empty();
 }
 
 /**
@@ -8279,7 +8279,7 @@ void EWSContext::updated(const std::string& dir, const sFolderSpec& folder) cons
 	TPROPVAL_ARRAY proplist{std::size(props), props};
 	PROBLEM_ARRAY problems;
 	if (!m_plugin.exmdb.set_folder_properties(dir.c_str(), CP_ACP,
-	    folder.folderId, &proplist, &problems) || problems.count)
+	    folder.folderId, &proplist, &problems) || problems.size() > 0)
 		throw EWSError::FolderSave(E3173);
 }
 
@@ -8748,7 +8748,7 @@ void EWSContext::stampDelegateMessage(const std::string &dir,
 		PROBLEM_ARRAY problems;
 		updated(dir, sFolderSpec(m_auth_info.username, f));
 		if (!m_plugin.exmdb.set_folder_properties(dir.c_str(), CP_ACP, f,
-		    &fbProps, &problems) || problems.count > 0)
+		    &fbProps, &problems) || problems.size() > 0)
 			throw EWSError::InternalServerError(E3524);
 	}
 }

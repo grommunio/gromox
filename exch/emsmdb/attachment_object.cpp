@@ -347,7 +347,7 @@ ec_error_t attachment_object::set_props(const TPROPVAL_ARRAY *ppropvals,
 	if (!exmdb_client->set_instance_properties(pattachment->pparent->plogon->get_dir(),
 	    pattachment->instance_id, &tmp_propvals, &tmp_problems))
 		return ecRpcFailed;
-	if (0 == tmp_problems.count) {
+	if (tmp_problems.empty()) {
 		pattachment->b_touched = TRUE;
 		return ecSuccess;
 	}
@@ -395,7 +395,7 @@ ec_error_t attachment_object::remove_props(proptag_cspan pproptags,
 	if (!exmdb_client->remove_instance_properties(pattachment->pparent->plogon->get_dir(),
 	    pattachment->instance_id, tmp_proptags, &tmp_problems))
 		return ecRpcFailed;
-	if (0 == tmp_problems.count) {
+	if (tmp_problems.empty()) {
 		pattachment->b_touched = TRUE;
 		return ecSuccess;
 	}

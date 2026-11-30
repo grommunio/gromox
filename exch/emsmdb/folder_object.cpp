@@ -511,7 +511,7 @@ ec_error_t folder_object::set_props(const TPROPVAL_ARRAY *ppropvals,
 	if (!exmdb_client->set_folder_properties(pfolder->plogon->get_dir(),
 	    pinfo->cpid, pfolder->folder_id, &tmp_propvals, &tmp_problems))
 		return ecRpcFailed;
-	if (tmp_problems.count == 0)
+	if (tmp_problems.empty())
 		return ecSuccess;
 	tmp_problems.transform(poriginal_indices);
 	*pproblems += std::move(tmp_problems);

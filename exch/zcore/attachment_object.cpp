@@ -262,7 +262,7 @@ ec_error_t attachment_object::set_properties(const TPROPVAL_ARRAY *ppropvals)
 	if (!exmdb_client->set_instance_properties(pattachment->pparent->pstore->get_dir(),
 	    pattachment->instance_id, &tmp_propvals, &tmp_problems))
 		return ecRpcFailed;
-	if (tmp_problems.count < tmp_propvals.count)
+	if (tmp_problems.size() < tmp_propvals.size())
 		pattachment->b_touched = TRUE;
 	return ecSuccess;
 }
@@ -285,7 +285,7 @@ ec_error_t attachment_object::remove_properties(proptag_cspan tags)
 	if (!exmdb_client->remove_instance_properties(pattachment->pparent->pstore->get_dir(),
 	    pattachment->instance_id, tmp_proptags, &tmp_problems))
 		return ecRpcFailed;
-	if (tmp_problems.count < tmp_proptags.count)
+	if (tmp_problems.size() < tmp_proptags.size())
 		pattachment->b_touched = TRUE;
 	return ecSuccess;
 }

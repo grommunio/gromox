@@ -3135,7 +3135,7 @@ BOOL cu_set_property(mapi_object_type table_type, uint64_t id, cpid_t cpid,
 	if (!cu_set_properties(table_type,
 	    id, cpid, psqlite, &tmp_propvals, &tmp_problems))
 		return FALSE;
-	*pb_result = tmp_problems.count == 1 ? false : TRUE;
+	*pb_result = tmp_problems.empty() ? TRUE : false;
 	return TRUE;
 }
 

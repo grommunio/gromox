@@ -195,7 +195,7 @@ static int do_set(int argc, char **argv)
 	if (!exmdb_client->set_store_properties(g_storedir, CP_ACP, &tpa, &prob)) {
 		mbop_fprintf(stderr, "set_store_prop RPC unsuccessful\n");
 		return EXIT_FAILURE;
-	} else if (prob.count > 0) {
+	} else if (prob.size() > 0) {
 		mbop_fprintf(stderr, "set_store_prop action unsuccessful / property rejected\n");
 		return EXIT_FAILURE;
 	}

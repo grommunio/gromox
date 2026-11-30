@@ -5662,7 +5662,7 @@ void process(mUpdateItemRequest &&request, XMLElement *response, const EWSContex
 			    !ctx.plugin().exmdb.set_message_properties(dir.c_str(),
 			    username, CP_ACP, mid.messageId(), &props, &problems))
 				throw EWSError::ItemSave(E3418);
-			msg.ConflictResults.Count = problems.count;
+			msg.ConflictResults.Count = problems.size();
 			ctx.plugin().unloadMessageInstance(dir, mid.messageId());
 			if (shape.requiredAttendees || shape.optionalAttendees ||
 			    shape.resourceAttendees) {

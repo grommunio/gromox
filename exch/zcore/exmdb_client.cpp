@@ -84,7 +84,7 @@ BOOL exmdb_client_set_instance_property(
 	if (!exmdb_client->set_instance_properties(dir,
 	    instance_id, &tmp_propvals, &tmp_problems))
 		return FALSE;	
-	*presult = tmp_problems.count == 0 ? 0 : tmp_problems.pproblem->err;
+	*presult = tmp_problems.empty() ? ecSuccess : tmp_problems[0].err;
 	return TRUE;
 }
 
@@ -99,7 +99,7 @@ BOOL exmdb_client_remove_instance_property(const char *dir,
 	if (!exmdb_client->remove_instance_properties(
 	    dir, instance_id, tmp_proptags, &tmp_problems))
 		return FALSE;	
-	*presult = tmp_problems.count == 0 ? 0 : tmp_problems.pproblem->err;
+	*presult = tmp_problems.empty() ? ecSuccess : tmp_problems[0].err;
 	return TRUE;
 }
 
