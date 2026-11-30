@@ -116,7 +116,7 @@ http_SOURCES = exch/http/auth_policy.hpp exch/http/cache.cpp exch/http/cache.hpp
 if ENABLE_RPCNTLM
 http_SOURCES += exch/http/ntlmssp.cpp exch/http/ntlmssp.hpp
 endif
-http_LDADD = -lpthread ${libcrypto_LIBS} ${fmt_LIBS} ${gss_LIBS} ${iconv_LIBS} ${jsoncpp_LIBS} ${libcurl_LIBS} ${libHX_LIBS} ${libssl_LIBS} ${zlib_LIBS} libgromox_auth.la libgromox_authz.la libgromox_common.la libgromox_ndr.la libgromox_mapi.la libgromox_ews.la libgromox_mh_emsmdb.la libgromox_mh_nsp.la libgromox_oab.la libgromox_oxdisco.la libgromox_emsmdb.la libgromox_nsp.la libgromox_rfr.la libgxs_exmdb_provider.la libgxs_mysql_adaptor.la
+http_LDADD = -lpthread ${libcrypto_LIBS} ${libcurl_LIBS} ${fmt_LIBS} ${gss_LIBS} ${iconv_LIBS} ${jsoncpp_LIBS} ${libHX_LIBS} ${libssl_LIBS} ${zlib_LIBS} libgromox_auth.la libgromox_authz.la libgromox_common.la libgromox_ndr.la libgromox_mapi.la libgromox_ews.la libgromox_mh_emsmdb.la libgromox_mh_nsp.la libgromox_oab.la libgromox_oxdisco.la libgromox_emsmdb.la libgromox_nsp.la libgromox_rfr.la libgxs_exmdb_provider.la libgxs_mysql_adaptor.la
 oab_SOURCES = exch/fcgid.cpp
 oab_CPPFLAGS = ${AM_CPPFLAGS} -DENTRYPOINT=HPM_oab
 oab_LDADD = -lpthread ${libHX_LIBS} libgromox_common.la libgromox_mapi.la libgxs_mysql_adaptor.la libgromox_oab.la
@@ -274,9 +274,9 @@ tests_mdigest_LDADD = ${jsoncpp_LIBS} ${libHX_LIBS} ${vmime_LIBS} libgromox_comm
 tests_oidc_SOURCES = tests/oidc.cpp
 tests_oidc_LDADD = ${libcrypto_LIBS} ${jsoncpp_LIBS} libgromox_auth.la libgromox_common.la
 tests_oidc_bridge_SOURCES = tests/oidc_bridge.cpp exch/oidc_provision.cpp exch/oidc_provision.hpp
-tests_oidc_bridge_LDADD = ${libcrypto_LIBS} ${jsoncpp_LIBS} ${zlib_LIBS} libgromox_auth.la libgromox_common.la libgromox_mapi.la
+tests_oidc_bridge_LDADD = ${libcrypto_LIBS} ${fmt_LIBS} ${jsoncpp_LIBS} ${libHX_LIBS} ${zlib_LIBS} libgromox_auth.la libgromox_common.la libgromox_mapi.la
 tests_oidc_https_SOURCES = tests/oidc_https.cpp
-tests_oidc_https_LDADD = ${libcrypto_LIBS} ${libcurl_LIBS} ${libHX_LIBS} ${libssl_LIBS} libgromox_common.la
+tests_oidc_https_LDADD = ${libcrypto_LIBS} ${libcurl_LIBS} ${jsoncpp_LIBS} ${libHX_LIBS} ${libssl_LIBS} libgromox_common.la
 tests_oidc_provision_SOURCES = tests/oidc_provision.cpp exch/oidc_provision.cpp exch/oidc_provision.hpp
 tests_oidc_provision_LDADD = ${libcrypto_LIBS} ${jsoncpp_LIBS} ${zlib_LIBS} libgromox_common.la libgromox_mapi.la
 tests_oxcmail_ie_SOURCES = tests/oxcmail_ie.cpp
