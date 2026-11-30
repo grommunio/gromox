@@ -423,7 +423,7 @@ static void q_id(eq_iter_t eq_node)
 	penqueue->sk_write("TRUE\r\n");
 }
 
-static int q_listen2(ENQUEUE_NODE *penqueue, DEQUEUE_NODE *pdequeue)
+static int q_listen2(ENQUEUE_NODE *penqueue, std::shared_ptr<DEQUEUE_NODE> pdequeue)
 {
 	std::unique_lock hl_hold(g_host_lock);
 	auto host_it = ct_find_if(g_host_list, [&](const HOST_NODE &h) {
@@ -476,7 +476,7 @@ static int q_listen(eq_iter_t eq_node)
 	}
 	gx_strlcpy(pdequeue->res_id, &penqueue->line[7], std::size(pdequeue->res_id));
 	pdequeue->fifo = FIFO(FIFO_AVERAGE_LENGTH);
-	if (q_listen2(penqueue, pdequeue.get()) == 0)
+	if (q_listen2(penqueue, pdequeue) == 0)
 		return 0;
 	pdequeue->sk_write("TRUE\r\n");
 	g_dequeue_waken_cond.notify_one();
