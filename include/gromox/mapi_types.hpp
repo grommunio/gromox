@@ -215,20 +215,13 @@ struct GX_EXPORT PROPERTY_PROBLEM {
 	gromox::proptag_t proptag{};
 	uint32_t err = 0;
 
-	inline bool operator<(const PROPERTY_PROBLEM &o) const { return index < o.index; }
+	inline auto operator<=>(const PROPERTY_PROBLEM &o) const { return index <=> o.index; }
 };
 
-struct GX_EXPORT PROBLEM_ARRAY {
-	uint16_t count = 0;
-	PROPERTY_PROBLEM *pproblem = nullptr;
-
-	I_BEGIN_END(pproblem, count);
+struct GX_EXPORT PROBLEM_ARRAY : public std::vector<PROPERTY_PROBLEM> {
 	bool have_index(unsigned int) const;
 	PROBLEM_ARRAY &operator+=(PROBLEM_ARRAY &&);
-	inline void emplace_back(unsigned int i, gromox::proptag_t tag, uint32_t err) {
-		pproblem[count++] = PROPERTY_PROBLEM{static_cast<uint16_t>(i), tag, err};
-	}
-	void transform(const std::vector<uint16_t> &);
+	void transform(std::span<const uint16_t>);
 	size_t indexof(gromox::proptag_t) const;
 	inline bool has(gromox::proptag_t t) const { return indexof(t) != npos; }
 	static constexpr size_t npos = -1;

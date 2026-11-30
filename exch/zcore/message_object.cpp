@@ -797,10 +797,6 @@ static ec_error_t message_object_set_properties_internal(message_object *pmessag
 	
 	if (!pmessage->b_writable)
 		return ecAccessDenied;
-	problems.count = 0;
-	problems.pproblem = cu_alloc<PROPERTY_PROBLEM>(ppropvals->count);
-	if (problems.pproblem == nullptr)
-		return ecServerOOM;
 	tmp_propvals.count = 0;
 	tmp_propvals.ppropval = cu_alloc<TAGGED_PROPVAL>(ppropvals->count);
 	if (tmp_propvals.ppropval == nullptr)
@@ -810,7 +806,7 @@ static ec_error_t message_object_set_properties_internal(message_object *pmessag
 		const auto &pv = ppropvals->ppropval[i];
 		if (b_check) {
 			if (msgo_is_readonly_prop(pmessage, pv.proptag)) {
-				problems.pproblem[problems.count++].index = i;
+				problems.emplace_back(i);
 				continue;
 			} else if (pv.proptag == PR_EXTENDED_RULE_MSG_CONDITION) {
 				void *pvalue = nullptr;
@@ -818,11 +814,11 @@ static ec_error_t message_object_set_properties_internal(message_object *pmessag
 				    pmessage->instance_id, PR_ASSOCIATED, &pvalue))
 					return ecRpcFailed;
 				if (pvb_disabled(pvalue)) {
-					problems.pproblem[problems.count++].index = i;
+					problems.emplace_back(i);
 					continue;
 				}
 				if (static_cast<BINARY *>(pv.pvalue)->cb > g_max_extrule_len) {
-					problems.pproblem[problems.count++].index = i;
+					problems.emplace_back(i);
 					continue;
 				}
 			} else if (pv.proptag == PR_MESSAGE_FLAGS) {
@@ -890,10 +886,6 @@ ec_error_t message_object::remove_properties(proptag_cspan pproptags) try
 	
 	if (!pmessage->b_writable)
 		return ecAccessDenied;
-	problems.count = 0;
-	problems.pproblem = cu_alloc<PROPERTY_PROBLEM>(pproptags.size());
-	if (problems.pproblem == nullptr)
-		return ecServerOOM;
 	tmp_proptags.count = 0;
 	tmp_proptags.pproptag = cu_alloc<proptag_t>(pproptags.size());
 	if (tmp_proptags.pproptag == nullptr)
@@ -904,7 +896,7 @@ ec_error_t message_object::remove_properties(proptag_cspan pproptags) try
 		/* New messages may set PR_CREATION_TIME, but not lose it */
 		if (msgo_is_readonly_prop(pmessage, tag) ||
 		    tag == PR_CREATION_TIME) {
-			problems.pproblem[problems.count++].index = i;
+			problems.emplace_back(i);
 			continue;
 		}
 		tmp_proptags.emplace_back(tag);

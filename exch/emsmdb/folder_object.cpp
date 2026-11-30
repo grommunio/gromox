@@ -466,10 +466,7 @@ ec_error_t folder_object::set_props(const TPROPVAL_ARRAY *ppropvals,
 	auto pinfo = emsmdb_interface_get_emsmdb_info();
 	if (pinfo == nullptr)
 		return ecError;
-	pproblems->count = 0;
-	pproblems->pproblem = cu_alloc<PROPERTY_PROBLEM>(ppropvals->count);
-	if (pproblems->pproblem == nullptr)
-		return ecServerOOM;
+	pproblems->clear();
 	TPROPVAL_ARRAY tmp_propvals = {0, cu_alloc<TAGGED_PROPVAL>(ppropvals->count + 4)};
 	if (tmp_propvals.ppropval == nullptr)
 		return ecServerOOM;
@@ -522,14 +519,11 @@ ec_error_t folder_object::set_props(const TPROPVAL_ARRAY *ppropvals,
 }
 
 ec_error_t folder_object::remove_props(proptag_cspan pproptags,
-    PROBLEM_ARRAY *pproblems)
+    PROBLEM_ARRAY *pproblems) try
 {
 	uint64_t change_num;
 	
-	pproblems->count = 0;
-	pproblems->pproblem = cu_alloc<PROPERTY_PROBLEM>(pproptags.size());
-	if (pproblems->pproblem == nullptr)
-		return ecServerOOM;
+	pproblems->clear();
 	PROPTAG_ARRAY tmp_proptags = {0, cu_alloc<proptag_t>(pproptags.size())};
 	if (tmp_proptags.pproptag == nullptr)
 		return ecServerOOM;
@@ -573,4 +567,7 @@ ec_error_t folder_object::remove_props(proptag_cspan pproptags,
 	return exmdb_client->set_folder_properties(dir, CP_ACP,
 	       pfolder->folder_id, &tmp_propvals, &tmp_problems) ?
 	       ecSuccess : ecRpcFailed;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return ecServerOOM;
 }

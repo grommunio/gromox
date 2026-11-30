@@ -311,16 +311,18 @@ size_t proptag_cspan::indexof(proptag_t tag) const
 
 size_t PROBLEM_ARRAY::indexof(proptag_t tag) const
 {
-	for (size_t i = 0; i < count; ++i)
-		if (pproblem[i].proptag == tag)
+	auto z = size();
+	for (size_t i = 0; i < z; ++i)
+		if ((*this)[i].proptag == tag)
 			return i;
 	return npos;
 }
 
 bool PROBLEM_ARRAY::have_index(unsigned int i) const
 {
-	for (size_t j = 0; j < count; ++j)
-		if (pproblem[i].index == i)
+	auto z = size();
+	for (size_t j = 0; j < z; ++j)
+		if ((*this)[i].index == i)
 			return true;
 	return false;
 }
@@ -329,14 +331,14 @@ PROBLEM_ARRAY &PROBLEM_ARRAY::operator+=(PROBLEM_ARRAY &&other)
 {
 	if (this == &other)
 		return *this;
-	std::move(other.pproblem, other.pproblem + other.count, pproblem + count);
-	count += other.count;
-	other.count = 0;
-	std::sort(pproblem, pproblem + count);
+	insert(end(), std::make_move_iterator(other.begin()),
+		std::make_move_iterator(other.end()));
+	other.clear();
+	std::sort(begin(), end());
 	return *this;
 }
 
-void PROBLEM_ARRAY::transform(const std::vector<uint16_t> &orig_indices)
+void PROBLEM_ARRAY::transform(std::span<const uint16_t> orig_indices)
 {
 	/*
 	 * Cut off problems related to internally tacked-on properties (cf.
@@ -344,7 +346,7 @@ void PROBLEM_ARRAY::transform(const std::vector<uint16_t> &orig_indices)
 	 */
 	auto end = std::remove_if(begin(), this->end(),
 	           [=](const PROPERTY_PROBLEM &p) { return p.index >= orig_indices.size(); });
-	count = end - begin();
-	for (unsigned int i = 0; i < count; ++i)
-		pproblem[i].index = orig_indices[pproblem[i].index];
+	size_t count = end - begin();
+	for (size_t i = 0; i < count; ++i)
+		(*this)[i].index = orig_indices[(*this)[i].index];
 }

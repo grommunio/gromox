@@ -581,10 +581,7 @@ ec_error_t rop_copyproperties(uint8_t want_asynchronous, uint8_t copy_flags,
 	proptags.pproptag = cu_alloc<proptag_t>(pproptags.size());
 	if (proptags.pproptag == nullptr)
 		return ecServerOOM;
-	pproblems->count = 0;
-	pproblems->pproblem = cu_alloc<PROPERTY_PROBLEM>(pproptags.size());
-	if (pproblems->pproblem == nullptr)
-		return ecServerOOM;
+	pproblems->clear();
 	std::vector<uint16_t> poriginal_indices;
 	switch (object_type) {
 	case ems_objtype::folder: {
@@ -625,8 +622,8 @@ ec_error_t rop_copyproperties(uint8_t want_asynchronous, uint8_t copy_flags,
 		err = flddst->set_props(&propvals, &tmp_problems);
 		if (err != ecSuccess)
 			return err;
-		for (size_t i = 0; i < tmp_problems.count; ++i)
-			tmp_problems.pproblem[i].index = pproptags.indexof(tmp_problems.pproblem[i].proptag);
+		for (auto &pr : tmp_problems)
+			pr.index = pproptags.indexof(pr.proptag);
 		*pproblems += std::move(tmp_problems);
 		return ecSuccess;
 	}
@@ -680,8 +677,8 @@ ec_error_t rop_copyproperties(uint8_t want_asynchronous, uint8_t copy_flags,
 		err = msgdst->set_props(&propvals, &tmp_problems);
 		if (err != ecSuccess)
 			return err;
-		for (size_t i = 0; i < tmp_problems.count; ++i)
-			tmp_problems.pproblem[i].index = pproptags.indexof(tmp_problems.pproblem[i].proptag);
+		for (auto &pr : tmp_problems)
+			pr.index = pproptags.indexof(pr.proptag);
 		*pproblems += std::move(tmp_problems);
 		return ecSuccess;
 	}
@@ -718,8 +715,8 @@ ec_error_t rop_copyproperties(uint8_t want_asynchronous, uint8_t copy_flags,
 		err = atdst->set_props(&propvals, &tmp_problems);
 		if (err != ecSuccess)
 			return err;
-		for (size_t i = 0; i < tmp_problems.count; ++i)
-			tmp_problems.pproblem[i].index = pproptags.indexof(tmp_problems.pproblem[i].proptag);
+		for (auto &pr : tmp_problems)
+			pr.index = pproptags.indexof(pr.proptag);
 		*pproblems += std::move(tmp_problems);
 		return ecSuccess;
 	}

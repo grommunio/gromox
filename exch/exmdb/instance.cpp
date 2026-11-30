@@ -1095,8 +1095,7 @@ static BOOL instance_identify_message(MESSAGE_CONTENT *pmsgctnt)
 /* pproptags is for returning successful proptags */
 BOOL exmdb_server::write_message_instance(const char *dir,
 	uint32_t instance_id, const MESSAGE_CONTENT *pmsgctnt,
-	BOOL b_force, PROPTAG_ARRAY *pproptags,
-	PROBLEM_ARRAY *pproblems)
+    BOOL b_force, PROPTAG_ARRAY *pproptags, PROBLEM_ARRAY *pproblems) try
 {
 	TARRAY_SET *prcpts;
 	
@@ -1108,10 +1107,7 @@ BOOL exmdb_server::write_message_instance(const char *dir,
 	auto pinstance = dbase->get_instance(instance_id);
 	if (pinstance == nullptr || pinstance->type != instance_type::message)
 		return FALSE;
-	pproblems->count = 0;
-	pproblems->pproblem = cu_alloc<PROPERTY_PROBLEM>(pmsgctnt->proplist.count + 2);
-	if (pproblems->pproblem == nullptr)
-		return FALSE;
+	pproblems->clear();
 	pproptags->count = 0;
 	pproptags->pproptag = cu_alloc<proptag_t>(pmsgctnt->proplist.count + 8);
 	if (pproptags->pproptag == nullptr)
@@ -1226,6 +1222,9 @@ BOOL exmdb_server::write_message_instance(const char *dir,
 		pproptags->emplace_back(PR_MESSAGE_ATTACHMENTS);
 	}
 	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return false;
 }
 
 BOOL exmdb_server::load_attachment_instance(const char *dir,
@@ -1349,8 +1348,8 @@ BOOL exmdb_server::read_attachment_instance(const char *dir,
 }
 
 BOOL exmdb_server::write_attachment_instance(const char *dir,
-	uint32_t instance_id, const ATTACHMENT_CONTENT *pattctnt,
-	BOOL b_force, PROBLEM_ARRAY *pproblems)
+    uint32_t instance_id, const attachment_content *pattctnt, BOOL b_force,
+    PROBLEM_ARRAY *pproblems) try
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -1360,10 +1359,7 @@ BOOL exmdb_server::write_attachment_instance(const char *dir,
 	auto pinstance = dbase->get_instance_c(instance_id);
 	if (pinstance == nullptr || pinstance->type != instance_type::attachment)
 		return FALSE;
-	pproblems->count = 0;
-	pproblems->pproblem = cu_alloc<PROPERTY_PROBLEM>(pattctnt->proplist.count + 1);
-	if (pproblems->pproblem == nullptr)
-		return FALSE;
+	pproblems->clear();
 	auto pproplist = &static_cast<ATTACHMENT_CONTENT *>(pinstance->pcontent)->proplist;
 	for (unsigned int i = 0; i < pattctnt->proplist.count; ++i) {
 		auto proptag = pattctnt->proplist.ppropval[i].proptag;
@@ -1416,6 +1412,9 @@ BOOL exmdb_server::write_attachment_instance(const char *dir,
 		static_cast<ATTACHMENT_CONTENT *>(pinstance->pcontent)->set_embedded_internal(pmsgctnt);
 	}
 	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return false;
 }
 
 BOOL exmdb_server::delete_message_instance_attachment(const char *dir,
@@ -2326,12 +2325,9 @@ static BOOL xns_set_msg_subj(TPROPVAL_ARRAY &msgprop,
 }
 
 static BOOL set_xns_props_msg(instance_node *pinstance,
-    const TPROPVAL_ARRAY *pproperties, PROBLEM_ARRAY *pproblems)
+    const TPROPVAL_ARRAY *pproperties, PROBLEM_ARRAY *pproblems) try
 {
-	pproblems->count = 0;
-	pproblems->pproblem = cu_alloc<PROPERTY_PROBLEM>(pproperties->count);
-	if (pproblems->pproblem == nullptr)
-		return FALSE;
+	pproblems->clear();
 	auto pmsgctnt = static_cast<MESSAGE_CONTENT *>(pinstance->pcontent);
 	for (size_t i = 0; i < pproperties->count; ++i) {
 		auto tag = pproperties->ppropval[i].proptag;
@@ -2483,15 +2479,15 @@ static BOOL set_xns_props_msg(instance_node *pinstance,
 			return FALSE;
 	}
 	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return false;
 }
 
 static BOOL set_xns_props_atx(instance_node *pinstance,
-    const TPROPVAL_ARRAY *pproperties, PROBLEM_ARRAY *pproblems)
+    const TPROPVAL_ARRAY *pproperties, PROBLEM_ARRAY *pproblems) try
 {
-	pproblems->count = 0;
-	pproblems->pproblem = cu_alloc<PROPERTY_PROBLEM>(pproperties->count);
-	if (pproblems->pproblem == nullptr)
-		return FALSE;
+	pproblems->clear();
 	auto pattachment = static_cast<ATTACHMENT_CONTENT *>(pinstance->pcontent);
 	for (size_t i = 0; i < pproperties->count; ++i) {
 		TAGGED_PROPVAL propval;
@@ -2548,6 +2544,9 @@ static BOOL set_xns_props_atx(instance_node *pinstance,
 			return FALSE;
 	}
 	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return false;
 }
 
 BOOL exmdb_server::set_instance_properties(const char *dir,
@@ -2661,7 +2660,7 @@ BOOL exmdb_server::remove_instance_properties(const char *dir,
 	auto pinstance = dbase->get_instance_c(instance_id);
 	if (pinstance == nullptr)
 		return FALSE;
-	pproblems->count = 0;
+	pproblems->clear();
 	auto ret = pinstance->type == instance_type::message ?
 	           rip_message(static_cast<MESSAGE_CONTENT *>(pinstance->pcontent), pproptags) :
 	           rip_attachment(static_cast<ATTACHMENT_CONTENT *>(pinstance->pcontent), pproptags);

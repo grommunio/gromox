@@ -3140,7 +3140,7 @@ BOOL cu_set_property(mapi_object_type table_type, uint64_t id, cpid_t cpid,
 }
 
 BOOL cu_set_properties(mapi_object_type table_type, uint64_t id, cpid_t cpid,
-    sqlite3 *psqlite, const TPROPVAL_ARRAY *ppropvals, PROBLEM_ARRAY *pproblems)
+    sqlite3 *psqlite, const TPROPVAL_ARRAY *ppropvals, PROBLEM_ARRAY *pproblems) try
 {
 	int s_result;
 	char *pstring;
@@ -3150,10 +3150,7 @@ BOOL cu_set_properties(mapi_object_type table_type, uint64_t id, cpid_t cpid,
 	STRING_ARRAY *pstrings;
 	STRING_ARRAY tmp_strings;
 	
-	pproblems->count = 0;
-	pproblems->pproblem = cu_alloc<PROPERTY_PROBLEM>(ppropvals->count);
-	if (pproblems->pproblem == nullptr)
-		return FALSE;
+	pproblems->clear();
 	switch (table_type) {
 	case MAPI_STORE:
 		snprintf(sql_string, std::size(sql_string), "REPLACE INTO store_properties VALUES (?, ?)");
@@ -3637,6 +3634,9 @@ BOOL cu_set_properties(mapi_object_type table_type, uint64_t id, cpid_t cpid,
 			pproblems->emplace_back(i, ppropvals->ppropval[i].proptag, ecError);
 	}
 	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return false;
 }
 
 bool cu_remove_properties(mapi_object_type table_type, uint64_t id,

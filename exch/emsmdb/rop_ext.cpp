@@ -142,9 +142,9 @@ static pack_result rop_ext_push(EXT_PUSH &x, const PROPERTY_PROBLEM &r)
 
 static pack_result rop_ext_push(EXT_PUSH &x, const PROBLEM_ARRAY &r)
 {
-	TRY(x.p_uint16(r.count));
-	for (size_t i = 0; i < r.count; ++i)
-		TRY(rop_ext_push(x, r.pproblem[i]));
+	TRY(x.p_uint16(r.size()));
+	for (const auto &prob : r)
+		TRY(rop_ext_push(x, prob));
 	return pack_result::ok;
 }
 
