@@ -660,7 +660,7 @@ void additional_clients()
 }
 
 /* Discovery happens on first use and is retried after the throttle window. */
-void lazy_discovery()
+static void lazy_discovery()
 {
 	auto cfg = configuration(true);
 	bool reachable = false;
