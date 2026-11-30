@@ -9,6 +9,7 @@ temp.mk
 
 .deps/
 .libs/
+__pycache__/
 .dirstamp
 *.la
 *.ldd
@@ -81,16 +82,24 @@ Makefile.in
 /tests/ewsrules
 /tests/gssauth
 /tests/gxl-383
+/tests/http_auth
+/tests/imap_auth
 /tests/imapargs
 /tests/jsontest
 /tests/lzxpress
 /tests/mdigest
+/tests/oidc
+/tests/oidc_bridge
+/tests/oidc_https
+/tests/oidc_provision
 /tests/oxcmail_ie
 /tests/ucvttest
 /tests/udb
 /tests/utf8filter
 /tests/utiltest
 /tests/vcard
+/tests/xoauth2
+/tests/zcore_oidc
 /tests/zendfake
 /tests/*.log
 /tests/*.trs

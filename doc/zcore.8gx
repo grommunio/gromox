@@ -39,6 +39,19 @@ In gromox-zcore, this is treated as an alias for zcore_fd_limit.
 \fBoutgoing_smtp_url\fP
 See gromox.cfg(5):outgoing_smtp_url.
 .TP
+\fBzcore_auth_oidc\fP
+Enable OpenID Connect (OIDC) access token login for Exchange ActiveSync (EAS)
+through \fBmapi_logon_oidc\fP. Requires oidc_issuer and oidc_audiences. The
+verifier module is always loaded and stays idle while no oidc_* directive is set.
+Startup fails if the verifier cannot be configured. This checks account status
+and ActiveSync permission before creating a session. Password login and the
+separate static token web single sign-on (SSO) service retain their existing
+behavior.
+The audience of the EAS client, for example \fIgromox-eas\fP, has to be listed
+in oidc_audiences. Changes to this switch or the OIDC settings require a process restart.
+.br
+Default: \fIfalse\fP
+.TP
 \fBzcore_fd_limit\fP
 Request that the file descriptor table be at least this large. The magic value
 0 indicates that the system default hard limit (rlim_max, cf. setrlimit(2))

@@ -5,3 +5,4 @@
 
 extern authmgr_login_t system_services_auth_login;
 extern authmgr_login_t2 system_services_auth_login_token;
+extern authmgr_login_t2 system_services_auth_login_oidc;

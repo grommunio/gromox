@@ -391,6 +391,19 @@ static pack_result zrpc_push(EXT_PUSH &x, const zcresp_logon_token &d)
 	return x.p_guid(d.hsession);
 }
 
+static pack_result zrpc_pull(EXT_PULL &x, zcreq_logon_oidc &d)
+{
+	QRF(x.g_str(&d.token));
+	QRF(x.g_str(&d.username));
+	return x.g_str(&d.rhost);
+}
+
+static pack_result zrpc_push(EXT_PUSH &x, const zcresp_logon_oidc &d)
+{
+	QRF(x.p_guid(d.hsession));
+	return x.p_str(d.authenticated_user);
+}
+
 static pack_result zrpc_pull(EXT_PULL &x, zcreq_logon &d)
 {
 	uint8_t tmp_byte;

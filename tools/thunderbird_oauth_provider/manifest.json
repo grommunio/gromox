@@ -1,0 +1,28 @@
+{
+  "manifest_version": 2,
+  "name": "Example Gromox IMAP and EWS OAuth provider",
+  "description": "Example only: replace the provider, client and mail hostnames before deployment.",
+  "version": "1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "gromox-mail-oauth@example.com",
+      "strict_min_version": "155.0"
+    }
+  },
+  "oauth_provider": {
+    "issuer": "gromox-mail-example",
+    "issuerIdentifier": "https://mail.example.com/auth/realms/grommunio",
+    "clientId": "gromox-thunderbird",
+    "clientSecret": "",
+    "authorizationEndpoint": "https://mail.example.com/auth/realms/grommunio/protocol/openid-connect/auth",
+    "tokenEndpoint": "https://mail.example.com/auth/realms/grommunio/protocol/openid-connect/token",
+    "redirectionEndpoint": "https://localhost",
+    "usePKCE": true,
+    "useExternalBrowser": false,
+    "hostnames": [
+      "mail.example.com",
+      "autodiscover.example.com"
+    ],
+    "scopes": "openid profile email gromox_imap gromox_mapi offline_access"
+  }
+}

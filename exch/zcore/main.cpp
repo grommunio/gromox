@@ -53,6 +53,8 @@ using namespace gromox;
 
 decltype(system_services_auth_login) system_services_auth_login;
 decltype(system_services_auth_login_token) system_services_auth_login_token;
+decltype(system_services_auth_login_oidc) system_services_auth_login_oidc;
+static bool g_oidc_enabled;
 
 gromox::atomic_bool g_main_notify_stop;
 std::shared_ptr<config_file> g_config_file;
@@ -74,6 +76,7 @@ static constexpr generic_module g_dfl_svc_plugins[] = {
 	{"libgxs_mysql_adaptor.so", SVC_mysql_adaptor},
 	{"libgxs_ruleproc.so", SVC_ruleproc},
 	{"libgromox_auth.so/mgr", SVC_authmgr},
+	{"libgromox_auth.so/oidc", SVC_oidc_adaptor},
 };
 
 static constexpr cfg_directive zcore_gxcfg_dflt[] = {
@@ -81,6 +84,7 @@ static constexpr cfg_directive zcore_gxcfg_dflt[] = {
 	{"daemons_fd_limit", "zcore_fd_limit", CFG_ALIAS},
 	{"malloc_trim_interval", "30min", CFG_TIME, "0"},
 	{"outgoing_smtp_url", "sendmail://localhost"},
+	{"zcore_auth_oidc", "false", CFG_BOOL},
 	{"zcore_fd_limit", "0", CFG_SIZE},
 	CFG_TABLE_END,
 };
@@ -156,6 +160,8 @@ static int system_services_run()
 } while (false)
 	E(system_services_auth_login, "auth_login_gen");
 	E(system_services_auth_login_token, "auth_login_token");
+	if (g_oidc_enabled)
+		E(system_services_auth_login_oidc, "auth_login_oidc");
 	return 0;
 #undef E
 }
@@ -268,7 +274,13 @@ int main(int argc, char **argv)
 
 	gx_set_umask();
 	filedes_limit_bump(gxconfig->get_ll("zcore_fd_limit"));
+	g_oidc_enabled = gxconfig->get_ll("zcore_auth_oidc");
 	service_init({g_config_file, g_dfl_svc_plugins, threads_num});
+	auto cl_0 = HX::make_scope_exit(service_stop);
+	if (service_run_early() != 0) {
+		mlog(LV_ERR, "system: failed to initialize services before worker startup");
+		return EXIT_FAILURE;
+	}
 	
 	unsigned int table_size = pconfig->get_ll("address_table_size");
 	mlog(LV_INFO, "system: address table size is %d", table_size);
@@ -326,7 +338,6 @@ int main(int argc, char **argv)
 	if (iconv_validate() != EXIT_SUCCESS)
 		return EXIT_FAILURE;
 	textmaps_init();
-	auto cl_0 = HX::make_scope_exit(service_stop);
 	if (0 != service_run()) {
 		mlog(LV_ERR, "system: failed to start services");
 		return EXIT_FAILURE;

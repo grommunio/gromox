@@ -36,6 +36,11 @@ struct zcreq_logon_token final : public zcreq {
 	char *token = nullptr, *rhost = nullptr;
 };
 
+struct zcreq_logon_oidc final : public zcreq {
+	using view_t = zcreq_logon_oidc;
+	char *token = nullptr, *username = nullptr, *rhost = nullptr;
+};
+
 struct zcreq_logon final : public zcreq {
 	using view_t = zcreq_logon;
 	char *username = nullptr, *password = nullptr, *rhost = nullptr;
@@ -719,6 +724,12 @@ struct zcresp_logon final : public zcresp {
 struct zcresp_logon_token final : public zcresp {
 	using view_t = zcresp_logon_token;
 	GUID hsession{};
+};
+
+struct zcresp_logon_oidc final : public zcresp {
+	using view_t = zcresp_logon_oidc;
+	GUID hsession{};
+	std::string authenticated_user;
 };
 
 struct zcresp_uinfo final : public zcresp {

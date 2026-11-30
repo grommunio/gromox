@@ -68,5 +68,12 @@ PAM service stack, or it will lead to infinite recursion.
 Upon receipt of SIGHUP, configuration files are re-read, but only a few select
 directives can be changed this way, as many parts do not implement reload.
 A reload also discards the credential cache of auth_cred_caching.
+.SH OAuth 2.0 / Bearer token authentication
+The auth_login_token service validates static key JSON Web Tokens (JWTs) for
+PHP-MAPI web single sign-on (SSO). HTTP OAuth uses the separate
+auth_login_oidc service provided by \fBoidc_adaptor\fP(4gx). Enabling it does
+not replace the web SSO verifier.
+See \fBgromox-oidc\fP(7gx) for configuration and Outlook compatibility limits.
 .SH See also
-\fBgromox\fP(7), \fBldap_adaptor\fP(4gx), \fBmysql_adaptor\fP(4gx)
+\fBgromox\fP(7), \fBgromox-oidc\fP(7gx), \fBldap_adaptor\fP(4gx),
+\fBmysql_adaptor\fP(4gx), \fBoidc_adaptor\fP(4gx)

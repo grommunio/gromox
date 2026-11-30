@@ -24,6 +24,19 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_logon_token &d)
 	return x.g_guid(&d.hsession);
 }
 
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_logon_oidc &d)
+{
+	TRY(x.p_str(d.token));
+	TRY(x.p_str(d.username));
+	return x.p_str(d.rhost);
+}
+
+static pack_result zrpc_pull(PULL_CTX &x, zcresp_logon_oidc &d)
+{
+	TRY(x.g_guid(&d.hsession));
+	return x.g_str(&d.authenticated_user);
+}
+
 static pack_result zrpc_push(PUSH_CTX &x, const zcreq_logon &d)
 {
 	TRY(x.p_str(d.username));

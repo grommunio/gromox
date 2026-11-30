@@ -14,6 +14,7 @@
 #include <libHX/scope.hpp>
 #include <sys/wait.h>
 #include <gromox/algorithm.hpp>
+#include <gromox/authmgr.hpp>
 #include <gromox/element_data.hpp>
 #include <gromox/mail_func.hpp>
 #include <gromox/mapidefs.h>
@@ -27,6 +28,9 @@
 #include "ext/standard/info.h"
 #include "Zend/zend_exceptions.h"
 #include "Zend/zend_builtin_functions.h"
+#if PHP_VERSION_ID >= 80200
+#	include "Zend/zend_attributes.h"
+#endif
 #include "ext.hpp"
 #if PHP_MAJOR_VERSION >= 8
 #	include "mapi_arginfo.hpp"
@@ -118,6 +122,12 @@ ZEND_BEGIN_ARG_INFO(first_arg_force_ref, 0)
 ZEND_END_ARG_INFO()
 
 ZEND_BEGIN_ARG_INFO(second_arg_force_ref, 0)
+	ZEND_ARG_PASS_INFO(0)
+	ZEND_ARG_PASS_INFO(1)
+ZEND_END_ARG_INFO()
+
+ZEND_BEGIN_ARG_INFO(third_arg_force_ref, 0)
+	ZEND_ARG_PASS_INFO(0)
 	ZEND_ARG_PASS_INFO(0)
 	ZEND_ARG_PASS_INFO(1)
 ZEND_END_ARG_INFO()
@@ -449,6 +459,11 @@ static PHP_MINIT_FUNCTION(mapi)
 	ZEND_INIT_MODULE_GLOBALS(mapi, php_mapi_init_globals, NULL);
 
 	REGISTER_INI_ENTRIES();
+#if PHP_VERSION_ID >= 80200
+	auto oidc = static_cast<zend_function *>(zend_hash_str_find_ptr(CG(function_table), ZEND_STRL("mapi_logon_oidc")));
+	if (oidc != nullptr)
+		zend_add_parameter_attribute(oidc, 0, ZSTR_KNOWN(ZEND_STR_SENSITIVEPARAMETER), 0);
+#endif
 
 	return SUCCESS;
 }
@@ -853,6 +868,62 @@ static ZEND_FUNCTION(mapi_logon_token)
 	rsrc->type = zs_objtype::session;
 	rsrc->hobject = 0;
 	RETVAL_RG(rsrc, le_mapi_session);
+	MAPI_G(hr) = ecSuccess;
+}
+
+static void php_clear_ref_string(zval *zv)
+{
+	if (zv != nullptr)
+		ZEND_TRY_ASSIGN_REF_STRINGL(zv, "", 0);
+}
+
+static ZEND_FUNCTION(mapi_logon_oidc)
+{
+	ZCL_MEMORY;
+	char *token = nullptr, *username = nullptr;
+	size_t token_len = 0, username_len = 0;
+	zval *authenticated_user = nullptr;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "ss|z", &token, &token_len,
+	    &username, &username_len, &authenticated_user) == FAILURE)
+		pthrow(ecInvalidParam);
+	if (token_len == 0 || token_len > oidc_token_max || username_len >= UADDR_SIZE ||
+	    memchr(token, '\0', token_len) != nullptr || memchr(username, '\0', username_len) != nullptr) {
+		php_clear_ref_string(authenticated_user);
+		pthrow(ecInvalidParam);
+	}
+	zstrplus str_server(zend_string_init(ZEND_STRL("_SERVER"), 0));
+	if (PG(auto_globals_jit))
+		zend_is_auto_global(str_server.get());
+	auto server_vars = zend_hash_find(&EG(symbol_table), str_server.get());
+	const char *rhost = "";
+	if (server_vars != nullptr && Z_TYPE_P(server_vars) == IS_ARRAY) {
+		auto value = zend_hash_str_find(Z_ARRVAL_P(server_vars), ZEND_STRL("REMOTE_ADDR"));
+		if (value != nullptr && Z_TYPE_P(value) == IS_STRING)
+			rhost = Z_STRVAL_P(value);
+	}
+	auto resource = st_malloc<MAPI_RESOURCE>();
+	if (resource == nullptr) {
+		php_clear_ref_string(authenticated_user);
+		pthrow(ecMAPIOOM);
+	}
+	std::string canonical;
+	ec_error_t result;
+	try {
+		result = zclient_logon_oidc(token, username, rhost, &resource->hsession, &canonical);
+	} catch (const std::bad_alloc &) {
+		result = ecMAPIOOM;
+	}
+	if (result != ecSuccess) {
+		efree(resource);
+		php_clear_ref_string(authenticated_user);
+		pthrow(result);
+	}
+	/* Assign after the RPC: the output variable may alias an input argument. */
+	if (authenticated_user != nullptr)
+		ZEND_TRY_ASSIGN_REF_STRINGL(authenticated_user, canonical.data(), canonical.size());
+	resource->type = zs_objtype::session;
+	resource->hobject = 0;
+	RETVAL_RG(resource, le_mapi_session);
 	MAPI_G(hr) = ecSuccess;
 }
 
@@ -4253,6 +4324,7 @@ static zend_function_entry mapi_functions[] = {
 	F(mapi_createoneoff)
 	F(mapi_parseoneoff)
 	F(mapi_logon_token)
+	F7(mapi_logon_oidc, third_arg_force_ref)
 	F(mapi_logon_zarafa)
 	F(mapi_logon_ex)
 	F(mapi_logon_np)

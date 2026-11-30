@@ -31,6 +31,7 @@
 #include <gromox/textmaps.hpp>
 #include <gromox/threads_pool.hpp>
 #include <gromox/util.hpp>
+#include "auth_policy.hpp"
 #include "hpm_processor.hpp"
 #include "http_parser.hpp"
 #include "cache.hpp"
@@ -39,11 +40,12 @@
 #include "pdu_processor.hpp"
 #include "resource.hpp"
 #include "system_services.hpp"
+#include "../oidc_bridge.hpp"
 
 using namespace gromox;
 
 gromox::atomic_bool g_httpmain_stop;
-std::shared_ptr<config_file> g_config_file;
+std::shared_ptr<config_file> g_config_file, g_gxconfig;
 static const char *opt_config_file;
 static gromox::atomic_bool g_hup_signalled, g_usr_signalled;
 
@@ -54,6 +56,7 @@ static constexpr HXoption g_options_table[] = {
 };
 
 static constexpr generic_module g_dfl_hpm_plugins[] = {
+	{"builtin/oidc", HPM_oidc},
 	{"libgromox_ews.so", HPM_ews},
 	{"libgromox_mh_emsmdb.so", HPM_mh_emsmdb},
 	{"libgromox_mh_nsp.so", HPM_mh_nsp},
@@ -68,6 +71,7 @@ static constexpr generic_module g_dfl_proc_plugins[] = {
 static constexpr generic_module g_dfl_svc_plugins[] = {
 	{"libgxs_mysql_adaptor.so", SVC_mysql_adaptor},
 	{"libgromox_auth.so/mgr", SVC_authmgr},
+	{"libgromox_auth.so/oidc", SVC_oidc_adaptor},
 	{"libgromox_authz.so/dnsbl", SVC_dnsbl_filter},
 	{"libgromox_authz.so/user", SVC_user_filter},
 	{"libgxs_exmdb_provider.so", SVC_exmdb_provider},
@@ -77,11 +81,15 @@ static void term_handler(int signo);
 
 static constexpr cfg_directive gromox_cfg_defaults[] = {
 	{"daemons_fd_limit", "http_fd_limit", CFG_ALIAS},
+	{"http_auth_outlook", "legacy"},
 	{"http_basic_auth_cred_caching", "1min", CFG_TIME_NS},
 	{"http_fd_limit", "0", CFG_SIZE},
 	{"http_remote_host_hdr", ""},
 	{"istore_standalone", "0"},
 	{"malloc_trim_interval", "10min", CFG_TIME},
+	{"oauth2_authorization_uri", "auto"},
+	{"oauth2_client_id", "00000002-0000-0ff1-ce00-000000000000"},
+	{"oauth2_trusted_issuers", ""},
 	CFG_TABLE_END,
 };
 
@@ -189,6 +197,12 @@ int main(int argc, char **argv)
 		mlog(LV_ERR, "%s: %s", opt_config_file, strerror(errno));
 	if (g_config_file == nullptr || gxconfig == nullptr)
 		return EXIT_FAILURE; /* e.g. permission error */
+	g_gxconfig = gxconfig;
+	if (!http_auth_config_valid(*gxconfig)) {
+		mlog(LV_ERR, "Invalid http_auth_outlook mode or OAuth challenge configuration");
+		return EXIT_FAILURE;
+	}
+	const bool use_oidc = strcmp(gxconfig->get_value("http_auth_outlook"), "legacy") != 0;
 	if (!http_reload_config(gxconfig, g_config_file))
 		return EXIT_FAILURE;
 	setup_utf8_locale();
@@ -341,6 +355,11 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 
+	if (use_oidc && system_services_auth_login_oidc == nullptr) {
+		mlog(LV_ERR, "http_auth_outlook requires a configured OIDC verifier (oidc_issuer, oidc_audiences)");
+		return EXIT_FAILURE;
+	}
+
 	pdu_processor_init(context_num, netbios_name,
 		dns_name, dns_domain, TRUE, max_request_mem,
 		g_dfl_proc_plugins);
@@ -354,6 +373,11 @@ int main(int argc, char **argv)
 	auto cleanup_14 = HX::make_scope_exit(hpm_processor_stop);
 	if (0 != hpm_processor_run()) {
 		mlog(LV_ERR, "system: could not start HPM processor");
+		return EXIT_FAILURE;
+	}
+	if (use_oidc && strcmp(gxconfig->get_value("oauth2_authorization_uri"), "auto") == 0 &&
+	    !oidc_bridge_enabled()) {
+		mlog(LV_ERR, "oauth2_authorization_uri=auto requires a valid oidc_bridge.json");
 		return EXIT_FAILURE;
 	}
 

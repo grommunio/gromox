@@ -16,6 +16,8 @@ function mapi_logon_ex(string $username, string $password, int $flags) {}
 function mapi_logon_np(string $username, int $flags) {}
 /** @return resource|bool */
 function mapi_logon_token(string $token) {}
+/** @return resource|bool */
+function mapi_logon_oidc(#[\SensitiveParameter] string $token, string $username, ?string &$authenticated_user = null) {}
 /**
  * @param resource $session
  * @return resource|bool

@@ -45,6 +45,7 @@
 #include "exmdb_client.hpp"
 #include "ics_state.hpp"
 #include "object_tree.hpp"
+#include "oidc_auth.hpp"
 #include "objects.hpp"
 #include "rpc_ext.hpp"
 #include "rpc_parser.hpp"
@@ -673,6 +674,26 @@ ec_error_t zs_logon_token(const char *token, const char *rhost, GUID *phsession)
 		return ecLoginFailure;
 	}
 	return zs_logon_phase2(std::move(mres), phsession);
+}
+
+ec_error_t zs_logon_oidc(const char *token, const char *username,
+    const char *rhost, GUID *phsession, std::string *authenticated_user) try
+{
+	*phsession = {};
+	authenticated_user->clear();
+	sql_meta_result mres;
+	if (!zcore_oidc_authenticate(system_services_auth_login_oidc, token, username, mres)) {
+		mlog(LV_WARN, "rhost=[%s] user=%s zs_logon_oidc rejected: %s",
+			znul(rhost), znul(username), mres.errstr.c_str());
+		return ecLoginFailure;
+	}
+	auto canonical_user = mres.username;
+	auto result = zs_logon_phase2(std::move(mres), phsession);
+	if (result == ecSuccess)
+		*authenticated_user = std::move(canonical_user);
+	return result;
+} catch (const std::bad_alloc &) {
+	return ecServerOOM;
 }
 
 ec_error_t zs_checksession(GUID hsession)

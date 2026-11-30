@@ -1,0 +1,14 @@
+{
+  "authority": "auto",
+  "keycloak_issuer": "https://mail.example.com/auth/realms/grommunio",
+  "public_hosts": ["mail.example.com", "autodiscover.example.com"],
+  "keycloak_scopes": ["gromox_mapi"],
+  "allow_native_broker_code": true,
+  "allow_unbound_broker_tokens": true,
+  "redirect_uris": [
+    "ms-appx-web://Microsoft.AAD.BrokerPlugin/d3590ed6-52b3-4102-aeff-aad2292ab01c",
+    "msauth.com.microsoft.Outlook://auth",
+    "urn:ietf:wg:oauth:2.0:oob"
+  ],
+  "thunderbird_client_id": "gromox-thunderbird"
+}

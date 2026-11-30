@@ -47,6 +47,7 @@ E(judge_addr)
 E(judge_user)
 E(ban_user)
 E(auth_login)
+E(auth_login_oidc)
 E(install_event_stub)
 E(broadcast_event)
 E(broadcast_select)
@@ -54,6 +55,7 @@ E(broadcast_unselect)
 #undef E
 
 bool g_rfc9051_enable;
+bool g_imap_auth_oidc;
 gromox::atomic_bool g_imap_stop;
 std::shared_ptr<config_file> g_config_file;
 static const char *opt_config_file;
@@ -74,6 +76,7 @@ static constexpr generic_module g_dfl_svc_plugins[] = {
 	{"libgxs_midb_agent.so", SVC_midb_agent},
 	{"libgxs_mysql_adaptor.so", SVC_mysql_adaptor},
 	{"libgromox_auth.so/mgr", SVC_authmgr},
+	{"libgromox_auth.so/oidc", SVC_oidc_adaptor},
 	{"libgromox_authz.so/dnsbl", SVC_dnsbl_filter},
 	{"libgromox_authz.so/user", SVC_user_filter},
 };
@@ -82,6 +85,7 @@ static constexpr cfg_directive gromox_cfg_defaults[] = {
 	{"daemons_fd_limit", "imap_fd_limit", CFG_ALIAS},
 	{"imap_fd_limit", "0", CFG_SIZE},
 	{"imap_accept_haproxy", "0", CFG_SIZE},
+	{"imap_auth_oidc", "false", CFG_BOOL},
 	{"malloc_trim_interval", "10min", CFG_TIME, "0"},
 	CFG_TABLE_END,
 };
@@ -161,6 +165,8 @@ static int system_services_run()
 	E(system_services_judge_user, "user_filter_judge");
 	E(system_services_ban_user, "user_filter_ban");
 	E(system_services_auth_login, "auth_login_gen");
+	if (g_imap_auth_oidc)
+		E(system_services_auth_login_oidc, "auth_login_oidc");
 	E(system_services_install_event_stub, "install_event_stub");
 	E(system_services_broadcast_event, "broadcast_event");
 	E(system_services_broadcast_select, "broadcast_select");
@@ -249,6 +255,9 @@ std::string capability_list(const imap_context *ctx)
 		caps += " LOGINDISABLED";
 	else
 		caps += " AUTH=LOGIN";
+	if (g_imap_auth_oidc && ctx != nullptr &&
+	    ctx->connection.ssl != nullptr && !ctx->is_authed())
+		caps += " AUTH=XOAUTH2 SASL-IR";
 	if (parse_bool(g_config_file->get_value("enable_rfc2971_commands")))
 		caps += " ID";
 	return caps;
@@ -340,6 +349,7 @@ int main(int argc, char **argv)
 		mlog(LV_ERR, "%s: %s", opt_config_file, strerror(errno));
 	if (g_config_file == nullptr || gxconfig == nullptr)
 		return EXIT_FAILURE; /* e.g. permission error */
+	g_imap_auth_oidc = gxconfig->get_ll("imap_auth_oidc");
 	if (!imap_reload_config(gxconfig, g_config_file))
 		return EXIT_FAILURE;
 	setup_utf8_locale();
@@ -448,6 +458,11 @@ int main(int argc, char **argv)
 	gx_set_umask();
 	filedes_limit_bump(gxconfig->get_ll("imap_fd_limit"));
 	service_init({g_config_file, g_dfl_svc_plugins, context_num});
+	auto cleanup_6 = HX::make_scope_exit(service_stop);
+	if (service_run_early() != 0) {
+		mlog(LV_ERR, "system: failed to initialize services before worker startup");
+		return EXIT_FAILURE;
+	}
 	if (switch_user_exec(*g_config_file, argv) != 0)
 		return EXIT_FAILURE;
 	heap_reaper trimmer(gxconfig->get_ll("malloc_trim_interval"));
@@ -456,7 +471,6 @@ int main(int argc, char **argv)
 		printf("[system]: failed to run service\n");
 		return EXIT_FAILURE;
 	}
-	auto cleanup_6 = HX::make_scope_exit(service_stop);
 	
 	if (iconv_validate() != 0)
 		return EXIT_FAILURE;

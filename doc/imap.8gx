@@ -4,6 +4,17 @@
 .SH Name
 imap \(em Gromox IMAP server
 .SH Authentication
+The optional Simple Authentication and Security Layer (SASL) XOAUTH2 mechanism
+accepts access tokens issued by the OpenID
+Connect (OIDC) provider configured in gromox.cfg. Enable it with
+imap_auth_oidc. XOAUTH2 is advertised and accepted only after STARTTLS or on an
+implicit TLS connection. The user field must be the canonical mailbox address
+authenticated by the token or an alias of that mailbox known to mysql_adaptor.
+The comparison ignores case. The exclamation mark impersonation syntax
+is not supported for XOAUTH2.
+Account status and the IMAP privilege are checked in the local user database.
+Password authentication remains available when XOAUTH2 is enabled.
+.PP
 The IMAP server supports impersonation. The username given to the IMAP login
 normally specifies both the mailbox and the user performing the access. To use
 a different identity for authentication, prefix the mailbox name by the user
@@ -42,6 +53,16 @@ custom file:
 .TP
 \fBdaemons_fd_limit\fP
 In gromox-imap, this is treated as an alias for imap_fd_limit.
+.TP
+\fBimap_auth_oidc\fP
+Enable SASL XOAUTH2 and initial responses (SASL-IR) over TLS. Requires oidc_issuer
+and oidc_audiences, see oidc_adaptor(4gx). The verifier module is always
+loaded and stays idle while no oidc_* directive is set. Startup fails if the verifier
+cannot be configured. Changes require a process restart. JSON Web Token (JWT)
+validation uses the configured issuer, audiences and protected username claim
+as described in oidc_adaptor(4gx).
+.br
+Default: \fIfalse\fP
 .TP
 \fBimap_fd_limit\fP
 Request that the file descriptor table be at least this large. The magic value
