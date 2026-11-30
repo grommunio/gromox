@@ -2019,7 +2019,7 @@ static IDB_REF me_peek_idb(const char *path)
 		auto it = g_hash_table.find(path);
 		if (it == g_hash_table.end())
 			return {};
-		auto pidb = &it->second;
+		pidb = &it->second;
 		pidb->reference ++;
 	}
 	/*
