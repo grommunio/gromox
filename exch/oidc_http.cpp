@@ -83,6 +83,7 @@ bool parse_url(const std::string &url, bool issuer)
 std::once_flag curl_once;
 std::atomic<bool> curl_ready{false};
 bool curl_openssl = false;
+int tls_state_index = -1;
 
 struct curl_del {
 	void operator()(CURL *x) const { curl_easy_cleanup(x); }
@@ -94,6 +95,7 @@ struct response_state {
 	oidc_http_response response;
 	size_t headers_size = 0;
 	bool content_length = false, chunked = false, in_body = false;
+	bool tls_close_notify = false;
 };
 
 std::string lower(std::string_view value)
@@ -185,13 +187,39 @@ size_t read_header(char *data, size_t size, size_t count, void *arg) noexcept tr
 	return 0;
 }
 
-CURLcode strict_tls_eof(CURL *, void *ctx, void *)
+void tls_info(const SSL *ssl, int where, int ret)
 {
+	if ((where & SSL_CB_READ_ALERT) != SSL_CB_READ_ALERT || (ret & 0xff) != SSL_AD_CLOSE_NOTIFY)
+		return;
+	auto state = static_cast<response_state *>(SSL_CTX_get_ex_data(SSL_get_SSL_CTX(ssl), tls_state_index));
+	if (state != nullptr)
+		state->tls_close_notify = true;
+}
+
+CURLcode strict_tls_eof(CURL *, void *ctx, void *arg)
+{
+	auto sctx = static_cast<SSL_CTX *>(ctx);
 #ifdef SSL_OP_IGNORE_UNEXPECTED_EOF
 	/* A close-delimited JSON response must end with an authenticated TLS EOF. */
-	SSL_CTX_clear_options(static_cast<SSL_CTX *>(ctx), SSL_OP_IGNORE_UNEXPECTED_EOF);
+	SSL_CTX_clear_options(sctx, SSL_OP_IGNORE_UNEXPECTED_EOF);
 #endif
+	/*
+	 * libcurl's OpenSSL BIO does not report BIO_eof, so OpenSSL turns a
+	 * truncated stream into a plain EOF which libcurl accepts. Record the
+	 * close_notify alert ourselves and check it after the transfer.
+	 */
+	if (SSL_CTX_set_ex_data(sctx, tls_state_index, arg) != 1)
+		return CURLE_SSL_CONNECT_ERROR;
+	SSL_CTX_set_info_callback(sctx, tls_info);
 	return CURLE_OK;
+}
+
+/* Body length is given only by connection close (RFC 9112 §6.3 item 8). */
+bool close_delimited(const response_state &state)
+{
+	auto status = state.response.status;
+	return !state.content_length && !state.chunked &&
+	       status >= 200 && status != 204 && status != 304;
 }
 
 template<typename T> bool setopt(CURL *curl, CURLoption option, T value)
@@ -207,10 +235,11 @@ bool request(const std::string &url, const std::string &ca_file,
 	if (!curl_ready.load(std::memory_order_acquire) || !oidc_https_url(url) ||
 	    (form && form->size() > max_form))
 		return false;
+	/* Outlives the handle: TLS callbacks may still run during curl_easy_cleanup. */
+	response_state state;
 	std::unique_ptr<CURL, curl_del> curl(curl_easy_init());
 	if (!curl)
 		return false;
-	response_state state;
 	if (!setopt(curl.get(), CURLOPT_URL, url.c_str()) ||
 	    !setopt(curl.get(), CURLOPT_WRITEFUNCTION, write_body) || !setopt(curl.get(), CURLOPT_WRITEDATA, &state) ||
 	    !setopt(curl.get(), CURLOPT_HEADERFUNCTION, read_header) || !setopt(curl.get(), CURLOPT_HEADERDATA, &state) ||
@@ -232,7 +261,8 @@ bool request(const std::string &url, const std::string &ca_file,
 #endif
 	if (!ca_file.empty() && !setopt(curl.get(), CURLOPT_CAINFO, ca_file.c_str()))
 		return false;
-	if (curl_openssl && !setopt(curl.get(), CURLOPT_SSL_CTX_FUNCTION, strict_tls_eof))
+	if (curl_openssl && (!setopt(curl.get(), CURLOPT_SSL_CTX_FUNCTION, strict_tls_eof) ||
+	    !setopt(curl.get(), CURLOPT_SSL_CTX_DATA, &state)))
 		return false;
 	std::unique_ptr<curl_slist, curl_del> headers(curl_slist_append(nullptr, "Accept: application/json"));
 	if (!headers)
@@ -250,6 +280,8 @@ bool request(const std::string &url, const std::string &ca_file,
 	if (curl_easy_perform(curl.get()) != CURLE_OK ||
 	    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &state.response.status) != CURLE_OK ||
 	    state.response.status < 200 || state.response.status > 599)
+		return false;
+	if (curl_openssl && close_delimited(state) && !state.tls_close_notify)
 		return false;
 	out = std::move(state.response);
 	return true;
@@ -278,6 +310,11 @@ bool oidc_http_init()
 		if (!version || !(version->features & CURL_VERSION_ASYNCHDNS))
 			return;
 		curl_openssl = version->ssl_version != nullptr && strncmp(version->ssl_version, "OpenSSL/", 8) == 0;
+		if (curl_openssl) {
+			tls_state_index = SSL_CTX_get_ex_new_index(0, nullptr, nullptr, nullptr, nullptr);
+			if (tls_state_index < 0)
+				return;
+		}
 		/* Process lifetime: plugin unload must not tear down another worker's curl. */
 		curl_ready.store(true, std::memory_order_release);
 	});
