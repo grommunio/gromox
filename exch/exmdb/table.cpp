@@ -843,10 +843,8 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 	if (NULL != psorts) {
 		/*
 		 * The propvals of the sort criterion proptags are copied from
-		 * the individual messages to rows in stbl. By way of stbl's
-		 * PRIMARY KEY, rows automatically get sorted as part of
-		 * filling the table. Then we read out the msgids from the rows
-		 * in primary key order.
+		 * the individual messages to rows in stbl. Block 4 reads the
+		 * msgids back in sorted order.
 		 */
 		ptnode->psorts = sortorder_set_dup(psorts);
 		if (ptnode->psorts == nullptr)
@@ -912,13 +910,6 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 		sql_string += ", read_state INTEGER DEFAULT 0, inst_num INTEGER DEFAULT 0)";
 		if (gx_sql_exec(psqlite, sql_string) != SQLITE_OK)
 			return false;
-		for (size_t i = 0; i < tag_count; ++i) {
-			auto tmp_proptag = tmp_proptags[i];
-			sql_string = fmt::format("CREATE INDEX stbl_{} ON stbl (v{:x})",
-			             i, tmp_proptag);
-			if (gx_sql_exec(psqlite, sql_string) != SQLITE_OK)
-				return false;
-		}
 		sql_string = "INSERT INTO stbl VALUES (?";
 		for (size_t i = 0; i < tag_count; ++i)
 			sql_string += ", ?";
@@ -1126,6 +1117,31 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 
 	/* [Block 4] Second pass copying from stbl into the MAPI content table. */
 	if (NULL != psorts) {
+		/*
+		 * stbl is complete. SQLite may refuse to change temp_store
+		 * while a transaction is open.
+		 */
+		if (psort_transact.commit() != SQLITE_OK)
+			return false;
+		/*
+		 * Indexing the filled table costs less than upkeep per row.
+		 * The keys are sorted in memory for it, so that stbl stays
+		 * out of the temp directory.
+		 */
+		if (gx_sql_exec(psqlite, "PRAGMA temp_store=MEMORY") != SQLITE_OK)
+			return false;
+		for (size_t i = 0; i < tag_count; ++i) {
+			sql_string = fmt::format("CREATE INDEX stbl_{} ON stbl (v{:x})",
+			             i, tmp_proptags[i]);
+			if (gx_sql_exec(psqlite, sql_string) != SQLITE_OK)
+				return false;
+		}
+		/*
+		 * The order of rows that tie in a query on stbl is up to the
+		 * sorter, which therefore runs with its usual setup.
+		 */
+		if (gx_sql_exec(psqlite, "PRAGMA temp_store=DEFAULT") != SQLITE_OK)
+			return false;
 		sql_string = fmt::format("INSERT INTO t{} "
 		             "(inst_id, row_type, row_stat, parent_id, depth, "
 		             "count, inst_num, value, extremum, prev_id, unread) VALUES"
@@ -1165,8 +1181,6 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 			if (db.eph_exec(sql_string) != SQLITE_OK)
 				return FALSE;
 		}
-		if (psort_transact.commit() != SQLITE_OK)
-			return false;
 		sqlite3_close_v2(psqlite);
 		psqlite = NULL;
 		/* index the content table */
