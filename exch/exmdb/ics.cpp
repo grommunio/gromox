@@ -392,40 +392,25 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 		return false;
 	} /* section 1 */
 
-	/*
-	 * section #2a: exact-allocate pupdated_mids, pchg_mids
-	 */
+	/* #2: compute pchg_mids, pupdated_mids */
 	{
-	ssize_t count;
-	{
-	auto stm_select_chg = gx_sql_prep(psqlite, "SELECT count(*) FROM changes");
-	if (stm_select_chg == nullptr || stm_select_chg.step() != SQLITE_ROW)
-		return FALSE;
-	count = sqlite3_column_int64(stm_select_chg, 0);
-	stm_select_chg.finalize();
 	pchg_mids->clear();
 	pupdated_mids->clear();
-	} /* section 2a */
-
-	/*
-	 * #2b: compute pchg_mids, pupdated_mids
-	 */
-	{
 	auto stm_select_chg = gx_sql_prep(psqlite, b_ordered ?
 	                      "SELECT message_id FROM changes ORDER BY delivery_time DESC, mod_time DESC" :
 	                      "SELECT message_id FROM changes");
 	if (stm_select_chg == nullptr)
 		return FALSE;
-	for (ssize_t i = 0; i < count; ++i) {
-		if (stm_select_chg.step() != SQLITE_ROW)
-			return FALSE;
+	int ret;
+	while ((ret = stm_select_chg.step()) == SQLITE_ROW) {
 		eid_t eid(1, stm_select_chg.col_uint64(0));
 		pchg_mids->emplace_back(eid);
 		if (pgiven->contains(eid))
 			pupdated_mids->emplace_back(eid);
 	}
-	} /* section 2b */
-	}
+	if (ret != SQLITE_DONE)
+		return false;
+	} /* section 2 */
 
 	/*
 	 * #3: Build nolonger_mids, which is the set of MIDs that the client
@@ -459,65 +444,38 @@ BOOL exmdb_server::get_content_sync(const char *dir,
 
 	/* Query section 4 - pgiven_mids: what the server has */
 	{
-	auto stm_select_exist = gx_sql_prep(psqlite, "SELECT count(*) FROM existence");
-	if (stm_select_exist == nullptr ||
-	    stm_select_exist.step() != SQLITE_ROW)
-		return FALSE;
-	int64_t count = sqlite3_column_int64(stm_select_exist, 0);
-	stm_select_exist.finalize();
 	pgiven_mids->clear();
-	if (count > 0) {
-		auto stm_select_ex = gx_sql_prep(psqlite, "SELECT message_id"
-		                     " FROM existence ORDER BY message_id DESC");
-		if (stm_select_ex == nullptr)
-			return FALSE;
-		int ret;
-		while ((ret = stm_select_ex.step()) == SQLITE_ROW) {
-			uint64_t mid_val = sqlite3_column_int64(stm_select_ex, 0);
-			pgiven_mids->emplace_back(eid_t(1, mid_val));
-		}
-		if (ret != SQLITE_DONE)
-			return false;
+	auto stm_select_ex = gx_sql_prep(psqlite, "SELECT message_id"
+	                     " FROM existence ORDER BY message_id DESC");
+	if (stm_select_ex == nullptr)
+		return FALSE;
+	int ret;
+	while ((ret = stm_select_ex.step()) == SQLITE_ROW) {
+		uint64_t mid_val = sqlite3_column_int64(stm_select_ex, 0);
+		pgiven_mids->emplace_back(eid_t(1, mid_val));
 	}
+	if (ret != SQLITE_DONE)
+		return false;
 	} /* section 4 */
 
 	/* Query section 5 - Determine MIDs for unread and read sets */
+	pread_mids->clear();
+	punread_mids->clear();
 	if (NULL != pread) {
-		auto stm_select_rd = gx_sql_prep(psqlite, "SELECT count(*) FROM reads");
-		if (stm_select_rd == nullptr ||
-		    stm_select_rd.step() != SQLITE_ROW)
+		auto stm_select_rd = gx_sql_prep(psqlite,
+			"SELECT message_id, read_state FROM reads");
+		if (stm_select_rd == nullptr)
 			return FALSE;
-		uint64_t count = sqlite3_column_int64(stm_select_rd, 0);
-		stm_select_rd.finalize();
-		pread_mids->clear();
-		punread_mids->clear();
-		if (count > 0) {
-			stm_select_rd = gx_sql_prep(psqlite,
-					"SELECT message_id, read_state FROM reads");
-			if (stm_select_rd == nullptr)
-				return FALSE;
-			int ret;
-			while ((ret = stm_select_rd.step()) == SQLITE_ROW) {
-				uint64_t mid_val = sqlite3_column_int64(stm_select_rd, 0);
-				if (punread_mids->size() == count ||
-				    pread_mids->size() == count)
-					/*
-					 * This thread is holding the DB. There can't really be a
-					 * discrepance between SELECT COUNT(*) and the subsequent
-					 * SELECT. But check for it anyway to appease static checkers.
-					 */
-					break;
-				if (sqlite3_column_int64(stm_select_rd, 1) == 0)
-					punread_mids->emplace_back(eid_t(1, mid_val));
-				else
-					pread_mids->emplace_back(eid_t(1, mid_val));
-			}
-			if (ret != SQLITE_DONE)
-				return false;
+		int ret;
+		while ((ret = stm_select_rd.step()) == SQLITE_ROW) {
+			eid_t mid(1, stm_select_rd.col_uint64(0));
+			if (sqlite3_column_int64(stm_select_rd, 1) == 0)
+				punread_mids->emplace_back(mid);
+			else
+				pread_mids->emplace_back(mid);
 		}
-	} else {
-		pread_mids->clear();
-		punread_mids->clear();
+		if (ret != SQLITE_DONE)
+			return false;
 	} /* section 5 */
 
 	if (g_exmdb_ics_log_file.empty())
