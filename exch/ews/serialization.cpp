@@ -1481,6 +1481,8 @@ void tMessage::serialize(tinyxml2::XMLElement *xml) const
 	XMLDUMPT(BccRecipients);
 	XMLDUMPT(IsReadReceiptRequested);
 	XMLDUMPT(IsDeliveryReceiptRequested);
+	XMLDUMPT(ConversationIndex);
+	XMLDUMPT(ConversationTopic);
 	XMLDUMPT(From);
 	XMLDUMPT(InternetMessageId);
 	XMLDUMPT(IsRead);
