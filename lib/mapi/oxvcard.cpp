@@ -775,7 +775,7 @@ oxvcard_converter::vcard_to_mapi(const vcard &vcard) try
 				tag = PR_COMPANY_MAIN_PHONE_NUMBER;
 			else if (strcasecmp(pvparam_name, "RADIO") == 0)
 				tag = PR_RADIO_TELEPHONE_NUMBER;
-			else if (strcasecmp(pvparam_name, "TTYTTD") == 0)
+			else if (strcasecmp(pvparam_name, "TTYTDD") == 0)
 				tag = PR_TTYTDD_PHONE_NUMBER;
 			else
 				throw unrecog(line, *pvparam);
@@ -974,7 +974,7 @@ bool oxvcard_converter::mapi_to_vcard(const message_content &msg, vcard &vcard) 
 		{"HOME", "HOME", "VOICE", "WORK", "WORK",
 		"CELL", "PAGER", "CAR", "ISDN", "PREF"};
 	static constexpr const char *ms_tel_types[] =
-		{"ASSISTANT", "CALLBACK", "COMPANY", "RADIO", "TTYTTD"};
+		{"ASSISTANT", "CALLBACK", "COMPANY", "RADIO", "TTYTDD"};
 	static constexpr proptag_t tel_proptags[] =
 		{PR_HOME_TELEPHONE_NUMBER, PR_HOME2_TELEPHONE_NUMBER,
 		PR_OTHER_TELEPHONE_NUMBER, PR_BUSINESS_TELEPHONE_NUMBER,
