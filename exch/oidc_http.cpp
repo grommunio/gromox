@@ -294,8 +294,39 @@ bool oidc_https_url(const std::string &url, bool issuer) try
 	return false;
 }
 
+/*
+ * jsoncpp before 1.9.6 skips comments inside objects and arrays regardless of
+ * allowComments, and older releases do not know allowTrailingCommas at all.
+ * Reject both lexically: outside of strings, RFC 8259 JSON contains no '/'
+ * and no ',' directly followed by '}' or ']'.
+ */
+static bool strict_json_syntax(std::string_view text)
+{
+	bool in_string = false, escape = false, comma = false;
+	for (unsigned char c : text) {
+		if (in_string) {
+			if (escape)
+				escape = false;
+			else if (c == '\\')
+				escape = true;
+			else if (c == '"')
+				in_string = false;
+			continue;
+		}
+		if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+			continue;
+		if (c == '/' || (comma && (c == '}' || c == ']')))
+			return false;
+		comma = c == ',';
+		in_string = c == '"';
+	}
+	return true;
+}
+
 bool oidc_parse_object(std::string_view text, Json::Value &root) try
 {
+	if (!strict_json_syntax(text))
+		return false;
 	Json::CharReaderBuilder builder;
 	builder["collectComments"] = false;
 	builder["allowComments"] = false;
