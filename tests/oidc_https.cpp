@@ -13,6 +13,7 @@
 #include <thread>
 #include <poll.h>
 #include <unistd.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <openssl/pem.h>
 #include <openssl/ssl.h>
@@ -123,12 +124,12 @@ server::server(certificate &c, std::string wire, bool clean,
 	check(listener.get() >= 0, "fixture socket");
 	address addr;
 	if (family == AF_INET) {
-		auto a = reinterpret_cast<sockaddr_in *>(&addr.value);
+		auto a = reinterpret_cast<struct sockaddr_in *>(&addr.value);
 		a->sin_family = family;
 		a->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 		addr.size = sizeof(*a);
 	} else {
-		auto a = reinterpret_cast<sockaddr_in6 *>(&addr.value);
+		auto a = reinterpret_cast<struct sockaddr_in6 *>(&addr.value);
 		a->sin6_family = family;
 		a->sin6_addr = in6addr_loopback;
 		addr.size = sizeof(*a);

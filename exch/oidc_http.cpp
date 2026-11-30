@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string_view>
 #include <arpa/inet.h>
+#include <netinet/in.h>
 #include <json/reader.h>
 #include <libHX/ctype_helper.h>
 #include <libHX/socket.h>
@@ -71,10 +72,10 @@ bool parse_url(const std::string &url, bool issuer)
 		return false;
 	host.resize(strlen(host.c_str()));
 	if (authority.front() == '[') {
-		in6_addr addr;
+		struct in6_addr addr;
 		return inet_pton(AF_INET6, host.c_str(), &addr) == 1;
 	}
-	in_addr addr;
+	struct in_addr addr;
 	return inet_pton(AF_INET, host.c_str(), &addr) == 1 || valid_hostname(host);
 }
 
