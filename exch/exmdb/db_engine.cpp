@@ -367,6 +367,43 @@ BOOL db_engine_unload_db(const char *path)
 	return FALSE;
 }
 
+void db_engine_release(const char *path)
+{
+	{
+		std::lock_guard mhold(g_maint_lock);
+		g_maint_table.erase(path);
+	}
+	g_maint_cv.notify_all();
+}
+
+/*
+ * Requests that only work on files in the store directory, such as
+ * imapfile_write, are not held off. The mode is set once the store is idle.
+ * Set earlier, it would reject the requests that let go of it.
+ */
+bool db_engine_claim(const char *path)
+{
+	for (unsigned int i = 0; i < 20; ++i) {
+		std::unique_lock hhold(g_hash_lock);
+		auto it = g_hash_table.find(path);
+		if (it == g_hash_table.end() ||
+		    dbase_is_purgable(it->second, tp_now() + g_cache_interval)) {
+			{
+				std::lock_guard mhold(g_maint_lock);
+				if (!g_maint_table.try_emplace(path,
+				    db_maint_mode::reject).second)
+					return false;
+			}
+			if (it != g_hash_table.end())
+				g_hash_table.erase(it);
+			return true;
+		}
+		hhold.unlock();
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	}
+	return false;
+}
+
 /**
  * @db:      sqlite handle
  * @last_cn: counter for most recently assigned CN (GCV)

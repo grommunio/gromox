@@ -211,6 +211,7 @@ static BOOL exmdb_parser_dispatch3(const exreq *q0, std::unique_ptr<exresp> &r0)
 	switch (q0->call_id) {
 #include <exmdb_dispatch.cpp>
 	default:
+		/* Unknown calls are already rejected near exmdb_ext_pull_request. */
 		return FALSE;
 	}
 }
@@ -495,6 +496,10 @@ static int rqi_handle_buffer(parser_params &param, std::string_view input_buf,
 
 	std::unique_ptr<exreq> request;
 	auto status = exmdb_ext_pull_request(input_buf, request);
+	/**
+	 * A request with an unknown call ID cannot even be decoded, so status
+	 * will be non-zero already.
+	 */
 	if (status != pack_result::ok)
 		return rqi_terminate(conn, exmdb_response::pull_error);
 	if (request == nullptr)

@@ -267,6 +267,8 @@ extern void deferred_sched_arm(const char *dir, uint64_t mid_val, time_t due);
 extern void deferred_sched_cancel(const char *dir, uint64_t mid_val);
 /* Read a store's deferred_sends table and arm the scheduler for each row. */
 extern void deferred_arm_store(const char *dir);
+/* Drop the queued sends of a store that is being removed. */
+extern void deferred_cancel_store(const char *dir);
 /* Whether any deferred send is queued (keeps a split-mode worker alive). */
 extern bool deferred_pending();
 /* Implemented in message.cpp (it needs that file's static send helpers). */
@@ -277,6 +279,8 @@ extern std::optional<db_conn> db_engine_get_db(const char *dir);
 extern BOOL db_engine_vacuum(const char *path);
 extern BOOL db_engine_cgkreset(const char *dir, uint32_t flags);
 BOOL db_engine_unload_db(const char *path);
+extern bool db_engine_claim(const char *path);
+extern void db_engine_release(const char *path);
 extern bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t, uint64_t folder_id, bool recursive, const RESTRICTION *, std::vector<uint64_t> &&scope_list);
 extern bool db_engine_check_populating(const char *dir, uint64_t folder_id);
 extern void dg_notify(db_conn::NOTIFQ &&);

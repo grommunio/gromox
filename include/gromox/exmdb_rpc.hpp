@@ -1524,6 +1524,8 @@ using exreq_unload_store = exreq;
 using exreq_purge_datafiles = exreq;
 using exreq_create_folder_v1 = exreq_create_folder;
 using exreq_read_delegates = exreq_set_maintenance;
+using exreq_create_store = exreq;
+using exreq_delete_store = exreq;
 using exresp_connect = exresp;
 using exresp_listen_notification = exresp;
 using exresp_remove_folder_properties = exresp;
@@ -1560,6 +1562,8 @@ using exresp_imapfile_delete = exresp;
 using exresp_cgkreset = exresp;
 using exresp_set_maintenance = exresp;
 using exresp_write_delegates = exresp;
+using exresp_create_store = exresp_error;
+using exresp_delete_store = exresp_error;
 
 struct DB_NOTIFY_DATAGRAM {
 	char *dir = nullptr;

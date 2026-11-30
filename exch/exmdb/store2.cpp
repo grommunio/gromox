@@ -10,30 +10,39 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <memory>
+#include <new>
+#include <optional>
 #include <sqlite3.h>
 #include <string>
+#include <string_view>
 #include <unistd.h>
 #include <utility>
 #include <vector>
 #include <fmt/format.h>
 #include <libHX/io.h>
+#include <libHX/scope.hpp>
 #include <libHX/string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <gromox/algorithm.hpp>
+#include <gromox/config_file.hpp>
 #include <gromox/database.h>
+#include <gromox/dbop.h>
 #include <gromox/exmdb_common_util.hpp>
 #include <gromox/exmdb_server.hpp>
 #include <gromox/fileio.h>
-#include <gromox/config_file.hpp>
 #include <gromox/mail_func.hpp>
 #include <gromox/mapi_types.hpp>
 #include <gromox/mapidefs.h>
+#include <gromox/mapierr.hpp>
+#include <gromox/mkstore.hpp>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/tie.hpp>
 #include <gromox/usercvt.hpp>
+#include <gromox/util.hpp>
 #include "db_engine.hpp"
+#include "parser.hpp"
 
 using LLU = unsigned long long;
 using namespace std::string_literals;
@@ -41,11 +50,21 @@ using namespace gromox;
 
 namespace {
 
+struct rm_walk {
+	std::optional<dev_t> dev; /* filesystem of the top directory */
+	std::string path;
+	size_t fails = 0;
+};
+
 struct sql_del {
 	STATIC_IN_CXX23 void operator()(sqlite3 *x) CONST_BEFORE_CXX23 { sqlite3_close_v2(x); }
 };
 
 }
+
+static constexpr char store_trash_suffix[] = "@deleting";
+static constexpr const char *store_parts[] =
+	{"cid", "config", "eml", "exmdb", "ext", "tmp"};
 
 static constexpr cfg_directive oof_defaults[] = {
 	{"allow_external_oof", "0", CFG_BOOL},
@@ -1104,4 +1123,450 @@ BOOL exmdb_server::write_delegates(const char *dir, uint32_t mode,
 		return false;
 	}
 	return TRUE;
+}
+
+static bool store_dir_syntax_ok(std::string_view dir)
+{
+	/* gx_mkbasedir takes 255 bytes and "/eml/R-xx" is appended */
+	if (dir.empty() || dir[0] != '/' || dir.size() > 246)
+		return false;
+	/* midb commands cannot convey these */
+	for (unsigned char c : dir)
+		if (c < 0x21 || c == 0x7f || c == '{')
+			return false;
+	unsigned int ncomp = 0;
+	while (!dir.empty()) {
+		dir.remove_prefix(1);
+		auto comp = dir.substr(0, dir.find('/'));
+		if (comp.empty() || comp == "." || comp == ".." ||
+		    comp.ends_with(store_trash_suffix))
+			return false;
+		dir.remove_prefix(comp.size());
+		++ncomp;
+	}
+	return ncomp >= 2;
+}
+
+static ec_error_t store_fserr(int e)
+{
+	return e == EACCES || e == EPERM || e == EROFS ? STG_E_ACCESSDENIED : ecError;
+}
+
+static bool store_dir_check(const char *dir, sql_dir_info &info,
+    ec_error_t &result)
+{
+	result = ecInvalidParam;
+	if (!store_dir_syntax_ok(dir))
+		return true;
+	auto err = mysql_adaptor_get_dir_info(dir, info);
+	if (err == ENOENT) {
+		result = ecNotFound;
+	} else if (err == ELOOP) {
+		mlog(LV_ERR, "E-2769: %s overlaps another maildir or homedir",
+			dir);
+		result = ecAccessDenied;
+	} else if (err != 0) {
+		mlog(LV_ERR, "E-2770: get_dir_info %s: %s", dir, strerror(err));
+		return false;
+	} else if (info.dir != dir) {
+		/* SQL compares by collation, the filesystem by bytes */
+		result = ecNotFound;
+	} else if (info.is_pvt != exmdb_server::is_private()) {
+		result = ecInvalidParam;
+	} else if (!info.homeserver.empty() && info.homeserver != g_host_id) {
+		mlog(LV_ERR, "E-2771: %s is served by %s, not by %s", dir,
+			info.homeserver.c_str(), g_host_id.c_str());
+		result = ecAccessDenied;
+	} else {
+		result = ecSuccess;
+	}
+	return true;
+}
+
+static std::unique_ptr<DIR, file_deleter>
+store_opendir(int dfd, const char *name)
+{
+	wrapfd fd = openat(dfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+	            O_CLOEXEC);
+	auto d = fd.get() >= 0 ? fdopendir(fd.get()) : nullptr;
+	if (d != nullptr)
+		fd.release();
+	return std::unique_ptr<DIR, file_deleter>(d);
+}
+
+static bool store_only_dirs(int dfd, const char *name)
+{
+	auto dh = store_opendir(dfd, name);
+	if (dh == nullptr)
+		return false;
+	const struct dirent *de;
+	for (errno = 0; (de = readdir(dh.get())) != nullptr; errno = 0) {
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0)
+			continue;
+		if (!store_only_dirs(dirfd(dh.get()), de->d_name))
+			return false;
+	}
+	return errno == 0;
+}
+
+static ec_error_t store_dir_vacant(const char *dir)
+{
+	struct stat sb;
+	if (lstat(dir, &sb) != 0) {
+		if (errno == ENOENT)
+			return ecSuccess;
+		auto se = errno;
+		mlog(LV_ERR, "E-2777: lstat %s: %s", dir, strerror(se));
+		return store_fserr(se);
+	}
+	if (!S_ISDIR(sb.st_mode) || !store_only_dirs(AT_FDCWD, dir))
+		return ecDuplicateName;
+	/* tables.sqlite3 could not be created later */
+	if (access(dir, W_OK | X_OK) != 0 && errno != ENOENT) {
+		auto se = errno;
+		mlog(LV_ERR, "E-2792: access %s: %s", dir, strerror(se));
+		return store_fserr(se);
+	}
+	return ecSuccess;
+}
+
+static ec_error_t store_mkdb(const char *dir, const sql_dir_info &info)
+{
+	auto exmdb_dir = dir + "/exmdb"s;
+	auto dbpath = exmdb_dir + "/exchange.sqlite3";
+	auto ret = gx_mkbasedir(dbpath.c_str(),
+	           FMODE_PRIVATE | S_IXUSR | S_IXGRP);
+	if (ret < 0) {
+		mlog(LV_ERR, "E-2772: mkbasedir %s: %s", dbpath.c_str(),
+			strerror(-ret));
+		return store_fserr(-ret);
+	}
+	gromox::tmpfile tf;
+	auto fd = tf.open_linkable(exmdb_dir.c_str(), O_RDWR | O_EXCL | O_CLOEXEC,
+	          FMODE_PRIVATE);
+	if (fd < 0) {
+		mlog(LV_ERR, "E-2773: open %s: %s", tf.m_path.c_str(), strerror(-fd));
+		return store_fserr(-fd);
+	}
+	sqlite3 *db = nullptr;
+	auto cl_0 = HX::make_scope_exit([&]() { sqlite3_close_v2(db); });
+	ret = sqlite3_open_v2(tf.m_path.c_str(), &db,
+	      SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, nullptr);
+	if (ret != SQLITE_OK) {
+		mlog(LV_ERR, "E-2774: sqlite3_open %s: %s",
+			tf.m_path.c_str(), sqlite3_errstr(ret));
+		return ecError;
+	}
+	/* No journal file that could be left behind */
+	if (gx_sql_exec(db, "PRAGMA journal_mode=MEMORY") != SQLITE_OK)
+		return ecError;
+	{
+		auto xact = gx_sql_begin(db, txn_mode::write);
+		if (!xact)
+			return ecError;
+		auto kind = info.is_pvt ? sqlite_kind::pvt : sqlite_kind::pub;
+		ret = dbop_sqlite_create(db, kind, 0);
+		if (ret == 0 && info.is_pvt)
+			ret = mkstore_private(db, info.id, info.lang.c_str(),
+			      get_data_path(), 0);
+		else if (ret == 0)
+			ret = mkstore_public(db, info.id, get_data_path(), 0);
+		if (ret != 0 || xact.commit() != SQLITE_OK)
+			return ecError;
+	}
+	sqlite3_close_v2(db);
+	db = nullptr;
+	auto err = tf.link_to_noreplace(dbpath.c_str());
+	if (err == EEXIST)
+		return ecDuplicateName;
+	if (err != 0) {
+		mlog(LV_ERR, "E-2776: link %s %s: %s", tf.m_path.c_str(),
+			dbpath.c_str(), strerror(err));
+		return ecError;
+	}
+	return ecSuccess;
+}
+
+/**
+ * The create_store call makes the mailbox directory and exmdb/exchange.sqlite3
+ * for a user or domain, like gromox-mkprivate(8) and gromox-mkpublic(8) do.
+ * The directory has to be the maildir or homedir of exactly one user or domain
+ * in the SQL database. This server must be the home server of that entry, and
+ * the directory must not lie above or below the directory of another entry.
+ * The service needs write permission on the directory above the mailbox
+ * directory.
+ *
+ * Results other than ecSuccess:
+ * - ecDuplicateName: There is something at the place of the mailbox directory.
+ * - ecBusy: The store is in use or in maintenance mode.
+ * - STG_E_ACCESSDENIED: The service lacks filesystem permissions.
+ * - ecAccessDenied: The directory overlaps with that of another user or domain
+ *   or is served by another host. create_store: the object has no mailbox.
+ * - ecInvalidParam: The directory name is malformed or of the wrong store type
+ *   for the connection.
+ * - ecNotFound: No user or domain has that directory.
+ * - ecError: Anything else. The log of the service has the reason.
+ */
+BOOL exmdb_server::create_store(const char *dir, ec_error_t *e_result) try
+{
+	sql_dir_info info;
+	if (!store_dir_check(dir, info, *e_result))
+		return false;
+	if (*e_result != ecSuccess)
+		return TRUE;
+	if (info.is_pvt && info.dtypx != DT_MAILUSER &&
+	    info.dtypx != DT_ROOM && info.dtypx != DT_EQUIPMENT) {
+		mlog(LV_ERR, "E-2791: %s: display type %xh has no mailbox",
+			dir, static_cast<unsigned int>(info.dtypx));
+		*e_result = ecAccessDenied;
+		return TRUE;
+	}
+	/* Claiming would unload a store that is there. */
+	*e_result = store_dir_vacant(dir);
+	if (*e_result != ecSuccess)
+		return TRUE;
+	if (!db_engine_claim(dir)) {
+		*e_result = ecBusy;
+		return TRUE;
+	}
+	auto cl_0 = HX::make_scope_exit([&]() { db_engine_release(dir); });
+	/* Someone else may have held the claim in between. */
+	*e_result = store_dir_vacant(dir);
+	if (*e_result != ecSuccess)
+		return TRUE;
+	*e_result = store_mkdb(dir, info);
+	if (*e_result != ecSuccess)
+		return TRUE;
+	mlog(LV_NOTICE, "I-2778: created store %s", dir);
+	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return false;
+}
+
+static bool store_owner_deleted(const sql_dir_info &info)
+{
+	if (!info.is_pvt)
+		/* domains.domain_status has the AF_DOMAIN bits unshifted */
+		return info.status == AF_DOMAIN_DELETED >> 4;
+	return (info.status & AF_USER__MASK) == AF_USER_DELETED ||
+	       (info.status & AF_DOMAIN__MASK) == AF_DOMAIN_DELETED;
+}
+
+/* Mailboxes lie one or two levels below a domain or host directory. */
+static std::string store_find_nested(int dfd, const char *name)
+{
+	static constexpr char db[] = "/exmdb/exchange.sqlite3";
+	struct stat sb;
+	std::string sub = name;
+	if (fstatat(dfd, (sub + db).c_str(), &sb, 0) == 0)
+		return sub;
+	auto dh = store_opendir(dfd, name);
+	if (dh == nullptr)
+		return {};
+	const struct dirent *de;
+	while ((de = readdir(dh.get())) != nullptr) {
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0)
+			continue;
+		sub = name + "/"s + de->d_name;
+		if (fstatat(dfd, (sub + db).c_str(), &sb, 0) == 0)
+			return sub;
+	}
+	return {};
+}
+
+static ec_error_t store_dir_removable(const char *dir)
+{
+	struct stat sb;
+	if (lstat(dir, &sb) != 0) {
+		if (errno == ENOENT)
+			return ecSuccess;
+		auto se = errno;
+		mlog(LV_ERR, "E-2779: lstat %s: %s", dir, strerror(se));
+		return store_fserr(se);
+	}
+	if (!S_ISDIR(sb.st_mode)) {
+		mlog(LV_ERR, "E-2780: %s is not a directory", dir);
+		return ecInvalidParam;
+	}
+	auto dh = store_opendir(AT_FDCWD, dir);
+	if (dh == nullptr) {
+		if (errno == ENOENT)
+			return ecSuccess;
+		auto se = errno;
+		mlog(LV_ERR, "E-2781: open %s: %s", dir, strerror(se));
+		return store_fserr(se);
+	}
+	const struct dirent *de;
+	for (errno = 0; (de = readdir(dh.get())) != nullptr; errno = 0) {
+		std::string_view name = de->d_name;
+		bool part = std::find(std::begin(store_parts), std::end(store_parts),
+		            name) != std::end(store_parts);
+		if (name == "." || name == ".." || part ||
+		    fstatat(dirfd(dh.get()), de->d_name, &sb, AT_SYMLINK_NOFOLLOW) != 0 ||
+		    !S_ISDIR(sb.st_mode))
+			continue;
+		auto nested = store_find_nested(dirfd(dh.get()), de->d_name);
+		if (nested.empty())
+			continue;
+		mlog(LV_ERR, "E-2782: %s/%s is another mailbox",
+			dir, nested.c_str());
+		return ecInvalidParam;
+	}
+	if (errno != 0) {
+		auto se = errno;
+		mlog(LV_ERR, "E-2783: read %s: %s", dir, strerror(se));
+		return store_fserr(se);
+	}
+	return ecSuccess;
+}
+
+static void store_rm_fail(rm_walk &w, const char *op, const char *why)
+{
+	++w.fails;
+	mlog(LV_ERR, "E-2784: %s %s: %s", op, w.path.c_str(), why);
+}
+
+/* Never follows symbolic links, never leaves the first filesystem. */
+static void store_rm_entry(rm_walk &w, int dfd, const char *name)
+{
+	struct stat sb;
+	if (fstatat(dfd, name, &sb, AT_SYMLINK_NOFOLLOW) != 0) {
+		if (errno != ENOENT)
+			store_rm_fail(w, "stat", strerror(errno));
+		return;
+	}
+	if (!S_ISDIR(sb.st_mode)) {
+		if (unlinkat(dfd, name, 0) != 0 && errno != ENOENT)
+			store_rm_fail(w, "unlink", strerror(errno));
+		return;
+	}
+	if (!w.dev) {
+		w.dev = sb.st_dev;
+	} else if (sb.st_dev != *w.dev) {
+		store_rm_fail(w, "rmdir", "is on another filesystem");
+		return;
+	}
+	auto dh = store_opendir(dfd, name);
+	if (dh == nullptr) {
+		store_rm_fail(w, "open", strerror(errno));
+		return;
+	}
+	auto fails = w.fails;
+	auto plen = w.path.size();
+	const struct dirent *de;
+	for (errno = 0; (de = readdir(dh.get())) != nullptr; errno = 0) {
+		if (strcmp(de->d_name, ".") == 0 ||
+		    strcmp(de->d_name, "..") == 0)
+			continue;
+		w.path += '/';
+		w.path += de->d_name;
+		store_rm_entry(w, dirfd(dh.get()), de->d_name);
+		w.path.resize(plen);
+	}
+	if (errno != 0)
+		store_rm_fail(w, "read", strerror(errno));
+	if (w.fails == fails && unlinkat(dfd, name, AT_REMOVEDIR) != 0 &&
+	    errno != ENOENT)
+		store_rm_fail(w, "rmdir", strerror(errno));
+}
+
+static bool store_rmtree(const std::string &path)
+{
+	rm_walk w;
+	w.path = path;
+	store_rm_entry(w, AT_FDCWD, path.c_str());
+	return w.fails == 0;
+}
+
+static bool store_rm_eph(const char *dir)
+{
+	if (exmdb_eph_prefix.empty())
+		return true;
+	bool ok = true;
+	auto leaf = exmdb_eph_prefix + "/" + dir;
+	for (const auto file : {"/tables.sqlite3", "/tablestate.sqlite3"}) {
+		for (const auto suffix : {"", "-journal", "-shm", "-wal"}) {
+			auto path = leaf + file + suffix;
+			if (unlink(path.c_str()) == 0 || errno == ENOENT)
+				continue;
+			mlog(LV_ERR, "E-2786: unlink %s: %s", path.c_str(), strerror(errno));
+			ok = false;
+		}
+	}
+	if (rmdir(leaf.c_str()) != 0 && errno != ENOENT) {
+		mlog(LV_ERR, "E-2787: rmdir %s: %s", leaf.c_str(), strerror(errno));
+		ok = false;
+	}
+	return ok;
+}
+
+/**
+ * The delete_store call removes the mailbox directory of a user or domain that
+ * is marked as deleted. The directory is renamed to <dir>@deleting and then
+ * removed with its content. Symbolic links are removed and not followed. What
+ * cannot be removed stays in <dir>@deleting, and another call tries again.
+ *
+ * - ecAccessDenied: delete_store: the user or domain is not marked as deleted.
+ * - ecInvalidParam: delete_store: it is not a directory or holds other mailboxes.
+ * - ecWarnWithErrors: The store was removed, but something is left in
+ *   dir@deleting.
+ */
+BOOL exmdb_server::delete_store(const char *dir, ec_error_t *e_result) try
+{
+	sql_dir_info info;
+	if (!store_dir_check(dir, info, *e_result))
+		return false;
+	if (*e_result != ecSuccess)
+		return TRUE;
+	if (!store_owner_deleted(info)) {
+		mlog(LV_ERR, "E-2793: %s: %s not marked as deleted, status %xh",
+			dir, info.is_pvt ? "user" : "domain", info.status);
+		*e_result = ecAccessDenied;
+		return TRUE;
+	}
+	*e_result = store_dir_removable(dir);
+	if (*e_result != ecSuccess)
+		return TRUE;
+	if (!db_engine_claim(dir)) {
+		*e_result = ecBusy;
+		return TRUE;
+	}
+	auto cl_0 = HX::make_scope_exit([&]() { db_engine_release(dir); });
+
+	struct stat sb;
+	bool gone = lstat(dir, &sb) != 0 && errno == ENOENT;
+	/* Remove the leftovers of an interrupted call first. */
+	auto trash = dir + std::string(store_trash_suffix);
+	if (!store_rmtree(trash)) {
+		*e_result = gone ? ecWarnWithErrors : ecError;
+		return TRUE;
+	}
+	bool clean = true;
+	if (!gone) {
+		if (rename(dir, trash.c_str()) != 0) {
+			auto se = errno;
+			mlog(LV_ERR, "E-2788: rename %s %s: %s", dir,
+				trash.c_str(), strerror(se));
+			*e_result = store_fserr(se);
+			return TRUE;
+		}
+		/* The store is gone. Later failures are no errors. */
+		deferred_cancel_store(dir);
+		clean = store_rmtree(trash);
+		if (clean)
+			mlog(LV_NOTICE, "I-2789: removed store %s", dir);
+		else
+			mlog(LV_WARN, "W-2790: removed store %s, but not all of %s",
+				dir, trash.c_str());
+	}
+	if (!store_rm_eph(dir))
+		clean = false;
+	*e_result = clean ? ecSuccess : ecWarnWithErrors;
+	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return false;
 }

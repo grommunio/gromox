@@ -9,40 +9,25 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <ctime>
 #include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
 #include <sqlite3.h>
 #include <string>
 #include <unistd.h>
-#include <utility>
-#include <vector>
-#include <fmt/format.h>
 #include <libHX/io.h>
 #include <libHX/scope.hpp>
 #include <libHX/string.h>
 #include <sys/stat.h>
 #include <gromox/config_file.hpp>
-#include <gromox/database.h>
 #include <gromox/dbop.h>
-#include <gromox/ext_buffer.hpp>
-#include <gromox/fileio.h>
 #include <gromox/list_file.hpp>
-#include <gromox/mapidefs.h>
-#include <gromox/pcl.hpp>
 #include <gromox/process.hpp>
-#include <gromox/rop_util.hpp>
 #include <gromox/tie.hpp>
 #include "mkshared.hpp"
 
 using namespace std::string_literals;
 using namespace gromox;
-
-/* See common_util_allocate_eid() for notes on cur_eid/last_cn. */
-static uint64_t g_cur_eid = ALLOCATED_EID_RANGE;
-uint64_t g_last_cn = CHANGE_NUMBER_BEGIN;
-uint32_t g_last_art;
 
 void adjust_rights(int fd)
 {
@@ -103,105 +88,6 @@ bool make_mailbox_hierarchy(const std::string &base) try
 	return false;
 }
 
-static bool add_folderprop_iv(sqlite3_stmt *stmt,
-    uint32_t art_num, bool add_next)
-{
-	const std::pair<uint32_t, uint32_t> tagvals[] = {
-		{PR_DELETED_COUNT_TOTAL, 0},
-		{PR_DELETED_FOLDER_COUNT, 0},
-		{PR_HIERARCHY_CHANGE_NUM, 0},
-		{PR_INTERNET_ARTICLE_NUMBER, art_num},
-	};
-	for (const auto &v : tagvals) {
-		sqlite3_bind_int64(stmt, 1, v.first);
-		sqlite3_bind_int64(stmt, 2, v.second);
-		if (gx_sql_step(stmt) != SQLITE_DONE)
-			return false;
-		sqlite3_reset(stmt);
-	}
-	if (add_next) {
-		sqlite3_bind_int64(stmt, 1, PR_INTERNET_ARTICLE_NUMBER_NEXT);
-		sqlite3_bind_int64(stmt, 2, 1);
-		if (gx_sql_step(stmt) != SQLITE_DONE)
-			return false;
-		sqlite3_reset(stmt);
-	}
-	return true;
-}
-
-static bool add_folderprop_sv(sqlite3_stmt *stmt, const char *dispname,
-    const char *contcls)
-{
-	const std::pair<uint32_t, const char *> tagvals[] =
-		{{PR_DISPLAY_NAME, dispname}, {PR_COMMENT, ""}};
-	for (const auto &v : tagvals) {
-		sqlite3_bind_int64(stmt, 1, v.first);
-		sqlite3_bind_text(stmt, 2, v.second, -1, SQLITE_STATIC);
-		if (gx_sql_step(stmt) != SQLITE_DONE)
-			return false;
-		sqlite3_reset(stmt);
-	}
-	if (contcls != nullptr) {
-		sqlite3_bind_int64(stmt, 1, PR_CONTAINER_CLASS);
-		sqlite3_bind_text(stmt, 2, contcls, -1, SQLITE_STATIC);
-		if (gx_sql_step(stmt) != SQLITE_DONE)
-			return false;
-		sqlite3_reset(stmt);
-	}
-	return true;
-}
-
-static bool add_folderprop_tv(sqlite3_stmt *stmt)
-{
-	static constexpr proptag_t tags[] = {
-		PR_CREATION_TIME, PR_LAST_MODIFICATION_TIME, PR_HIER_REV,
-		PR_LOCAL_COMMIT_TIME_MAX,
-	};
-	uint64_t nt_time = rop_util_unix_to_nttime(time(nullptr));
-	for (const auto proptag : tags) {
-		sqlite3_bind_int64(stmt, 1, proptag);
-		sqlite3_bind_int64(stmt, 2, static_cast<int64_t>(nt_time));
-		if (gx_sql_step(stmt) != SQLITE_DONE)
-			return false;
-		sqlite3_reset(stmt);
-	}
-	return true;
-}
-
-static bool add_changenum(sqlite3_stmt *stmt, enum cnguid_type cng,
-    uint64_t user_id, uint64_t change_num)
-{
-	XID xid{cng == CN_DOMAIN ? rop_util_make_domain_guid(user_id) :
-	        rop_util_make_user_guid(user_id), eid_t(1, change_num)};
-	uint8_t tmp_buff[24];
-	EXT_PUSH ext_push;
-	if (!ext_push.init(tmp_buff, sizeof(tmp_buff), 0) ||
-	    ext_push.p_xid(xid) != pack_result::ok)
-		return false;
-	sqlite3_bind_int64(stmt, 1, PR_CHANGE_KEY);
-	sqlite3_bind_blob(stmt, 2, ext_push.m_udata, ext_push.m_offset, SQLITE_STATIC);
-	if (gx_sql_step(stmt) != SQLITE_DONE)
-		return false;
-	sqlite3_reset(stmt);
-	PCL ppcl;
-	if (!ppcl.append(xid))
-		return false;
-	auto pbin = ppcl.serialize();
-	if (pbin == nullptr) {
-		return false;
-	}
-	ppcl.clear();
-	sqlite3_bind_int64(stmt, 1, PR_PREDECESSOR_CHANGE_LIST);
-	sqlite3_bind_blob(stmt, 2, pbin->pb, pbin->cb, SQLITE_STATIC);
-	if (gx_sql_step(stmt) != SQLITE_DONE) {
-		rop_util_free_binary(pbin);
-		return false;
-	}
-	rop_util_free_binary(pbin);
-	sqlite3_reset(stmt);
-	return true;
-}
-
 int mbop_truncate_chown(const char *tool, const char *file, bool force_overwrite)
 {
 	/*
@@ -232,136 +118,6 @@ int mbop_truncate_chown(const char *tool, const char *file, bool force_overwrite
 		fprintf(stderr, "%s: Use the -f option to force overwrite.\n", tool);
 		return EEXIST;
 	}
-	return 0;
-}
-
-int mbop_insert_namedprops(sqlite3 *sdb, const char *datadir)
-{
-	std::vector<std::string> nplist;
-	auto err = read_file_by_line("propnames.txt", datadir, nplist);
-	if (err == ENOENT) {
-		return 0;
-	} else if (err != 0) {
-		printf("list_file_initd propnames.txt: %s\n", strerror(err));
-		return err;
-	}
-	auto stm = gx_sql_prep(sdb, "INSERT INTO `named_properties` VALUES (?, ?)");
-	if (stm == nullptr)
-		return -EIO;
-
-	size_t i = 0;
-	for (const auto &name : nplist) {
-		propid_t propid = 0x8001 + i++;
-		if (propid >= 0xFFFF) {
-			fprintf(stderr, "insert_namedprop: exhausted namedprop space\n");
-			return -EIO;
-		}
-		stm.bind_int64(1, propid);
-		stm.bind_text(2, name);
-		auto ret = stm.step();
-		if (ret != SQLITE_DONE) {
-			fprintf(stderr, "insert_namedprop/sqlite3_step \"%s\": %s\n",
-			        name.c_str(), sqlite3_errstr(ret));
-			return -EIO;
-		}
-		stm.reset();
-	}
-	return 0;
-}
-
-int mbop_insert_storeprops(sqlite3 *sdb, const std::pair<uint32_t, uint64_t> *props)
-{
-	auto stm = gx_sql_prep(sdb, "INSERT INTO `store_properties` VALUES (?, ?)");
-	if (stm == nullptr)
-		return -EIO;
-	for (const auto *e = props; e->first != 0; ++e) {
-		stm.bind_int64(1, e->first);
-		stm.bind_int64(2, e->second);
-		auto ret = stm.step();
-		if (ret != SQLITE_DONE) {
-			fprintf(stderr, "insert_storeprops: step: %s\n", sqlite3_errstr(ret));
-			return -EIO;
-		}
-		stm.reset();
-	}
-	return 0;
-}
-
-int mbop_create_generic_folder(sqlite3 *sdb, uint64_t folder_id,
-    uint64_t parent_id, int user_id, const char *dispname,
-    const char *cont_cls, bool hidden)
-{
-	auto cur_eid = g_cur_eid;
-	g_cur_eid += ALLOCATED_EID_RANGE;
-	auto max_eid = g_cur_eid - 1;
-	auto qstr = fmt::format("INSERT INTO allocated_eids VALUES ({}, {}, {}, 1)",
-	            cur_eid, max_eid, time(nullptr));
-	if (gx_sql_exec(sdb, qstr.c_str()) != SQLITE_OK)
-		return -EIO;
-
-	auto change_num = ++g_last_cn;
-	auto stm = gx_sql_prep(sdb, "INSERT INTO folders (folder_id, parent_id, "
-	           "change_number, cur_eid, max_eid) VALUES (?, ?, ?, ?, ?)");
-	if (stm == nullptr)
-		return -EIO;
-	stm.bind_int64(1, folder_id);
-	if (parent_id == 0)
-		stm.bind_null(2);
-	else
-		stm.bind_int64(2, parent_id);
-	stm.bind_int64(3, change_num);
-	stm.bind_int64(4, cur_eid);
-	stm.bind_int64(5, max_eid);
-	if (stm.step() != SQLITE_DONE)
-		return -EIO;
-
-	qstr = fmt::format("INSERT INTO folder_properties VALUES ({}, ?, ?)", folder_id);
-	stm = gx_sql_prep(sdb, qstr.c_str());
-	if (stm == nullptr)
-		return -EIO;
-	if (!add_folderprop_iv(stm, ++g_last_art, true) ||
-	    !add_folderprop_sv(stm, dispname, cont_cls) ||
-	    !add_folderprop_tv(stm) ||
-	    !add_changenum(stm, CN_USER, user_id, change_num))
-		return -EIO;
-	if (hidden) {
-		stm.bind_int64(1, PR_ATTR_HIDDEN);
-		stm.bind_int64(2, 1);
-		if (stm.step() != SQLITE_DONE)
-			return -EIO;
-		stm.reset();
-	}
-	return 0;
-}
-
-int mbop_create_search_folder(sqlite3 *sdb, uint64_t folder_id,
-    uint64_t parent_id, int user_id, const char *dispname)
-{
-	static constexpr char cont_cls[] = "IPF.Note";
-	auto change_num = ++g_last_cn;
-	auto stm = gx_sql_prep(sdb, "INSERT INTO folders (folder_id, parent_id, "
-	           "change_number, is_search, cur_eid, max_eid) "
-	           "VALUES (?, ?, ?, 1, 0, 0)");
-	if (stm == nullptr)
-		return -EIO;
-	stm.bind_int64(1, folder_id);
-	if (parent_id == 0)
-		stm.bind_null(2);
-	else
-		stm.bind_int64(2, parent_id);
-	stm.bind_int64(3, change_num);
-	if (stm.step() != SQLITE_DONE)
-		return -EIO;
-
-	auto qstr = fmt::format("INSERT INTO folder_properties VALUES ({}, ?, ?)", folder_id);
-	stm = gx_sql_prep(sdb, qstr.c_str());
-	if (stm == nullptr)
-		return -EIO;
-	if (!add_folderprop_iv(stm, ++g_last_art, false) ||
-	    !add_folderprop_sv(stm, dispname, cont_cls) ||
-	    !add_folderprop_tv(stm) ||
-	    !add_changenum(stm, CN_USER, user_id, change_num))
-		return -EIO;
 	return 0;
 }
 

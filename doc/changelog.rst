@@ -11,6 +11,7 @@ Gromox 3.14 (2026-11-24)
 
 Enhancements:
 
+<<<<<<< HEAD
 * The default LDAP connection parameters can now be placed in MariaDB
   (grommunio.default_orgparam), it is no longer necessary to have a local
   ldap_adaptor.cfg file for it.
@@ -21,6 +22,11 @@ Enhancements:
 * EWS: Support for inbox rule operations
 * oxdisco: Implement part of the autodiscover.svc endpoint,
   (just) the GetUserSettings operation.
+* Added create_store/delete_store EXRPCs to exmdb. This allows
+  grommunio-admin-api to trigger store creation in a cluster without direct
+  filesystem access.
+* midb autocreates the ``midb.sqlite3`` file now, so that invoking
+  /usr/sbin/gromox-mkmidb is no longer needed for new mailboxes.
 
 Fixes:
 

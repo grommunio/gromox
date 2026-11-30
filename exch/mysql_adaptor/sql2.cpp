@@ -536,6 +536,97 @@ errno_t mysql_plugin::get_homeserver_for_dir(const char *dir, bool *is_pvt,
 	return -ENOMEM;
 }
 
+/* The LIKE pattern needs to be given ESCAPE '|'. */
+static std::string like_escape(std::string_view sv)
+{
+	std::string out;
+	for (auto c : sv) {
+		if (c == '%' || c == '_' || c == '|')
+			out += '|';
+		out += c;
+	}
+	return out;
+}
+
+/**
+ * Support function for the creation and removal of stores in exmdb.
+ *
+ * @dir:  directory to look up
+ * @info: output, the row of the user or domain with that directory
+ *
+ * Returns 0 on success.
+ * Returns ENOENT if no user or domain has the directory.
+ * Returns ELOOP if more than one row has it, or if the directory of another
+ * row lies below it or is one of its parent directories.
+ */
+errno_t mysql_plugin::get_dir_info(const char *dir, sql_dir_info &info) try
+{
+	if (*dir == '\0')
+		return ENOENT;
+	auto conn = g_sqlconn_pool.get_wait();
+	if (!conn)
+		return EIO;
+	auto qent = conn->quote(dir);
+	auto qstr = "SELECT u.maildir, sv.hostname, 1 AS pvt, u.id, "
+	            "u.address_status, u.lang, dt.propval_str FROM users AS u "
+	            "LEFT JOIN servers AS sv ON u.homeserver=sv.id "
+	            JOIN_WITH_DISPLAYTYPE
+	            "WHERE u.maildir='"s + qent + "' UNION ALL "
+	            "SELECT d.homedir, sv.hostname, 0 AS pvt, d.id, "
+	            "d.domain_status, NULL, NULL FROM domains AS d "
+	            "LEFT JOIN servers AS sv ON d.homeserver=sv.id "
+	            "WHERE d.homedir='" + qent + "' LIMIT 2";
+	if (!conn->query(qstr))
+		return EIO;
+	auto res = conn->store_result();
+	if (res == nullptr)
+		return ENOMEM;
+	auto nrows = res.num_rows();
+	if (nrows == 0)
+		return ENOENT;
+	else if (nrows > 1)
+		return ELOOP;
+	auto row = res.fetch_row();
+	info.dir = znul(row[0]);
+	info.homeserver = znul(row[1]);
+	info.is_pvt = *row[2] == '1';
+	info.id = strtoul(row[3], nullptr, 0);
+	info.status = strtoul(row[4], nullptr, 0);
+	info.lang = znul(row[5]);
+	info.dtypx = DT_MAILUSER;
+	if (row[6] != nullptr)
+		info.dtypx = static_cast<enum display_type>(strtoul(row[6], nullptr, 0));
+
+	auto below = "LIKE '" + conn->quote(like_escape(dir) + "/%") +
+	             "' ESCAPE '|'";
+	std::string above;
+	std::string_view dv = dir;
+	for (auto z = dv.find('/'); z != dv.npos; z = dv.find('/', z + 1)) {
+		auto parent = dv.substr(0, std::max(z, size_t{1}));
+		if (parent.size() == dv.size())
+			continue;
+		above += above.empty() ? "'" : ",'";
+		above += conn->quote(parent) + "'";
+	}
+	auto cond = [&](const char *col) {
+		auto c = col + " "s + below;
+		if (!above.empty())
+			c += " OR "s + col + " IN (" + above + ")";
+		return c;
+	};
+	qstr = "SELECT 1 FROM users WHERE " + cond("maildir") + " UNION ALL "
+	       "SELECT 1 FROM domains WHERE " + cond("homedir") + " LIMIT 1";
+	if (!conn->query(qstr))
+		return EIO;
+	res = conn->store_result();
+	if (res == nullptr)
+		return ENOMEM;
+	return res.num_rows() == 0 ? 0 : ELOOP;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "E-2768: ENOMEM");
+	return ENOMEM;
+}
+
 mysql_plugin::~mysql_plugin()
 {
 	global_workqueue.delete_task("sqlpool_reap");
@@ -1359,6 +1450,11 @@ gromox::errno_t mysql_adaptor_get_homeserver_for_dir(const char *d,
     bool *p, std::string &v)
 {
 	return le_mysql_plugin->get_homeserver_for_dir(d, p, v);
+}
+
+gromox::errno_t mysql_adaptor_get_dir_info(const char *d, sql_dir_info &v)
+{
+	return le_mysql_plugin->get_dir_info(d, v);
 }
 
 gromox::errno_t mysql_adaptor_scndstore_hints(unsigned int pri, std::vector<sql_user> &hints)
