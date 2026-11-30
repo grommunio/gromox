@@ -1404,6 +1404,9 @@ void tItem::serialize(XMLElement *xml) const
 	XMLDUMPT(Flag);
 	XMLDUMPT(Preview);
 	XMLDUMPT(TextBody);
+	XMLDUMPT(IconIndex);
+	XMLDUMPT(SearchKey);
+	XMLDUMPT(SortKey);
 }
 
 tItemChange::tItemChange(const XMLElement *xml) :

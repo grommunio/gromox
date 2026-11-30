@@ -4597,6 +4597,36 @@ static std::optional<tBody> mkBody(const sShape &shape, uint8_t mask)
 	return std::nullopt;
 }
 
+/**
+ * Returns the name of a PR_ICON_INDEX value, Types.xsd:8720
+ */
+static const char *iconIndexName(uint32_t icon)
+{
+	switch (icon) {
+	case MAIL_ICON_POST: return "PostItem";
+	case MAIL_ICON_READ: return "MailRead";
+	case MAIL_ICON_UNREAD: return "MailUnread";
+	case MAIL_ICON_REPLIED: return "MailReplied";
+	case MAIL_ICON_FORWARDED: return "MailForwarded";
+	case MAIL_ICON_CONTACT: return "OutlookDefaultForContacts";
+	case MAIL_ICON_APPOINTMENT_SINGLE: return "AppointmentItem";
+	case MAIL_ICON_APPOINTMENT_RECURRING: return "AppointmentRecur";
+	case MAIL_ICON_MEETING_SINGLE: return "AppointmentMeet";
+	case MAIL_ICON_MEETING_RECURRING: return "AppointmentMeetRecur";
+	case MAIL_ICON_MEETING_REQUEST: return "AppointmentMeetNY";
+	case MAIL_ICON_MEETING_ACCEPTED: return "AppointmentMeetYes";
+	case MAIL_ICON_MEETING_DECLINED: return "AppointmentMeetNo";
+	case MAIL_ICON_MEETING_TENT: return "AppointmentMeetMaybe";
+	case MAIL_ICON_MEETING_CANCELLATION: return "AppointmentMeetCancel";
+	case MAIL_ICON_MEETING_UPDATE: return "AppointmentMeetInfo";
+	case MAIL_ICON_TASK_ITEM: return "TaskItem";
+	case MAIL_ICON_TASK_RECUR: return "TaskRecur";
+	case MAIL_ICON_TASK_OWNED: return "TaskOwned";
+	case MAIL_ICON_TASK_DELEGATED: return "TaskDelegated";
+	default: return "Default";
+	}
+}
+
 void tItem::update(const sShape& shape)
 {
 	const uint32_t* v32;
@@ -4715,6 +4745,12 @@ void tItem::update(const sShape& shape)
 			defaulted(Flag).StartDate.emplace(rop_util_nttime_to_unix2(*v64));
 	} else if(shape.requested(PR_FLAG_STATUS)) {
 		defaulted(Flag).FlagStatus = Enum::NotFlagged;
+	}
+
+	fromProp(shape.get(PR_SEARCH_KEY), SearchKey);
+	if (shape.requested(PR_ICON_INDEX)) {
+		v32 = shape.get<const uint32_t>(PR_ICON_INDEX);
+		IconIndex = iconIndexName(v32 != nullptr ? *v32 : UINT32_MAX);
 	}
 
 	ExtendedProperty.clear();

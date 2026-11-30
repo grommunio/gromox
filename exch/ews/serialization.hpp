@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2022-2023 grommunio GmbH
+// SPDX-FileCopyrightText: 2022-2026 grommunio GmbH
 // This file is part of Gromox.
-
 #pragma once
-
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -120,6 +118,13 @@ template<> struct ExplicitConvert<uint64_t> {
 
 	static tinyxml2::XMLError deserialize(const tinyxml2::XMLElement *x, uint64_t &v) { return x->QueryUnsigned64Text(&v); }
 	static tinyxml2::XMLError deserialize(const tinyxml2::XMLAttribute *x, uint64_t &v) { return x->QueryUnsigned64Value(&v); }
+};
+
+template<> struct ExplicitConvert<int64_t> {
+	static constexpr uint8_t value = EC_IN | EC_IMP_OUT;
+
+	static tinyxml2::XMLError deserialize(const tinyxml2::XMLElement *x, int64_t &v) { return x->QueryInt64Text(&v); }
+	static tinyxml2::XMLError deserialize(const tinyxml2::XMLAttribute *x, int64_t &v) { return x->QueryInt64Value(&v); }
 };
 
 /**

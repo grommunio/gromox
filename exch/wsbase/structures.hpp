@@ -2195,9 +2195,9 @@ struct GX_EXPORT tItem : public NS_Types {
 	//<xs:element name="BlockStatus" type="xs:boolean" minOccurs="0" />
 	//<xs:element name="HasBlockedImages" type="xs:boolean" minOccurs="0" />
 	std::optional<tBody> TextBody;
-	//<xs:element name="IconIndex" type="t:IconIndexType" minOccurs="0"/>
-	//<xs:element name="SearchKey" type="xs:base64Binary" minOccurs="0" />
-	//<xs:element name="SortKey" type="xs:long" minOccurs="0" />
+	std::optional<std::string> IconIndex; ///< PR_ICON_INDEX
+	std::optional<sBase64Binary> SearchKey; ///< PR_SEARCH_KEY
+	std::optional<int64_t> SortKey; ///< Only set by ExecuteSearch
 	//<xs:element name="Hashtags" type="t:ArrayOfStringsType" minOccurs="0" />
 	//<xs:element name="Mentions" type="t:ArrayOfRecipientsType" minOccurs="0" />
 	//<xs:element name="MentionedMe" type="xs:boolean" minOccurs="0" />
