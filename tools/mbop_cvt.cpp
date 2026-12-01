@@ -46,6 +46,15 @@ static ec_error_t do_message(const kdb_user_map &map, eid_t folder_id, eid_t msg
 	if (!changed_anything)
 		return ecSuccess;
 
+	if (ctnt->children.prcpts != nullptr) {
+		for (auto &rcpt : *ctnt->children.prcpts) {
+			std::tie(changed_anything, err) =
+				subst_addrs_entryids(map, g_match_addrtype, rcpt);
+			if (err != ecSuccess)
+				return err;
+		}
+	}
+
 	uint64_t change_num = 0;
 	if (!exmdb_client->allocate_cn(g_storedir, &change_num)) {
 		fprintf(stderr, "zaxlat: allocate_cn RPC failed\n");
