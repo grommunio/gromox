@@ -6,14 +6,15 @@ gromox\-pff2mt \(em Utility for analysis/import of PFF/PST/OST files
 .SH Synopsis
 \fBgromox\-pff2mt\fP [\fB\-pst\fP] [...] \fIinput.pst\fP
 .SH Description
-gromox\-pff2mt reads a file that conforms to the Personal Folder File (PFF) and
-the Offline Folder File (OFF) format and re-exports the data into a streamable
-(pipeable) command stream for immediate consumption by the gromox\-import(8)
-program. The PFF format is used in several file types:
-.IP \(bu 4
-PST (Personal Storage Table)
-.IP \(bu 4
-OST (Offline Storage Table)
+gromox\-pst2mt reads a file conforming to the MS-PST specification and
+re-exports the data into a streamable (pipeable) command stream for immediate
+consumption by the gromox\-import(8) program. The files recognized include
+Personal Folder Files and Offline Folder Files, as Outlook calls them. The
+acronyms and file extension(s) .pst and .ost have never been officially
+explained. Internally, such files are marked with the magic string "!BDN",
+which, when read with little endian convention, is "NDB!". This is a direct
+reference to the lowest layer defined by the spec, which is literally called
+the NDB (Node Database).
 .PP
 By default, pff2mt transfers the mail hierarchy and contents such that the PFF
 root folder is mapped to a new unanchored folder "Import of <xyz.pst> on
