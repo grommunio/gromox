@@ -40,7 +40,7 @@ static ec_error_t do_message(const kdb_user_map &map, eid_t folder_id, eid_t msg
 	}
 
 	std::unique_ptr<message_content, mc_delete> ctnt(ict->dup());
-	if (subst_addrs_entryids(map, g_match_addrtype, &ctnt->proplist) == 0)
+	if (subst_addrs_entryids(map, g_match_addrtype, ctnt->proplist) == 0)
 		return ecSuccess; /* nothing to do */
 
 	uint64_t change_num = 0;

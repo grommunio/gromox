@@ -82,7 +82,7 @@ errno_t kdb_user_map::read(const char *file)
  * or <0 on error.
  */
 static int subst_addrs_entryids(const kdb_user_map &umap,
-    const char *match_addrtype, TPROPVAL_ARRAY *ar)
+    const char *match_addrtype, TPROPVAL_ARRAY &ar)
 {
 	bool changed_anything = false;
 	static constexpr struct {
@@ -102,12 +102,12 @@ static int subst_addrs_entryids(const kdb_user_map &umap,
 		const char *smtpaddr = nullptr;
 		/* If we already have PR.*SMTP_ADDRESS, just use that */
 		if (tags.smtpaddr != 0)
-			smtpaddr = ar->get<const char>(tags.smtpaddr);
+			smtpaddr = ar.get<const char>(tags.smtpaddr);
 		if (smtpaddr == nullptr) {
-			auto at = ar->get<const char>(tags.addrtype);
+			auto at = ar.get<const char>(tags.addrtype);
 			if (at == nullptr || strcasecmp(at, match_addrtype) != 0)
 				continue;
-			auto em = ar->get<const char>(tags.emaddr);
+			auto em = ar.get<const char>(tags.emaddr);
 			if (em == nullptr)
 				continue;
 			auto repl = umap.login_to_email.find(em);
@@ -143,14 +143,14 @@ static int subst_addrs_entryids(const kdb_user_map &umap,
 		 *   data (PR_EMAIL_ADDRESS already contains everything)
 		 */
 		changed_anything = true;
-		if (ar->set(TAGGED_PROPVAL{tags.addrtype, deconst("SMTP")}) == ecServerOOM ||
-		    ar->set(TAGGED_PROPVAL{tags.emaddr, deconst(smtpaddr)}) == ecServerOOM)
+		if (ar.set(TAGGED_PROPVAL{tags.addrtype, deconst("SMTP")}) == ecServerOOM ||
+		    ar.set(TAGGED_PROPVAL{tags.emaddr, deconst(smtpaddr)}) == ecServerOOM)
 			throw std::bad_alloc();
 		if (tags.entryid != 0 &&
-		    ar->set(TAGGED_PROPVAL{tags.entryid, &ebin}) == ecServerOOM)
+		    ar.set(TAGGED_PROPVAL{tags.entryid, &ebin}) == ecServerOOM)
 			throw std::bad_alloc();
 		if (tags.srchkey != 0 &&
-		    ar->set(TAGGED_PROPVAL{tags.srchkey, &sbin}) == ecServerOOM)
+		    ar.set(TAGGED_PROPVAL{tags.srchkey, &sbin}) == ecServerOOM)
 			throw std::bad_alloc();
 	}
 	return changed_anything;

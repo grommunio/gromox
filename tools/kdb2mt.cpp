@@ -302,7 +302,7 @@ errno_t ace_list::emplace(std::string &&s, uint32_t r)
 	return 0;
 }
 
-static void hid_to_tpropval_1(driver &drv, const char *qstr, TPROPVAL_ARRAY *ar)
+static void hid_to_tpropval_1(driver &drv, const char *qstr, TPROPVAL_ARRAY &ar)
 {
 	auto res = drv.query(qstr);
 	DB_ROW row;
@@ -341,7 +341,7 @@ static void hid_to_tpropval_1(driver &drv, const char *qstr, TPROPVAL_ARRAY *ar)
 			throw YError("PK-1007: proptype %xh not supported. Implement me!", pv.proptag);
 		}
 		pv.proptag = PROP_TAG(xtype, xtag);
-		if (ar->set(pv) == ecServerOOM)
+		if (ar.set(pv) == ecServerOOM)
 			throw std::bad_alloc();
 	}
 
@@ -349,7 +349,7 @@ static void hid_to_tpropval_1(driver &drv, const char *qstr, TPROPVAL_ARRAY *ar)
 		subst_addrs_entryids(g_user_map, "ZARAFA", ar);
 }
 
-static void hid_to_tpropval_mv(driver &drv, const char *qstr, TPROPVAL_ARRAY *ar)
+static void hid_to_tpropval_mv(driver &drv, const char *qstr, TPROPVAL_ARRAY &ar)
 {
 	auto res = drv.query(qstr);
 	struct UPW {
@@ -422,7 +422,7 @@ static void hid_to_tpropval_mv(driver &drv, const char *qstr, TPROPVAL_ARRAY *ar
 			LONG_ARRAY la;
 			la.count = xpair.mvl.size();
 			la.pl = xpair.mvl.data();
-			if (ar->set(proptag, &la) == ecServerOOM)
+			if (ar.set(proptag, &la) == ecServerOOM)
 				throw std::bad_alloc();
 			break;
 		}
@@ -432,7 +432,7 @@ static void hid_to_tpropval_mv(driver &drv, const char *qstr, TPROPVAL_ARRAY *ar
 			LONGLONG_ARRAY la;
 			la.count = xpair.mvll.size();
 			la.pll = xpair.mvll.data();
-			if (ar->set(proptag, &la) == ecServerOOM)
+			if (ar.set(proptag, &la) == ecServerOOM)
 				throw std::bad_alloc();
 			break;
 		}
@@ -440,7 +440,7 @@ static void hid_to_tpropval_mv(driver &drv, const char *qstr, TPROPVAL_ARRAY *ar
 			FLOAT_ARRAY la;
 			la.count = xpair.mvflt.size();
 			la.mval = xpair.mvflt.data();
-			if (ar->set(proptag, &la) == ecServerOOM)
+			if (ar.set(proptag, &la) == ecServerOOM)
 				throw std::bad_alloc();
 			break;
 		}
@@ -449,7 +449,7 @@ static void hid_to_tpropval_mv(driver &drv, const char *qstr, TPROPVAL_ARRAY *ar
 			DOUBLE_ARRAY la;
 			la.count = xpair.mvdbl.size();
 			la.mval = xpair.mvdbl.data();
-			if (ar->set(proptag, &la) == ecServerOOM)
+			if (ar.set(proptag, &la) == ecServerOOM)
 				throw std::bad_alloc();
 			break;
 		}
@@ -461,7 +461,7 @@ static void hid_to_tpropval_mv(driver &drv, const char *qstr, TPROPVAL_ARRAY *ar
 			for (size_t i = 0; i < sa.count; ++i)
 				ptrs[i] = xpair.mvstr[i].data();
 			sa.ppstr = ptrs.data();
-			if (ar->set(CHANGE_PROP_TYPE(proptag, PT_MV_UNICODE), &sa) == ecServerOOM)
+			if (ar.set(CHANGE_PROP_TYPE(proptag, PT_MV_UNICODE), &sa) == ecServerOOM)
 				throw std::bad_alloc();
 			break;
 		}
@@ -475,7 +475,7 @@ static void hid_to_tpropval_mv(driver &drv, const char *qstr, TPROPVAL_ARRAY *ar
 				bins[i].cb = xpair.mvstr[i].size();
 			}
 			ba.pbin = bins.data();
-			if (ar->set(proptag, &ba) == ecServerOOM)
+			if (ar.set(proptag, &ba) == ecServerOOM)
 				throw std::bad_alloc();
 			break;
 		}
@@ -492,11 +492,11 @@ static tpropval_array_ptr hid_to_propval_a(driver &drv, uint32_t hid)
 	snprintf(qstr, std::size(qstr),
 		"SELECT tag, type, val_ulong, val_string, val_binary, val_double, val_longint, val_hi, val_lo "
 		"FROM properties WHERE hierarchyid=%u", hid);
-	hid_to_tpropval_1(drv, qstr, props.get());
+	hid_to_tpropval_1(drv, qstr, *props);
 	snprintf(qstr, std::size(qstr),
 		"SELECT tag, type, val_ulong, val_string, val_binary, val_double, val_longint, val_hi, val_lo "
 		"FROM mvproperties WHERE hierarchyid=%u ORDER BY tag, type, orderid", hid);
-	hid_to_tpropval_mv(drv, qstr, props.get());
+	hid_to_tpropval_mv(drv, qstr, *props);
 	return props;
 }
 
