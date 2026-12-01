@@ -49,7 +49,7 @@ Optional deps:
 * mit-krb5-gssapi
 * libesedb
 * libolecf
-* libpff
+* libpff/libwpff
 * libxxhash >= 0.7
 * Linux-PAM
 * PHP 7/8 headers

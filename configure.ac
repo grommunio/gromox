@@ -185,6 +185,25 @@ PKG_CHECK_MODULES([libldap], [ldap], [], [
 ])
 PKG_CHECK_MODULES([libolecf], [libolecf], [have_olecf=1], [have_olecf=0])
 PKG_CHECK_MODULES([libpff], [libpff], [have_pff=1], [have_pff=0])
+have_pff_write=0
+AS_IF([test "$have_pff" = 1], [
+	saved_CPPFLAGS="$CPPFLAGS"
+	CPPFLAGS="$CPPFLAGS $libpff_CFLAGS"
+	LIBS="$LIBS $libpff_LIBS"
+	AC_MSG_CHECKING([for libpff_file_write_finalize])
+	AC_COMPILE_IFELSE([AC_LANG_SOURCE([[
+		#include <libpff.h>
+		int main() { libpff_file_write_finalize({}, {}); }
+	]])], [
+		have_pff_write=1
+		AC_MSG_RESULT([yes])
+	], [
+		have_pff_write=0
+		AC_MSG_RESULT([no])
+	])
+	CPPFLAGS="$saved_CPPFLAGS"
+	LIBS="$saved_LIBS"
+])
 PKG_CHECK_MODULES([libssl], [libssl])
 PKG_CHECK_MODULES([libxml2], [libxml-2.0 >= 2.7.3])
 PKG_CHECK_MODULES([libxxhash], [libxxhash >= 0.7], [have_xxhash=1], [have_xxhash=0])
@@ -206,6 +225,7 @@ AM_CONDITIONAL([HAVE_ICU], [test "$have_icu" = 1])
 AM_CONDITIONAL([HAVE_PAM], [test "$have_pamheader" = yes])
 AM_CONDITIONAL([HAVE_OLECF], [test "$have_olecf" = 1])
 AM_CONDITIONAL([HAVE_PFF], [test "$have_pff" = 1])
+AM_CONDITIONAL([HAVE_PFF_WRITE], [test "$have_pff_write" = 1])
 AM_CONDITIONAL([HAVE_XXHASH], [test "$have_xxhash" = 1])
 AS_IF([test "$have_esedb" = 1], [AC_DEFINE([HAVE_ESEDB], [1], [])])
 AS_IF([test "$have_xxhash" = 1], [AC_DEFINE([HAVE_XXHASH], [1], [])])
