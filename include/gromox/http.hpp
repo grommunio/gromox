@@ -23,6 +23,8 @@ enum class http_status {
 	not_found = 404,
 	method_not_allowed = 405,
 	timeout = 408,
+	payload_too_large = 413,
+	payload_too_large_CL = -413,
 	uri_too_long = 414,
 	uri_too_long_CL = -414,
 	range_insatisfiable = 416,

@@ -292,8 +292,11 @@ request uses Chunked Transfer Encoding, a file is used unconditionally.
 Default: \fI512K\fP
 .TP
 \fBhttp_rqbody_max_size\fP
-If the Content-Length of a HTTP request to a CGI endpoint is larger than this
-value, the request is rejected.
+If the request body of a HTTP request to a plugin such as EWS or MAPI/HTTP, or
+to a CGI endpoint, is larger than this value, the request is rejected with
+status 413. A reverse proxy in front of gromox-http, such as nginx with its
+client_max_body_size directive, has a limit of its own. The smaller of the
+two is in effect.
 .br
 Default: \fI50M\fP
 .TP

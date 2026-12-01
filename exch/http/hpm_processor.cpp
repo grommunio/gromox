@@ -252,10 +252,10 @@ http_status hpm_processor_take_request(http_context *phttp)
 		if (!pplugin->interface.preproc(phttp->context_id))
 			continue;
 		if (rq.content_len > g_rqbody_max_size) {
-			phttp->log(LV_INFO, "rejected because Content-Length too large "
+			phttp->log(LV_NOTICE, "rejected because Content-Length too large "
 				"(%llu > %zu; http.cfg:http_rqbody_max_size)",
 				static_cast<unsigned long long>(rq.content_len), g_rqbody_max_size);
-			return http_status::bad_request;
+			return http_status::payload_too_large;
 		}
 		if (rq.b_chunked || rq.content_len > g_rqbody_flush_size) {
 			auto path = LOCAL_DISK_TMPDIR;
@@ -306,7 +306,7 @@ http_status http_write_request(http_context *phttp)
 	
 	if (rq.b_end)
 		return http_status::ok;
-	if (!rq.b_chunked && rq.body_fd < 0) {
+	if (!rq.b_chunked && rq.body_fd < 0 && !rq.b_discard) {
 		if (rq.content_len <= phttp->stream_in.get_total_length())
 			rq.b_end = true;
 		return http_status::ok;
@@ -409,9 +409,10 @@ http_status http_write_request(http_context *phttp)
 			rq.chunk_offset = rq.chunk_size;
 		}
 		if (rq.posted_size > g_rqbody_max_size) {
-			phttp->log(LV_DEBUG, "chunked content"
-				" length is too long for hpm_processor");
-			return http_status::bad_request;
+			phttp->log(LV_NOTICE, "rejected because chunked body too large "
+				"(%llu > %zu; http.cfg:http_rqbody_max_size)",
+				static_cast<unsigned long long>(rq.posted_size), g_rqbody_max_size);
+			return http_status::payload_too_large;
 		}
 		if (rq.chunk_offset == rq.chunk_size)
 			goto CHUNK_BEGIN;
