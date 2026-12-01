@@ -569,6 +569,7 @@ static constexpr char tbl_users_top[] =
 "  `externid` varbinary(64) DEFAULT NULL,"
 "  `sync_policy` text CHARACTER SET ascii DEFAULT NULL,"
 "  `chat_id` varchar(26) DEFAULT NULL,"
+"  `ldap_sync_state` int(10) NOT NULL DEFAULT 0,"
 "  PRIMARY KEY (`id`),"
 "  UNIQUE KEY `username` (`username`),"
 "  UNIQUE KEY `domain_id_2` (`domain_id`,`username`),"
@@ -799,6 +800,7 @@ static constexpr tbl_upgradefn tbl_upgrade_list[] = {
 	{132, "ALTER TABLE `associations` ADD INDEX `username` (`username`)"},
 	{133, tbl_disabled_plugins_133},
 	{134, tbl_default_orgparam_134},
+	{135, "ALTER TABLE `users` ADD COLUMN `ldap_sync_state` int(10) NOT NULL DEFAULT 0"},
 	{0, nullptr},
 };
 
