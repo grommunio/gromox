@@ -28,6 +28,7 @@ EWSFUNC(mDeleteItemRequest);
 EWSFUNC(mDeleteUserConfigurationRequest);
 EWSFUNC(mEmptyFolderRequest);
 EWSFUNC(mEndSearchSessionRequest);
+EWSFUNC(mExecuteSearchRequest);
 EWSFUNC(mFindFolderRequest);
 EWSFUNC(mFindItemRequest);
 EWSFUNC(mFindPeopleRequest);

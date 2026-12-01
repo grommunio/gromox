@@ -208,6 +208,7 @@ const std::unordered_map<std::string, EWSPlugin::Handler> EWSPlugin::requestMap 
 	{"DeleteUserConfiguration", process<Structures::mDeleteUserConfigurationRequest>},
 	{"EmptyFolder", process<Structures::mEmptyFolderRequest>},
 	{"EndSearchSession", process<Structures::mEndSearchSessionRequest>},
+	{"ExecuteSearch", process<Structures::mExecuteSearchRequest>},
 	{"ExpandDL", process<Structures::mExpandDLRequest>},
 	{"FindFolder", process<Structures::mFindFolderRequest>},
 	{"FindItem", process<Structures::mFindItemRequest>},

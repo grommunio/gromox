@@ -317,6 +317,27 @@ void process(mGetSearchSuggestionsRequest &&request, XMLElement *response,
 	data.serialize(response);
 }
 
+static SRestriction *executesearch_res(void *arg, const sGetNameId &getId,
+    const sGetEssdn &getEssdn)
+{
+	auto &request = *static_cast<const mExecuteSearchRequest *>(arg);
+	return request.SearchRestrictions->build(getId, getEssdn);
+}
+
+void process(mExecuteSearchRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:ExecuteSearchResponse");
+
+	mExecuteSearchResponse data;
+	try {
+		data = execute(request, ctx, request.SearchRestrictions ?
+		       executesearch_res : nullptr, &request);
+	} catch (const EWSError &err) {
+		static_cast<mResponseMessageType &>(data) = searchError(err);
+	}
+	data.serialize(response);
+}
+
 void process(mGetPersonaRequest &&request, XMLElement *response, const EWSContext &ctx)
 {
 	response->SetName("m:GetPersonaResponseMessage");

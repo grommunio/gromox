@@ -4715,6 +4715,66 @@ struct GX_EXPORT mGetSearchSuggestionsResponse : public mResponseMessageType {
 };
 
 /**
+ * Messages.xsd:4393
+ */
+struct GX_EXPORT mExecuteSearchRequest {
+	explicit mExecuteSearchRequest(const tinyxml2::XMLElement *);
+
+	//<xs:element name="ApplicationId" type="t:SearchApplicationIdType" minOccurs="1" maxOccurs="1"/>
+	//<xs:element name="Scenario" type="xs:string" minOccurs="1" maxOccurs="1"/>
+	std::optional<std::string> SearchSessionId;
+	sSearchScope SearchScope;
+	std::optional<std::string> Query;
+	//<xs:element name="AnalyzedQuery" type="t:AnalyzedQuery" minOccurs="0" maxOccurs="1" />
+	std::optional<int64_t> ResultRowCount;
+	std::optional<int64_t> ResultRowOffset;
+	//<xs:element name="MaxResultsCountHint" type="xs:long" minOccurs="0" maxOccurs="1" />
+	//<xs:element name="MaxPreviewLength" type="xs:long" minOccurs="0" maxOccurs="1" />
+	//<xs:element name="SearchRefiners" minOccurs="0" maxOccurs="1">
+	//<xs:element name="ExtendedKeywords" minOccurs="0" maxOccurs="1">
+	//<xs:element name="RetrieveRefiners" type="xs:boolean" minOccurs="0" maxOccurs="1" />
+	//<xs:element name="MaxRefinersCountPerRefinerType" type="xs:long" minOccurs="0" maxOccurs="1" />
+	std::optional<Enum::IdFormatType> IdFormat;
+	std::optional<std::string> ItemTypes;
+	//<xs:element name="PropertySetName" type="t:SearchResultsPropertySetNameType" minOccurs="0" maxOccurs="1" />
+	std::optional<tRestriction> SearchRestrictions;
+	//<xs:element name="IncludeDeleted" type="xs:boolean" minOccurs="0" maxOccurs="1" />
+	std::optional<std::string> SortOrder;
+	//<xs:element name="KeywordMatchOption" type="t:MatchOptionsType" default="Prefix" minOccurs="0" maxOccurs="1"/>
+};
+
+/**
+ * Types.xsd:9255
+ */
+struct GX_EXPORT tSearchResults {
+	std::vector<sItem> Items;
+	//<xs:element name="Conversations" minOccurs="0" maxOccurs="1">
+	//<xs:element name="People" minOccurs="0" maxOccurs="1">
+	bool MoreResultsAvailable = false;
+	int32_t RefinerTelemetryBatchId = 0;
+	//<xs:element name="SearchRefiners" minOccurs="0" maxOccurs="1">
+	//<xs:element name="DiagnosticsData" type="t:SearchDiagnosticsType" minOccurs="0" maxOccurs="1" />
+	int32_t SearchResultsCount = 0;
+	int32_t TotalResultsCount = 0;
+	std::vector<std::string> SearchTerms;
+	std::string QueryId;
+	//<xs:element name="MailboxesInformation" minOccurs="0" maxOccurs="1">
+
+	void serialize(tinyxml2::XMLElement *) const;
+};
+
+/**
+ * Messages.xsd:4437
+ */
+struct GX_EXPORT mExecuteSearchResponse : public mResponseMessageType {
+	using mResponseMessageType::success;
+
+	std::optional<tSearchResults> SearchResults;
+
+	void serialize(tinyxml2::XMLElement *) const;
+};
+
+/**
  * Messages.xsd:4449
  */
 struct GX_EXPORT mEndSearchSessionRequest {

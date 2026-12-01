@@ -2732,6 +2732,72 @@ void mGetSearchSuggestionsResponse::serialize(XMLElement *xml) const
 	XMLDUMPM(SearchSuggestions);
 }
 
+mExecuteSearchRequest::mExecuteSearchRequest(const XMLElement *xml) :
+	XMLINIT(SearchSessionId),
+	SearchScope(xml->FirstChildElement("SearchScope")), XMLINIT(Query),
+	XMLINIT(ResultRowCount), XMLINIT(ResultRowOffset), XMLINIT(IdFormat),
+	XMLINIT(ItemTypes), XMLINIT(SearchRestrictions), XMLINIT(SortOrder)
+{}
+
+/**
+ * Return the name of an item type as ExecuteSearch reports it
+ *
+ * EXC names most types like the schema does, but not for messages.
+ */
+static const char *searchTypeName(const sItem &item)
+{
+	return std::visit([](const auto &i) STATIC_IN_CXX23 -> const char * {
+		using T = std::decay_t<decltype(i)>;
+		if constexpr (std::is_same_v<T, tMessage>)
+			return "Message";
+		else if constexpr (std::is_same_v<T, tMeetingMessage>)
+			return "MeetingMessageType";
+		else if constexpr (std::is_same_v<T, tMeetingRequestMessage>)
+			return "MeetingRequestMessageType";
+		else if constexpr (std::is_same_v<T, tMeetingResponseMessage>)
+			return "MeetingResponseMessageType";
+		else if constexpr (std::is_same_v<T, tMeetingCancellationMessage>)
+			return "MeetingCancellationMessageType";
+		else if constexpr (std::is_same_v<T, tCalendarItem>)
+			return "CalendarItemType";
+		else if constexpr (std::is_same_v<T, tContact>)
+			return "ContactItemType";
+		else if constexpr (std::is_same_v<T, tTask>)
+			return "TaskType";
+		else
+			return "ItemType";
+	}, item);
+}
+
+void tSearchResults::serialize(XMLElement *xml) const
+{
+	if (!Items.empty()) {
+		auto list = xml->InsertNewChildElement("t:Items");
+		for (const sItem &item : Items) {
+			auto e = list->InsertNewChildElement("t:Item");
+			e->SetAttribute("xsi:type", searchTypeName(item));
+			std::visit([e](const auto &i) { i.serialize(e); }, item);
+		}
+	}
+	XMLDUMPT(MoreResultsAvailable);
+	XMLDUMPT(RefinerTelemetryBatchId);
+	XMLDUMPT(SearchResultsCount);
+	XMLDUMPT(TotalResultsCount);
+	if (!SearchTerms.empty()) {
+		auto terms = xml->InsertNewChildElement("t:SearchTerms");
+		for (const auto &term : SearchTerms)
+			terms->InsertNewChildElement("t:SearchTerm")->SetText(term.c_str());
+	}
+	if (!QueryId.empty())
+		xml->InsertNewChildElement("t:QueryId")->SetAttribute("Id", QueryId.c_str());
+}
+
+void mExecuteSearchResponse::serialize(XMLElement *xml) const
+{
+	mResponseMessageType::serialize(xml);
+	XMLDUMPM(SearchResults);
+}
+
 mEndSearchSessionRequest::mEndSearchSessionRequest(const XMLElement *xml) :
 	XMLINIT(SearchSessionId)
 {}

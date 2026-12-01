@@ -3342,6 +3342,25 @@ sFolder update_folder(const context &ctx, const sFolderSpec &folder,
 
 namespace {
 
+/* Largest page that EXC returns */
+static constexpr int64_t searchPageSize = 25;
+
+enum class SearchKind : uint8_t { mail, message, calendar, contacts };
+
+/**
+ * @hidePrivate: The reader does not see private items
+ */
+struct SearchFolder {
+	std::string dir;
+	uint64_t fid = 0;
+	bool hidePrivate = false;
+};
+
+struct SearchHit {
+	uint64_t time = 0, mid = 0;
+	size_t folder = 0;
+};
+
 static bool listNamesAny(const std::optional<std::string> &list)
 {
 	std::vector<std::string> words;
@@ -3515,6 +3534,66 @@ static SRestriction *searchRestriction(const Search::Node &node, proptag_t categ
 	return resGroup(RES_OR, nodes);
 }
 
+static bool searchCoversClass(SearchKind kind, const char *cls)
+{
+	switch (kind) {
+	case SearchKind::calendar:
+		return cls != nullptr && class_match_prefix(cls, "IPF.Appointment") == 0;
+	case SearchKind::contacts:
+		return cls != nullptr && class_match_prefix(cls, "IPF.Contact") == 0;
+	case SearchKind::message:
+		return cls == nullptr || *cls == '\0' ||
+	               class_match_prefix(cls, "IPF.Note") == 0;
+	case SearchKind::mail:
+		break;
+	}
+	return cls == nullptr || class_match_prefix(cls, "IPF.Contact") != 0;
+}
+
+static tFolderId searchFolderId(const std::string &id)
+{
+	auto bin = base64_decode(id);
+	if (bin.size() != 47)
+		throw mb_error::InvalidIdMalformed(E3648);
+	tFolderId fid(sBase64Binary(std::move(bin)), tFolderId::ID_GUESS);
+	if (fid.type != tFolderId::ID_FOLDER)
+		throw mb_error::InvalidIdMalformed(E3648);
+	return fid;
+}
+
+/*
+ * A folder is searched without its subfolders, whatever IsDeepTraversal
+ * says. EXC does so as well.
+ */
+static std::vector<SearchFolder> searchFolders(const context &ctx,
+    const sSearchScope &scope, SearchKind kind)
+{
+	std::vector<SearchFolder> folders;
+	for (const auto &primary : scope.PrimaryMailboxSearchScope) {
+		if (!primary.FolderId && !primary.WellKnownFolder)
+			continue;
+		sFolderSpec folder = primary.FolderId ?
+			ctx.resolveFolder(searchFolderId(*primary.FolderId)) :
+			ctx.resolveFolder(*primary.WellKnownFolder);
+		std::string dir = ctx.getDir(folder);
+		auto rights = itemRights(ctx, dir, folder.folderId);
+		if (!(rights & frightsReadAny))
+			throw mb_error::AccessDenied(E3647);
+
+		static constexpr proptag_t tags[] = {PR_CONTAINER_CLASS};
+		auto props = ctx.getFolderProps(dir, folder.folderId, tags);
+		auto cls = props.get<const char>(PR_CONTAINER_CLASS);
+		if (!searchCoversClass(kind, cls))
+			continue;
+		/* Scopes may name a folder twice */
+		if (std::none_of(folders.begin(), folders.end(), [&](const SearchFolder &f)
+		    { return f.fid == folder.folderId && f.dir == dir; }))
+			folders.emplace_back(SearchFolder{dir, folder.folderId,
+				!ctx.seesPrivateItems(dir, folder, rights)});
+	}
+	return folders;
+}
+
 }
 
 /* Nothing is prepared ahead of a search. The request is only validated. */
@@ -3549,6 +3628,131 @@ mGetSearchSuggestionsResponse execute(mGetSearchSuggestionsRequest &&request, co
 	auto &suggestions = data.SearchSuggestions.emplace();
 	suggestions.TDSuggestionsBatchId = ++batch;
 	suggestions.TDSuggestionsInstanceId = instance;
+	data.success();
+	return data;
+}
+
+/**
+ * @filter: Builds the restriction for the SearchRestrictions of the request,
+ *          once per store. The parser for those lives in ews.
+ */
+mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
+    const context &ctx, res_builder filter, void *arg)
+{
+	mExecuteSearchResponse data;
+	checkSearchSession(request.SearchSessionId);
+	if (!request.SearchScope.any)
+		throw mb_error::InvalidArgument(E3636);
+	auto types = gx_split_ws(request.ItemTypes.value_or(""));
+	if (types.size() != 1 || types[0] == "None")
+		throw mb_error::InvalidArgument(E3641);
+
+	SearchKind kind = types[0] == "MailItems" ? SearchKind::mail :
+	                  types[0] == "MessageItems" ? SearchKind::message :
+	                  types[0] == "CalendarItems" ? SearchKind::calendar :
+	                  types[0] == "Contacts" ? SearchKind::contacts :
+	                  throw mb_error::InvalidArgument(E3642);
+	checkSearchIdFormat(request.IdFormat);
+	if (request.SortOrder && *request.SortOrder == "Relevance")
+		throw mb_error::InvalidArgument(E3645);
+	int64_t rowCount = request.ResultRowCount.value_or(searchPageSize);
+	int64_t offset = request.ResultRowOffset.value_or(0);
+	if (rowCount < 0 || offset < 0)
+		throw mb_error::InvalidArgument(E3643);
+	rowCount = std::min(rowCount, searchPageSize);
+	auto query = Search::parse(request.Query.value_or(std::string()));
+	if (query.tooComplex)
+		throw mb_error::InternalServerError(E3644);
+
+	auto &results = data.SearchResults.emplace();
+	results.SearchTerms = std::move(query.terms);
+	results.QueryId = GUID::random_new().repr();
+	/* Exchange sets MoreResultsAvailable when it did not search at all */
+	results.MoreResultsAvailable = query.empty || rowCount == 0;
+	std::vector<SearchHit> hits;
+	std::vector<SearchFolder> folders;
+	if (!results.MoreResultsAvailable)
+		folders = searchFolders(ctx, request.SearchScope, kind);
+
+	auto &exmdb = ctx.be().exmdb;
+	SORT_ORDER sortKey{PROP_TYPE(PR_MESSAGE_DELIVERY_TIME),
+		PROP_ID(PR_MESSAGE_DELIVERY_TIME), TABLE_SORT_DESCEND};
+	const SORTORDER_SET sort{1, 0, 0, &sortKey};
+	uint64_t wanted = static_cast<uint64_t>(offset) + rowCount, total = 0;
+	std::string lastDir;
+	SRestriction *res = nullptr;
+
+	for (size_t i = 0; i < folders.size(); ++i) {
+		const auto &folder = folders[i];
+		const std::string &dir = folder.dir;
+		if (dir != lastDir) {
+			sGetNameId getId = [&](const property_name &name) {
+				return ctx.getNamedPropId(dir, name);
+			};
+			auto catId = ctx.getNamedPropId(dir, NtCategories);
+			proptag_t catTag = catId != 0 ? PROP_TAG(PT_MV_UNICODE, catId) : 0;
+			res = searchRestriction(query.root, catTag);
+			if (filter != nullptr)
+				res = tRestriction::all(res, filter(arg, getId, essdnResolver(ctx)));
+			lastDir = dir;
+		}
+		const auto *folderRes = !folder.hidePrivate ? res :
+		                        tRestriction::all(context::construct<SRestriction>(*res), matchPrivate(false));
+		uint32_t tableId = 0, found = 0;
+		if (!exmdb.load_content_table(dir.c_str(), CP_UTF8, folder.fid,
+		    nullptr, TABLE_FLAG_NONOTIFICATIONS, folderRes, &sort,
+		    &tableId, &found))
+			throw mb_error::InternalServerError(E3646);
+		auto unloadTable = HX::make_scope_exit([&, tableId] {
+			exmdb.unload_table(dir.c_str(), tableId);
+		});
+		total += found;
+		if (found == 0)
+			continue;
+
+		static constexpr std::array<proptag_t, 3> tags = {PidTagMid,
+			PR_MESSAGE_DELIVERY_TIME, PR_LAST_MODIFICATION_TIME};
+		TARRAY_SET table{};
+		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
+		    CP_UTF8, tableId, tags, 0, found, &table))
+			throw mb_error::InternalServerError(E3646);
+		for (const TPROPVAL_ARRAY &row : table) {
+			auto mid = row.get<const uint64_t>(PidTagMid);
+			if (mid == nullptr)
+				continue;
+			/* Drafts have no delivery time */
+			auto time = row.get<const uint64_t>(PR_MESSAGE_DELIVERY_TIME);
+			if (time == nullptr)
+				time = row.get<const uint64_t>(PR_LAST_MODIFICATION_TIME);
+			hits.emplace_back(SearchHit{time != nullptr ? *time : 0, *mid, i});
+		}
+	}
+
+	std::stable_sort(hits.begin(), hits.end(), [](const SearchHit &a, const SearchHit &b)
+		{ return a.time > b.time; });
+	if (static_cast<uint64_t>(offset) < hits.size())
+		hits.erase(hits.begin(), hits.begin() + offset);
+	else
+		hits.clear();
+	if (hits.size() > static_cast<uint64_t>(rowCount))
+		hits.resize(rowCount);
+	if (!folders.empty())
+		results.MoreResultsAvailable = total > wanted;
+
+	sShape shape{tItemResponseShape()};
+	for (const auto &hit : hits) try {
+		const std::string &dir = folders[hit.folder].dir;
+		ctx.getNamedTags(dir, shape);
+		auto props = ctx.getItemProps(dir, hit.mid, shape.proptags_vec());
+		shape.clean();
+		shape.properties(props);
+		results.Items.emplace_back(tItem::create(shape));
+	} catch (const DispatchError &err) {
+		/* The item may have been deleted since the table was read */
+		mlog(LV_WARN, "%s: ExecuteSearch skipped an item: %s",
+		     ctx.be().tag, err.what());
+	}
+	results.SearchResultsCount = results.Items.size();
 	data.success();
 	return data;
 }
