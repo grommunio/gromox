@@ -75,20 +75,114 @@ errno_t kdb_user_map::read(const char *file)
 	return 0;
 }
 
+}
+
+namespace {
+
+struct ks_tags {
+	gromox::proptag_t addrtype, emaddr, entryid, srchkey, smtpaddr;
+};
+
+class ks_datum {
+	public:
+	ks_datum(const TPROPVAL_ARRAY &, const ks_tags &);
+	bool needs_change(const char *want_type) const;
+	const char *get_smtpaddr(const char *want_type, const gromox::kdb_user_map &) const;
+
+	private:
+	const char *smtpaddr = nullptr, *addrtype = nullptr, *emaddr = nullptr;
+	std::string entryid_addrtype, entryid_emaddr;
+};
+
 /**
- * @match_addrtype: the addrtype an item is required to have for it to be processed
+ * @props:       The object's entire property list
+ * @tags:        The set of tied-together properties (addrtype/emaddr/entryid) for
+ *               one datum (like sender, OR delegate, OR recipient, etc.)
  *
- * Returns 0 when no property was changed, >0 when any property was changed,
- * or <0 on error.
+ * Look at the different tags of the datum, and parse entryids. Returns the
+ * broken-down form of the datum.
  */
+ks_datum::ks_datum(const TPROPVAL_ARRAY &props, const ks_tags &tags)
+{
+	smtpaddr  = props.get<const char>(tags.smtpaddr);
+	addrtype  = props.get<const char>(tags.addrtype);
+	emaddr    = props.get<const char>(tags.emaddr);
+	auto bptr = props.get<const BINARY>(tags.entryid);
+	if (bptr == nullptr)
+		return;
+
+	std::string_view bin = *bptr;
+	if (bin.size() < 20)
+		return;
+	EXT_PULL ext_pull;
+	FLATUID provider_uid;
+	uint32_t flags = 0;
+	ext_pull.init(bin.data(), bin.size(), nullptr, EXT_FLAG_UTF16);
+	if (ext_pull.g_uint32(&flags) != pack_result::ok || flags != 0 ||
+	    ext_pull.g_guid(&provider_uid) != pack_result::ok)
+		return;
+	ext_pull.m_offset = 0;
+	if (provider_uid == muidEMSAB) {
+		if (!emsab_to_parts(ext_pull, entryid_addrtype, entryid_emaddr))
+			entryid_addrtype.clear();
+	} else if (provider_uid == muidOOP) {
+		if (!oneoff_to_parts(ext_pull, entryid_addrtype, entryid_emaddr))
+			entryid_addrtype.clear();
+	}
+}
+
+/**
+ * Return a bool whether the datum should be replaced. This is the case if
+ * any of the propvals has the form of a @want_type.
+ */
+bool ks_datum::needs_change(const char *want_type) const
+{
+	if (addrtype != nullptr && strcasecmp(addrtype, want_type) == 0)
+		return true;
+	if (strcasecmp(entryid_addrtype.c_str(), want_type) == 0)
+		return true;
+	return false;
+}
+
+/**
+ * Yields the SMTP substitution address for a datum.
+ */
+const char *ks_datum::get_smtpaddr(const char *want_type,
+    const gromox::kdb_user_map &umap) const
+{
+	if (smtpaddr != nullptr)
+		return smtpaddr;
+	if (addrtype != nullptr && strcasecmp(addrtype, "SMTP") == 0 &&
+	    emaddr != nullptr)
+		return emaddr;
+	if (strcasecmp(entryid_addrtype.c_str(), "SMTP") == 0 &&
+	    entryid_emaddr.size() > 0)
+		return entryid_emaddr.c_str();
+	if (addrtype != nullptr && strcasecmp(addrtype, want_type) == 0 &&
+	    emaddr != nullptr) {
+		auto repl = umap.login_to_email.find(emaddr);
+		if (repl != umap.login_to_email.cend())
+			return repl->second.c_str();
+	}
+	if (strcasecmp(entryid_addrtype.c_str(), want_type) == 0 &&
+	    entryid_emaddr.size() > 0) {
+		auto repl = umap.login_to_email.find(entryid_emaddr);
+		if (repl != umap.login_to_email.cend())
+			return repl->second.c_str();
+	}
+	return nullptr;
+}
+
+}
+
+namespace gromox {
+
 static std::pair<bool, ec_error_t>
 subst_addrs_entryids(const kdb_user_map &umap, const char *match_addrtype,
     TPROPVAL_ARRAY &ar)
 {
 	bool changed_anything = false;
-	static constexpr struct {
-		proptag_t addrtype, emaddr, entryid, srchkey, smtpaddr;
-	} propsets[] = {
+	static constexpr struct ks_tags propsets[] = {
 		{PR_SENT_REPRESENTING_ADDRTYPE, PR_SENT_REPRESENTING_EMAIL_ADDRESS, PR_SENT_REPRESENTING_ENTRYID, PR_SENT_REPRESENTING_SEARCH_KEY, PR_SENT_REPRESENTING_SMTP_ADDRESS},
 		{PR_ORIGINAL_SENDER_ADDRTYPE, PR_ORIGINAL_SENDER_EMAIL_ADDRESS, PR_ORIGINAL_SENDER_ENTRYID, PR_ORIGINAL_SENDER_SEARCH_KEY},
 		{PR_ORIGINAL_SENT_REPRESENTING_ADDRTYPE, PR_ORIGINAL_SENT_REPRESENTING_EMAIL_ADDRESS, PR_ORIGINAL_SENT_REPRESENTING_ENTRYID, PR_ORIGINAL_SENT_REPRESENTING_SEARCH_KEY},
@@ -100,22 +194,12 @@ subst_addrs_entryids(const kdb_user_map &umap, const char *match_addrtype,
 		{PR_ADDRTYPE, PR_EMAIL_ADDRESS, PR_ENTRYID, PR_SEARCH_KEY, PR_SMTP_ADDRESS},
 	};
 	for (const auto &tags : propsets) {
-		const char *smtpaddr = nullptr;
-		/* If we already have PR.*SMTP_ADDRESS, just use that */
-		if (tags.smtpaddr != 0)
-			smtpaddr = ar.get<const char>(tags.smtpaddr);
-		if (smtpaddr == nullptr) {
-			auto at = ar.get<const char>(tags.addrtype);
-			if (at == nullptr || strcasecmp(at, match_addrtype) != 0)
-				continue;
-			auto em = ar.get<const char>(tags.emaddr);
-			if (em == nullptr)
-				continue;
-			auto repl = umap.login_to_email.find(em);
-			if (repl == umap.login_to_email.cend())
-				continue;
-			smtpaddr = repl->second.c_str();
-		}
+		ks_datum grp(ar, tags);
+		if (!grp.needs_change(match_addrtype))
+			continue;
+		auto smtpaddr = grp.get_smtpaddr(match_addrtype, umap);
+		if (smtpaddr == nullptr)
+			continue;
 
 		ONEOFF_ENTRYID e{};
 		e.ctrl_flags    = MAPI_ONE_OFF_NO_RICH_INFO | MAPI_ONE_OFF_UNICODE;
