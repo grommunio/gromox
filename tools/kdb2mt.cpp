@@ -29,12 +29,12 @@
 #include <gromox/ext_buffer.hpp>
 #include <gromox/mapi_types.hpp>
 #include <gromox/fileio.h>
+#include <gromox/genimport.hpp>
 #include <gromox/json.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/usercvt.hpp>
 #include <gromox/textmaps.hpp>
 #include <gromox/util.hpp>
-#include "genimport.hpp"
 #include "kdbsub.cpp"
 #include "staticnpmap.cpp"
 

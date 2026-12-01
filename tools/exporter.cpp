@@ -19,6 +19,7 @@
 #include <gromox/algorithm.hpp>
 #include <gromox/config_file.hpp>
 #include <gromox/exmdb_client.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/ical.hpp>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/oxcmail.hpp>
@@ -27,7 +28,6 @@
 #include <gromox/textmaps.hpp>
 #include <gromox/tnef.hpp>
 #include <gromox/vcard.hpp>
-#include "genimport.hpp"
 #include "mbop.hpp"
 
 using namespace std::string_literals;

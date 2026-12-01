@@ -19,6 +19,7 @@
 #include <gromox/exmdb_client.hpp>
 #include <gromox/exmdb_rpc.hpp>
 #include <gromox/ext_buffer.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/json.hpp>
 #include <gromox/mail.hpp>
 #include <gromox/ruleproc.hpp>
@@ -26,7 +27,6 @@
 #include <gromox/textmaps.hpp>
 #include <gromox/tie.hpp>
 #include <gromox/util.hpp>
-#include "genimport.hpp"
 #include "staticnpmap.cpp"
 
 using namespace gromox;

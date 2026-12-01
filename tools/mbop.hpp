@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdio>
-#include "genimport.hpp"
+#include <gromox/genimport.hpp>
 
 /*
  * Override HX_getopt_help_cb because it calls exit(0), which is really bad for

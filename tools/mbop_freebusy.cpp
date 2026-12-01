@@ -11,9 +11,9 @@
 #include <libHX/option.h>
 #include <gromox/config_file.hpp>
 #include <gromox/freebusy.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/paths.h>
-#include "genimport.hpp"
 #include "mbop.hpp"
 
 using namespace gromox;

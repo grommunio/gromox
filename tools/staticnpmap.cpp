@@ -6,8 +6,8 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <gromox/genimport.hpp>
 #include <gromox/mapidefs.h>
-#include "genimport.hpp"
 
 struct namedprop_bimap {
 	public:

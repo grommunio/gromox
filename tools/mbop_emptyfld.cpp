@@ -9,9 +9,9 @@
 #include <libHX/scope.hpp>
 #include <libHX/string.h>
 #include <gromox/exmdb_client.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/rop_util.hpp>
-#include "genimport.hpp"
 #include "mbop.hpp"
 
 using namespace gromox;

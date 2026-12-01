@@ -30,11 +30,11 @@
 #include <gromox/element_data.hpp>
 #include <gromox/ext_buffer.hpp>
 #include <gromox/fileio.h>
+#include <gromox/genimport.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/textmaps.hpp>
 #include <gromox/tie.hpp>
 #include <gromox/util.hpp>
-#include "genimport.hpp"
 #include "staticnpmap.cpp"
 
 using namespace std::string_literals;

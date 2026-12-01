@@ -12,10 +12,10 @@
 #include <libHX/option.h>
 #include <libHX/string.h>
 #include <gromox/exmdb_client.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/sent_copy.hpp>
 #include <gromox/util.hpp>
-#include "genimport.hpp"
 #include "mbop.hpp"
 
 using namespace gromox;

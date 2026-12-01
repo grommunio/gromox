@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <utility>
 #include <libHX/string.h>
+#include <gromox/genimport.hpp>
 #include <gromox/ical.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/mime.hpp>
@@ -14,7 +15,6 @@
 #include <gromox/rop_util.hpp>
 #include <gromox/vcard.hpp>
 #include "../tools/staticnpmap.cpp"
-#include "../tools/genimport.hpp"
 #undef assert
 #define assert(x) do { if (!(x)) { printf("%s failed\n", #x); return EXIT_FAILURE; } } while (false)
 

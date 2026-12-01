@@ -19,6 +19,7 @@
 #include <gromox/config_file.hpp>
 #include <gromox/exmdb_rpc.hpp>
 #include <gromox/ext_buffer.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/ical.hpp>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/oxcmail.hpp>
@@ -28,7 +29,6 @@
 #include <gromox/tnef.hpp>
 #include <gromox/util.hpp>
 #include <gromox/vcard.hpp>
-#include "genimport.hpp"
 #include "staticnpmap.cpp"
 
 using namespace std::string_literals;

@@ -11,11 +11,11 @@
 #include <libHX/option.h>
 #include <libHX/scope.hpp>
 #include <gromox/exmdb_client.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/process.hpp>
 #include <gromox/util.hpp>
-#include "genimport.hpp"
 #include "mbop.hpp"
 
 using namespace gromox;

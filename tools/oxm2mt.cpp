@@ -17,10 +17,10 @@
 #include <gromox/defs.h>
 #include <gromox/element_data.hpp>
 #include <gromox/ext_buffer.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/textmaps.hpp>
 #include <gromox/tie.hpp>
 #include <gromox/util.hpp>
-#include "genimport.hpp"
 #include "staticnpmap.cpp"
 
 using namespace gromox;
