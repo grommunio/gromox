@@ -436,7 +436,7 @@ http_status mod_fastcgi_take_request(http_context *phttp)
 		phttp->log(LV_INFO, "rejected because Content-Length too large "
 			"(%llu > %zu; http.cfg:http_rqbody_max_size)",
 			static_cast<unsigned long long>(rq.content_len), g_rqbody_max_size);
-		return http_status::bad_request_CL;
+		return http_status::payload_too_large_CL;
 	}
 	auto pcontext = &g_context_list[phttp->context_id];
 	pcontext->last_time = tp_now();

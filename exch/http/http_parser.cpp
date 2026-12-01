@@ -478,6 +478,7 @@ static const char *status_text(http_status s)
 	case not_found: return "Not Found";
 	case method_not_allowed: return "Method Not Allowed";
 	case timeout: return "Request Timeout";
+	case payload_too_large: return "Content Too Large";
 	case uri_too_long: return "URI Too Long";
 	case range_insatisfiable: return "Range Not Satisfiable";
 	case too_many_ranges: return "Too Many Ranges";
