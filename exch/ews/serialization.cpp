@@ -2688,6 +2688,36 @@ void mAddEntityFeedbackResponse::serialize(XMLElement *xml) const
 	XMLDUMPM(ErrorDetails);
 }
 
+sSearchScope::sSearchScope(const XMLElement *xml)
+{
+	if (xml == nullptr)
+		return;
+	any = xml->FirstChildElement() != nullptr;
+	for (auto e = xml->FirstChildElement("PrimaryMailboxSearchScope"); e != nullptr;
+	     e = e->NextSiblingElement("PrimaryMailboxSearchScope")) {
+		auto &scope = PrimaryMailboxSearchScope.emplace_back();
+		auto folder = e->FirstChildElement("FolderScope");
+		if (folder == nullptr)
+			continue;
+		if (auto id = folder->FirstChildElement("FolderId")) {
+			auto attr = id->Attribute("Id");
+			scope.FolderId.emplace(znul(attr));
+		} else if (auto wk = folder->FirstChildElement("WellKnownFolder")) {
+			auto name = wk->GetText();
+			scope.WellKnownFolder.emplace(std::string_view(znul(name)));
+		}
+	}
+}
+
+mStartSearchSessionRequest::mStartSearchSessionRequest(const XMLElement *xml) :
+	XMLINIT(SearchSessionId), XMLINIT(WarmupOptions),
+	SearchScope(xml->FirstChildElement("SearchScope")), XMLINIT(IdFormat)
+{}
+
+mEndSearchSessionRequest::mEndSearchSessionRequest(const XMLElement *xml) :
+	XMLINIT(SearchSessionId)
+{}
+
 mFindPeopleRequest::mFindPeopleRequest(const XMLElement *xml) :
 	XMLINIT(QueryString)
 {}

@@ -111,6 +111,7 @@ E(SendItem);
 E(SetUserOofSettings);
 E(UpdateInboxRules);
 #undef E
+extern GX_EXPORT Structures::mResponseMessageType execute(Structures::mStartSearchSessionRequest &&, const context &);
 extern GX_EXPORT sMoveCopyFolderResponse execute(const Structures::mBaseMoveCopyFolder &, const context &);
 extern GX_EXPORT sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, const context &);
 extern GX_EXPORT Structures::sFolder update_folder(const context &, const Structures::sFolderSpec &, const folder_patch &);

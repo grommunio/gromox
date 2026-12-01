@@ -4643,6 +4643,49 @@ struct GX_EXPORT mAddEntityFeedbackResponse : public mResponseMessageType {
 };
 
 /**
+ * Types.xsd:9062
+ *
+ * Only scopes within the primary mailbox are evaluated.
+ */
+struct GX_EXPORT sSearchScope {
+	sSearchScope() = default;
+	explicit sSearchScope(const tinyxml2::XMLElement *);
+
+	struct Primary {
+		/* Types.xsd:9008 */
+		std::optional<tDistinguishedFolderId> WellKnownFolder;
+		std::optional<std::string> FolderId; ///< Depends on IdFormat
+	};
+
+	bool any = false; ///< At least one scope is named
+	std::vector<Primary> PrimaryMailboxSearchScope;
+};
+
+/**
+ * Messages.xsd:4311
+ */
+struct GX_EXPORT mStartSearchSessionRequest {
+	explicit mStartSearchSessionRequest(const tinyxml2::XMLElement *);
+
+	std::optional<std::string> SearchSessionId;
+	std::optional<std::string> WarmupOptions;
+	//<xs:element name="SuggestionTypes" type="t:SuggestionKindType" minOccurs="1" maxOccurs="1" />
+	sSearchScope SearchScope;
+	std::optional<Enum::IdFormatType> IdFormat;
+	//<xs:element name="ApplicationId" type="xs:string" minOccurs="0" maxOccurs="1" />
+	//<xs:element name="Scenario" type="xs:string" minOccurs="0" maxOccurs="1" />
+};
+
+/**
+ * Messages.xsd:4449
+ */
+struct GX_EXPORT mEndSearchSessionRequest {
+	explicit mEndSearchSessionRequest(const tinyxml2::XMLElement *);
+
+	std::optional<std::string> SearchSessionId;
+};
+
+/**
  * Messages.xsd (simplified)
  */
 struct GX_EXPORT mGetPersonaRequest {

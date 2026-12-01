@@ -3335,4 +3335,55 @@ sFolder update_folder(const context &ctx, const sFolderSpec &folder,
 	return result;
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// Instant search
+
+namespace {
+
+static bool listNamesAny(const std::optional<std::string> &list)
+{
+	std::vector<std::string> words;
+	if (list.has_value())
+		words = gx_split_ws(*list);
+	return std::any_of(words.begin(), words.end(),
+	       [](const std::string &w) { return w != "None"; });
+}
+
+/*
+ * Exchange accepts any GUID except the null GUID, even one that
+ * StartSearchSession has never seen.
+ */
+static void checkSearchSession(const std::optional<std::string> &id)
+{
+	GUID guid{};
+	if (!id)
+		throw mb_error::InvalidArgument(E3635);
+	if (!guid.from_str(id->c_str()))
+		throw mb_error::InvalidRequest(E3634);
+	if (guid == GUID{})
+		throw mb_error::InvalidArgument(E3635);
+}
+
+static void checkSearchIdFormat(const std::optional<Enum::IdFormatType> &format)
+{
+	if (format && *format != Enum::EwsId)
+		throw mb_error::InvalidArgument(E3638);
+}
+
+}
+
+/* Nothing is prepared ahead of a search. The request is only validated. */
+mResponseMessageType execute(mStartSearchSessionRequest &&request, const context &)
+{
+	checkSearchSession(request.SearchSessionId);
+	if (!listNamesAny(request.WarmupOptions))
+		throw mb_error::InvalidArgument(E3637);
+	if (!request.SearchScope.any)
+		throw mb_error::InvalidArgument(E3636);
+	checkSearchIdFormat(request.IdFormat);
+	mResponseMessageType data;
+	data.success();
+	return data;
+}
+
 }

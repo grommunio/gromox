@@ -261,6 +261,48 @@ void process(mFindPeopleRequest &&request, XMLElement *response, const EWSContex
 	execute(std::move(request), ctx).serialize(response);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+//
+// Instant search
+
+namespace {
+
+/*
+ * Exchange answers a search request that it cannot parse with a SOAP fault,
+ * and any other error with an error response.
+ */
+static mResponseMessageType searchError(const EWSError &err)
+{
+	if (err.type == "ErrorInvalidRequest")
+		throw err;
+	return mResponseMessageType(err);
+}
+
+}
+
+void process(mStartSearchSessionRequest &&request, XMLElement *response,
+    const EWSContext &ctx)
+{
+	response->SetName("m:StartSearchSessionResponse");
+
+	mResponseMessageType data;
+	try {
+		data = execute(std::move(request), ctx);
+	} catch (const EWSError &err) {
+		data = searchError(err);
+	}
+	data.serialize(response);
+}
+
+void process(mEndSearchSessionRequest &&, XMLElement *response, const EWSContext &)
+{
+	response->SetName("m:EndSearchSessionResponse");
+
+	mResponseMessageType data;
+	data.success();
+	data.serialize(response);
+}
+
 void process(mGetPersonaRequest &&request, XMLElement *response, const EWSContext &ctx)
 {
 	response->SetName("m:GetPersonaResponseMessage");
@@ -2272,7 +2314,7 @@ static void upd_check_resolved(const EWSContext &ctx, const std::string &dir,
 		    !(*flags & recipSendable))) || ctx.addressable(row))
 			continue;
 		auto name = row.get<const char>(PR_DISPLAY_NAME);
-		throw EWSError::InvalidRecipients(E3618(name != nullptr ? name : ""));
+		throw EWSError::InvalidRecipients(E3618(znul(name)));
 	}
 }
 

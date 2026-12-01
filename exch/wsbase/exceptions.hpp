@@ -72,6 +72,7 @@ class GX_EXPORT mb_error : public DispatchError {
 	ERR(ImpersonationFailed) ///< Impersonation could not be setup properly
 	ERR(InboxRulesValidationError) ///< At least one inbox rule operation does not validate
 	ERR(InternalServerError) ///< Generic error
+	ERR(InvalidArgument) ///< Value of a request element is not acceptable
 	ERR(InvalidAttachmentId) ///< Cannot deserialize attachment ID
 	ERR(InvalidFolderId) ///< Cannot deserialize folder ID
 	ERR(InvalidFreeBusyViewType) ///< Requested free busy view type is invalid
@@ -84,6 +85,7 @@ class GX_EXPORT mb_error : public DispatchError {
 	ERR(InvalidPercentCompleteValue) ///< PercentComplete outside 0 to 100
 	ERR(InvalidPropertySet) ///< Property cannot be set on this item
 	ERR(InvalidRecipients) ///< Recipient list is malformed
+	ERR(InvalidRequest) ///< Request cannot be understood
 	ERR(InvalidRestriction) ///< Restriction cannot be deserialized
 	ERR(InvalidRoutingType) ///< RoutingType holds an unrecognized value
 	ERR(InvalidSendItemSaveSettings) ///< Specifying target folder when not saving
@@ -698,6 +700,11 @@ E(3630, "only messages of a private store can be sent later");
 E(3631, "the message was submitted before");
 E(3632, "failed to write the sender of the message to send later");
 E(3633, "failed to submit the message for a later send");
+E(3634, "SearchSessionId is not a GUID");
+E(3635, "SearchSessionId must not be the null GUID");
+E(3636, "no search scope specified");
+E(3637, "WarmupOptions does not name anything to prepare");
+E(3638, "IdFormat is not supported by this operation");
 
 #undef E
 }
