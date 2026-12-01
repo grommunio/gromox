@@ -2541,7 +2541,11 @@ static int me_minst(std::span<char *> argv, int sockd) try
 	uint64_t outmid = 0, outcn = 0;
 	if (!exmdb_client->write_message(argv[1], CP_ACP,
 	    eid_t(1, folder_id), pmsgctnt.get(), djson.c_str(),
-	    &outmid, &outcn, &e_result) || e_result != ecSuccess)
+	    &outmid, &outcn, &e_result))
+		return MIDB_E_MDB_WRITEMESSAGE;
+	if (e_result == MAPI_E_STORE_FULL)
+		return MIDB_E_MAILBOX_FULL;
+	if (e_result != ecSuccess)
 		return MIDB_E_MDB_WRITEMESSAGE;
 	return cmd_write(sockd, "TRUE\r\n");
 } catch (const std::bad_alloc &) {
