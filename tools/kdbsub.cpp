@@ -81,8 +81,9 @@ errno_t kdb_user_map::read(const char *file)
  * Returns 0 when no property was changed, >0 when any property was changed,
  * or <0 on error.
  */
-static int subst_addrs_entryids(const kdb_user_map &umap,
-    const char *match_addrtype, TPROPVAL_ARRAY &ar)
+static std::pair<bool, ec_error_t>
+subst_addrs_entryids(const kdb_user_map &umap, const char *match_addrtype,
+    TPROPVAL_ARRAY &ar)
 {
 	bool changed_anything = false;
 	static constexpr struct {
@@ -145,15 +146,15 @@ static int subst_addrs_entryids(const kdb_user_map &umap,
 		changed_anything = true;
 		if (ar.set(TAGGED_PROPVAL{tags.addrtype, deconst("SMTP")}) == ecServerOOM ||
 		    ar.set(TAGGED_PROPVAL{tags.emaddr, deconst(smtpaddr)}) == ecServerOOM)
-			throw std::bad_alloc();
+			return {changed_anything, ecMAPIOOM};
 		if (tags.entryid != 0 &&
 		    ar.set(TAGGED_PROPVAL{tags.entryid, &ebin}) == ecServerOOM)
-			throw std::bad_alloc();
+			return {changed_anything, ecMAPIOOM};
 		if (tags.srchkey != 0 &&
 		    ar.set(TAGGED_PROPVAL{tags.srchkey, &sbin}) == ecServerOOM)
-			throw std::bad_alloc();
+			return {changed_anything, ecMAPIOOM};
 	}
-	return changed_anything;
+	return {changed_anything, ecSuccess};
 }
 
 }

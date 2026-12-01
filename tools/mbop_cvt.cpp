@@ -40,8 +40,11 @@ static ec_error_t do_message(const kdb_user_map &map, eid_t folder_id, eid_t msg
 	}
 
 	std::unique_ptr<message_content, mc_delete> ctnt(ict->dup());
-	if (subst_addrs_entryids(map, g_match_addrtype, ctnt->proplist) == 0)
-		return ecSuccess; /* nothing to do */
+	auto [changed_anything, err] = subst_addrs_entryids(map, g_match_addrtype, ctnt->proplist);
+	if (err != ecSuccess)
+		return err;
+	if (!changed_anything)
+		return ecSuccess;
 
 	uint64_t change_num = 0;
 	if (!exmdb_client->allocate_cn(g_storedir, &change_num)) {
@@ -54,7 +57,7 @@ static ec_error_t do_message(const kdb_user_map &map, eid_t folder_id, eid_t msg
 		return ecError;
 	}
 	uint64_t outmid{}, outcn{};
-	ec_error_t err = ecSuccess;
+	err = ecSuccess;
 	if (!exmdb_client->write_message(g_storedir, CP_UTF8, folder_id,
 	    ctnt.get(), {}, &outmid, &outcn, &err)) {
 		fprintf(stderr, "exm: write_message RPC failed\n");

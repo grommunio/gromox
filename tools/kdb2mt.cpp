@@ -345,8 +345,11 @@ static void hid_to_tpropval_1(driver &drv, const char *qstr, TPROPVAL_ARRAY &ar)
 			throw std::bad_alloc();
 	}
 
-	if (g_user_map_file != nullptr)
-		subst_addrs_entryids(g_user_map, "ZARAFA", ar);
+	if (g_user_map_file == nullptr)
+		return;
+	auto [changed_anything, err] = subst_addrs_entryids(g_user_map, "ZARAFA", ar);
+	if (err == ecMAPIOOM)
+		throw std::bad_alloc();
 }
 
 static void hid_to_tpropval_mv(driver &drv, const char *qstr, TPROPVAL_ARRAY &ar)
