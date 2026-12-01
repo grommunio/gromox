@@ -32,6 +32,7 @@
 #include <gromox/util.hpp>
 #include "exceptions.hpp"
 #include "ops.hpp"
+#include "search.hpp"
 
 namespace gromox::wsbase::Requests {
 
@@ -3369,6 +3370,149 @@ static void checkSearchIdFormat(const std::optional<Enum::IdFormatType> &format)
 {
 	if (format && *format != Enum::EwsId)
 		throw mb_error::InvalidArgument(E3638);
+}
+
+static SRestriction *resGroup(mapi_rtype rt, const std::vector<SRestriction *> &nodes)
+{
+	auto list = context::construct<SOrRestriction>();
+	list->count = nodes.size();
+	list->pres  = nodes.empty() ? nullptr :
+	              context::alloc<SRestriction>(nodes.size());
+	for (size_t i = 0; i < nodes.size(); ++i)
+		list->pres[i] = *nodes[i];
+	auto res   = context::construct<SRestriction>();
+	res->rt    = rt;
+	res->andor = list;
+	return res;
+}
+
+static SRestriction *resContent(proptag_t tag, const char *text)
+{
+	auto cont = context::construct<SContentRestriction>();
+	cont->fuzzy_level     = FL_SUBSTRING | FL_IGNORECASE;
+	cont->proptag         = tag;
+	cont->propval.proptag = CHANGE_PROP_TYPE(tag, PT_UNICODE);
+	cont->propval.pvalue  = deconst(text);
+	auto res  = context::construct<SRestriction>();
+	res->rt   = RES_CONTENT;
+	res->cont = cont;
+	return res;
+}
+
+static SRestriction *resContentAny(std::initializer_list<proptag_t> tags,
+    const char *text)
+{
+	std::vector<SRestriction *> nodes;
+	for (auto tag : tags)
+		nodes.emplace_back(resContent(tag, text));
+	return resGroup(RES_OR, nodes);
+}
+
+static SRestriction *resSub(proptag_t subobject, const SRestriction *inner)
+{
+	auto sub = context::construct<SSubRestriction>();
+	sub->subobject = subobject;
+	sub->res = *inner;
+	auto res = context::construct<SRestriction>();
+	res->rt  = RES_SUBRESTRICTION;
+	res->sub = sub;
+	return res;
+}
+
+static SRestriction *resBool(proptag_t tag, bool value)
+{
+	auto prop = context::construct<SPropertyRestriction>();
+	prop->relop = relop::eq;
+	prop->proptag = prop->propval.proptag = tag;
+	prop->propval.pvalue = context::construct<uint8_t>(value);
+	auto res  = context::construct<SRestriction>();
+	res->rt   = RES_PROPERTY;
+	res->prop = prop;
+	return res;
+}
+
+static SRestriction *resSender(const char *text)
+{
+	return resContentAny({PR_SENT_REPRESENTING_NAME, PR_SENDER_NAME,
+	       PR_SENT_REPRESENTING_SMTP_ADDRESS, PR_SENDER_SMTP_ADDRESS,
+	       PR_SENT_REPRESENTING_EMAIL_ADDRESS, PR_SENDER_EMAIL_ADDRESS}, text);
+}
+
+static SRestriction *resRecipients(const char *text)
+{
+	return resSub(PR_MESSAGE_RECIPIENTS, resContentAny({PR_DISPLAY_NAME,
+	       PR_SMTP_ADDRESS, PR_EMAIL_ADDRESS}, text));
+}
+
+/**
+ * @categories: Tag of the Keywords property in the searched store, or 0
+ *
+ * The body comes last because it is the only property that is read from
+ * disk.
+ */
+static SRestriction *searchRestriction(const Search::Node &node, proptag_t categories)
+{
+	using Kind  = Search::Node::Kind;
+	using Field = Search::Field;
+	std::vector<SRestriction *> nodes;
+
+	switch (node.kind) {
+	case Kind::all:
+	case Kind::any:
+		for (const auto &child : node.children)
+			nodes.emplace_back(searchRestriction(child, categories));
+		return resGroup(node.kind == Kind::all ? RES_AND : RES_OR, nodes);
+	case Kind::negate: {
+		auto xnot = context::construct<SNotRestriction>();
+		xnot->res = *searchRestriction(node.children.front(), categories);
+		auto res  = context::construct<SRestriction>();
+		res->rt   = RES_NOT;
+		res->xnot = xnot;
+		return res;
+	}
+	case Kind::none:
+		/* An empty disjunction matches nothing */
+		return resGroup(RES_OR, nodes);
+	case Kind::term:
+		break;
+	}
+
+	const char *text = context::cpystr(node.text);
+	switch (node.field) {
+	case Field::subject:
+		return resContent(PR_SUBJECT, text);
+	case Field::body:
+		return resContent(PR_BODY, text);
+	case Field::from:
+		return resSender(text);
+	case Field::to:
+		/*
+		 * A subrestriction cannot tie an address to the recipient type,
+		 * so only the display names are compared.
+		 */
+		return resContent(PR_DISPLAY_TO, text);
+	case Field::cc:
+		return resContent(PR_DISPLAY_CC, text);
+	case Field::participants:
+		nodes = {resSender(text), resRecipients(text)};
+		return resGroup(RES_OR, nodes);
+	case Field::attachment:
+		return resSub(PR_MESSAGE_ATTACHMENTS, resContent(PR_ATTACH_LONG_FILENAME, text));
+	case Field::category:
+		return categories != 0 ? resContent(categories, text) : resGroup(RES_OR, nodes);
+	case Field::hasattachment:
+		return resBool(PR_HASATTACH, node.text == "true");
+	case Field::isread:
+		return resBool(PR_READ, node.text == "true");
+	case Field::any:
+		break;
+	}
+	nodes = {resContent(PR_SUBJECT, text), resSender(text), resRecipients(text),
+		resSub(PR_MESSAGE_ATTACHMENTS, resContent(PR_ATTACH_LONG_FILENAME, text))};
+	if (categories != 0)
+		nodes.emplace_back(resContent(categories, text));
+	nodes.emplace_back(resContent(PR_BODY, text));
+	return resGroup(RES_OR, nodes);
 }
 
 }
