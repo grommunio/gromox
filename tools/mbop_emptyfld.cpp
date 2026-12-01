@@ -152,7 +152,9 @@ int main(int argc, char **argv)
 		mbop_fprintf(stderr, "--delempty requires -R\n");
 		return EXIT_FAILURE;
 	}
-	if (g_time_str != nullptr) {
+	if (g_time_str == nullptr) {
+		g_cutoff_time = rop_util_unix_to_nttime(time(nullptr));
+	} else {
 		char *end = nullptr;
 		auto t = HX_strtoull_sec(g_time_str, &end);
 		if (t == ULLONG_MAX && errno == ERANGE) {
