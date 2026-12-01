@@ -3534,20 +3534,84 @@ static SRestriction *searchRestriction(const Search::Node &node, proptag_t categ
 	return resGroup(RES_OR, nodes);
 }
 
-static bool searchCoversClass(SearchKind kind, const char *cls)
+/*
+ * A search of the whole mailbox for mail covers mail, task and note folders,
+ * but neither calendars nor contacts. (EXC does this too.)
+ */
+static bool searchCoversClass(SearchKind kind, const char *cls, bool wholeMailbox)
 {
+	bool mail = cls == nullptr || *cls == '\0' ||
+	            class_match_prefix(cls, "IPF.Note") == 0;
 	switch (kind) {
 	case SearchKind::calendar:
 		return cls != nullptr && class_match_prefix(cls, "IPF.Appointment") == 0;
 	case SearchKind::contacts:
 		return cls != nullptr && class_match_prefix(cls, "IPF.Contact") == 0;
 	case SearchKind::message:
-		return cls == nullptr || *cls == '\0' ||
-	               class_match_prefix(cls, "IPF.Note") == 0;
+		return mail;
 	case SearchKind::mail:
 		break;
 	}
-	return cls == nullptr || class_match_prefix(cls, "IPF.Contact") != 0;
+	if (!wholeMailbox)
+		return cls == nullptr || class_match_prefix(cls, "IPF.Contact") != 0;
+	return mail || class_match_prefix(cls, "IPF.Task") == 0 ||
+	       class_match_prefix(cls, "IPF.StickyNote") == 0;
+}
+
+/*
+ * Junk E-Mail and Sync Issues are never searched. Deleted Items is searched
+ * only on request. Hidden folders are skipped together with their subfolders.
+ */
+static void searchMailboxFolders(const context &ctx, const sFolderSpec &root,
+    SearchKind kind, bool includeDeleted, std::vector<SearchFolder> &folders)
+{
+	auto &exmdb = ctx.be().exmdb;
+	std::string dir = ctx.getDir(root);
+	uint32_t tableId, rowCount;
+	if (!exmdb.load_hierarchy_table(dir.c_str(), root.folderId,
+	    ctx.effectiveUser(root), TABLE_FLAG_DEPTH | TABLE_FLAG_NONOTIFICATIONS,
+	    nullptr, &tableId, &rowCount))
+		throw mb_error::InternalServerError(E3649);
+
+	auto unloadTable = HX::make_scope_exit([&]{exmdb.unload_table(dir.c_str(), tableId);});
+	static constexpr std::array<proptag_t, 6> tags = {PidTagFolderId, PR_DEPTH,
+		PR_FOLDER_TYPE, PR_CONTAINER_CLASS, PR_ATTR_HIDDEN, PR_CONTENT_COUNT};
+	TARRAY_SET table{};
+	if (rowCount != 0 && !exmdb.query_table(dir.c_str(), ctx.auth_info().username,
+	    CP_UTF8, tableId, tags, 0, rowCount, &table))
+		throw mb_error::InternalServerError(E3649);
+
+	auto fixed = [](uint64_t id) { return eid_t(1, id); };
+	bool hidePrivate = !ctx.seesPrivateItems(dir, root, ctx.permissions(dir, root.folderId));
+	/* Rows are depth first. A subtree ends where the depth drops back. */
+	uint32_t skipBelow = UINT32_MAX;
+
+	for (const TPROPVAL_ARRAY &row : table) {
+		auto fid = row.get<const uint64_t>(PidTagFolderId);
+		auto depth = row.get<const uint32_t>(PR_DEPTH);
+		if (fid == nullptr || depth == nullptr)
+			continue;
+		if (*depth > skipBelow)
+			continue;
+
+		skipBelow = UINT32_MAX;
+		auto hidden = row.get<const uint8_t>(PR_ATTR_HIDDEN);
+		if ((hidden != nullptr && *hidden) ||
+		    (!includeDeleted && *fid == fixed(PRIVATE_FID_DELETED_ITEMS)) ||
+		    *fid == fixed(PRIVATE_FID_JUNK) || *fid == fixed(PRIVATE_FID_SYNC_ISSUES)) {
+			skipBelow = *depth;
+			continue;
+		}
+		auto type = row.get<const uint32_t>(PR_FOLDER_TYPE);
+		auto count = row.get<const uint32_t>(PR_CONTENT_COUNT);
+		if ((type != nullptr && *type == FOLDER_SEARCH) ||
+		    (count != nullptr && *count == 0) ||
+		    !searchCoversClass(kind, row.get<const char>(PR_CONTAINER_CLASS), true))
+			continue;
+		if (!(itemRights(ctx, dir, *fid) & frightsReadAny))
+			continue;
+		folders.emplace_back(SearchFolder{dir, *fid, hidePrivate});
+	}
 }
 
 static tFolderId searchFolderId(const std::string &id)
@@ -3562,34 +3626,46 @@ static tFolderId searchFolderId(const std::string &id)
 }
 
 /*
- * A folder is searched without its subfolders, whatever IsDeepTraversal
- * says. EXC does so as well.
+ * A scope without a folder, or with the IPM subtree, means the whole
+ * mailbox. Any other folder is searched without its subfolders, whatever
+ * IsDeepTraversal says. EXC does so as well.
  */
 static std::vector<SearchFolder> searchFolders(const context &ctx,
-    const sSearchScope &scope, SearchKind kind)
+    const sSearchScope &scope, SearchKind kind, bool includeDeleted)
 {
 	std::vector<SearchFolder> folders;
+	static const tDistinguishedFolderId everything(Enum::msgfolderroot);
 	for (const auto &primary : scope.PrimaryMailboxSearchScope) {
-		if (!primary.FolderId && !primary.WellKnownFolder)
-			continue;
 		sFolderSpec folder = primary.FolderId ?
 			ctx.resolveFolder(searchFolderId(*primary.FolderId)) :
-			ctx.resolveFolder(*primary.WellKnownFolder);
+			ctx.resolveFolder(primary.WellKnownFolder ? *primary.WellKnownFolder : everything);
 		std::string dir = ctx.getDir(folder);
-		auto rights = itemRights(ctx, dir, folder.folderId);
-		if (!(rights & frightsReadAny))
-			throw mb_error::AccessDenied(E3647);
-
-		static constexpr proptag_t tags[] = {PR_CONTAINER_CLASS};
-		auto props = ctx.getFolderProps(dir, folder.folderId, tags);
-		auto cls = props.get<const char>(PR_CONTAINER_CLASS);
-		if (!searchCoversClass(kind, cls))
-			continue;
-		/* Scopes may name a folder twice */
-		if (std::none_of(folders.begin(), folders.end(), [&](const SearchFolder &f)
-		    { return f.fid == folder.folderId && f.dir == dir; }))
-			folders.emplace_back(SearchFolder{dir, folder.folderId,
-				!ctx.seesPrivateItems(dir, folder, rights)});
+		size_t before = folders.size();
+		if (folder.location != sFolderSpec::PUBLIC &&
+		    folder.folderId == eid_t(1, PRIVATE_FID_IPMSUBTREE)) {
+			searchMailboxFolders(ctx, folder, kind, includeDeleted, folders);
+		} else {
+			auto rights = itemRights(ctx, dir, folder.folderId);
+			if (!(rights & frightsReadAny))
+				throw mb_error::AccessDenied(E3647);
+			static constexpr proptag_t tags[] = {PR_CONTAINER_CLASS};
+			auto props = ctx.getFolderProps(dir, folder.folderId, tags);
+			auto cls = props.get<const char>(PR_CONTAINER_CLASS);
+			if (searchCoversClass(kind, cls, false))
+				folders.emplace_back(SearchFolder{dir, folder.folderId,
+					!ctx.seesPrivateItems(dir, folder, rights)});
+		}
+		/* Drop folders that an earlier scope named already */
+		for (size_t i = before; i < folders.size(); ) {
+			bool h = std::any_of(folders.begin(), folders.begin() + before,
+			         [&](const SearchFolder &f) {
+			         	return f.fid == folders[i].fid && f.dir == folders[i].dir;
+			         });
+			if (h)
+				folders.erase(folders.begin() + i);
+			else
+				++i;
+		}
 	}
 	return folders;
 }
@@ -3672,7 +3748,8 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 	std::vector<SearchHit> hits;
 	std::vector<SearchFolder> folders;
 	if (!results.MoreResultsAvailable)
-		folders = searchFolders(ctx, request.SearchScope, kind);
+		folders = searchFolders(ctx, request.SearchScope, kind,
+		          request.IncludeDeleted.value_or(false));
 
 	auto &exmdb = ctx.be().exmdb;
 	SORT_ORDER sortKey{PROP_TYPE(PR_MESSAGE_DELIVERY_TIME),

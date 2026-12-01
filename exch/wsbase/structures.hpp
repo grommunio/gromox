@@ -4652,7 +4652,7 @@ struct GX_EXPORT sSearchScope {
 	explicit sSearchScope(const tinyxml2::XMLElement *);
 
 	struct Primary {
-		/* Types.xsd:9008 */
+		/* Types.xsd:9008. Neither set means the whole mailbox. */
 		std::optional<tDistinguishedFolderId> WellKnownFolder;
 		std::optional<std::string> FolderId; ///< Depends on IdFormat
 	};
@@ -4738,7 +4738,7 @@ struct GX_EXPORT mExecuteSearchRequest {
 	std::optional<std::string> ItemTypes;
 	//<xs:element name="PropertySetName" type="t:SearchResultsPropertySetNameType" minOccurs="0" maxOccurs="1" />
 	std::optional<tRestriction> SearchRestrictions;
-	//<xs:element name="IncludeDeleted" type="xs:boolean" minOccurs="0" maxOccurs="1" />
+	std::optional<bool> IncludeDeleted;
 	std::optional<std::string> SortOrder;
 	//<xs:element name="KeywordMatchOption" type="t:MatchOptionsType" default="Prefix" minOccurs="0" maxOccurs="1"/>
 };

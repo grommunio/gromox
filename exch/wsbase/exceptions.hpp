@@ -716,6 +716,7 @@ E(3645, "results cannot be sorted by relevance");
 E(3646, "failed to search a folder");
 E(3647, "insufficient access rights to search the folder");
 E(3648, "Id is malformed");
+E(3649, "failed to list the folders to search");
 
 #undef E
 }

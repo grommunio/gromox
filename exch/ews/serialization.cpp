@@ -2736,7 +2736,8 @@ mExecuteSearchRequest::mExecuteSearchRequest(const XMLElement *xml) :
 	XMLINIT(SearchSessionId),
 	SearchScope(xml->FirstChildElement("SearchScope")), XMLINIT(Query),
 	XMLINIT(ResultRowCount), XMLINIT(ResultRowOffset), XMLINIT(IdFormat),
-	XMLINIT(ItemTypes), XMLINIT(SearchRestrictions), XMLINIT(SortOrder)
+	XMLINIT(ItemTypes), XMLINIT(SearchRestrictions),
+	XMLINIT(IncludeDeleted), XMLINIT(SortOrder)
 {}
 
 /**
