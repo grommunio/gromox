@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2022–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cstdint>
 #include <cstring>
@@ -3382,6 +3383,28 @@ mResponseMessageType execute(mStartSearchSessionRequest &&request, const context
 		throw mb_error::InvalidArgument(E3636);
 	checkSearchIdFormat(request.IdFormat);
 	mResponseMessageType data;
+	data.success();
+	return data;
+}
+
+/*
+ * The list of suggestions is always empty. Exchange sends the same when it
+ * has nothing to suggest.
+ */
+mGetSearchSuggestionsResponse execute(mGetSearchSuggestionsRequest &&request, const context &)
+{
+	static std::atomic<int64_t> batch{0};
+	static const std::string instance = GUID::random_new().repr();
+	checkSearchSession(request.SearchSessionId);
+	if (!listNamesAny(request.SuggestionTypes))
+		throw mb_error::InvalidArgument(E3639);
+	if (request.MaxSuggestionsCountPerSuggestionType &&
+	    *request.MaxSuggestionsCountPerSuggestionType < 0)
+		throw mb_error::InvalidArgument(E3640);
+	mGetSearchSuggestionsResponse data;
+	auto &suggestions = data.SearchSuggestions.emplace();
+	suggestions.TDSuggestionsBatchId = ++batch;
+	suggestions.TDSuggestionsInstanceId = instance;
 	data.success();
 	return data;
 }

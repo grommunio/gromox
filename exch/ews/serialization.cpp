@@ -2714,6 +2714,24 @@ mStartSearchSessionRequest::mStartSearchSessionRequest(const XMLElement *xml) :
 	SearchScope(xml->FirstChildElement("SearchScope")), XMLINIT(IdFormat)
 {}
 
+mGetSearchSuggestionsRequest::mGetSearchSuggestionsRequest(const XMLElement *xml) :
+	XMLINIT(SearchSessionId), XMLINIT(SuggestionTypes),
+	XMLINIT(MaxSuggestionsCountPerSuggestionType)
+{}
+
+void tSearchSuggestions::serialize(XMLElement *xml) const
+{
+	XMLDUMPT(TDSuggestionsBatchId);
+	XMLDUMPT(TDSuggestionsInstanceId);
+	xml->InsertNewChildElement("t:Suggestions");
+}
+
+void mGetSearchSuggestionsResponse::serialize(XMLElement *xml) const
+{
+	mResponseMessageType::serialize(xml);
+	XMLDUMPM(SearchSuggestions);
+}
+
 mEndSearchSessionRequest::mEndSearchSessionRequest(const XMLElement *xml) :
 	XMLINIT(SearchSessionId)
 {}

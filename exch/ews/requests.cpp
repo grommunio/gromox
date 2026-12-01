@@ -303,6 +303,20 @@ void process(mEndSearchSessionRequest &&, XMLElement *response, const EWSContext
 	data.serialize(response);
 }
 
+void process(mGetSearchSuggestionsRequest &&request, XMLElement *response,
+    const EWSContext &ctx)
+{
+	response->SetName("m:GetSearchSuggestionsResponse");
+
+	mGetSearchSuggestionsResponse data;
+	try {
+		data = execute(std::move(request), ctx);
+	} catch (const EWSError &err) {
+		static_cast<mResponseMessageType &>(data) = searchError(err);
+	}
+	data.serialize(response);
+}
+
 void process(mGetPersonaRequest &&request, XMLElement *response, const EWSContext &ctx)
 {
 	response->SetName("m:GetPersonaResponseMessage");

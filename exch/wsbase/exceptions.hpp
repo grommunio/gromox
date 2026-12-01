@@ -705,6 +705,8 @@ E(3635, "SearchSessionId must not be the null GUID");
 E(3636, "no search scope specified");
 E(3637, "WarmupOptions does not name anything to prepare");
 E(3638, "IdFormat is not supported by this operation");
+E(3639, "SuggestionTypes does not name a kind of suggestion");
+E(3640, "MaxSuggestionsCountPerSuggestionType must not be negative");
 
 #undef E
 }

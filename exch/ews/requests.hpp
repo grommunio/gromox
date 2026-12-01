@@ -46,6 +46,7 @@ EWSFUNC(mGetMailTipsRequest);
 EWSFUNC(mGetPersonaRequest);
 EWSFUNC(mGetRoomListsRequest);
 EWSFUNC(mGetRoomsRequest);
+EWSFUNC(mGetSearchSuggestionsRequest);
 EWSFUNC(mGetServerTimeZonesRequest);
 EWSFUNC(mGetServiceConfigurationRequest);
 EWSFUNC_NC(mGetStreamingEventsRequest);

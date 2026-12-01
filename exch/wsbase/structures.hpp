@@ -4677,6 +4677,44 @@ struct GX_EXPORT mStartSearchSessionRequest {
 };
 
 /**
+ * Messages.xsd:4337
+ */
+struct GX_EXPORT mGetSearchSuggestionsRequest {
+	explicit mGetSearchSuggestionsRequest(const tinyxml2::XMLElement *);
+
+	std::optional<std::string> SearchSessionId;
+	//<xs:element name="Query" type="xs:string" minOccurs="0" maxOccurs="1" />
+	std::optional<std::string> SuggestionTypes;
+	//<xs:element name="SuggestionsPrimer" type="xs:boolean" minOccurs="0" maxOccurs="1" />
+	std::optional<int64_t> MaxSuggestionsCountPerSuggestionType;
+	//<xs:element name="SearchScope" type="t:ArrayOfSearchScopeType" minOccurs="0" maxOccurs="1" />
+	//<xs:element name="Scenario" type="xs:string" minOccurs="0" maxOccurs="1"/>
+};
+
+/**
+ * Types.xsd:9136
+ */
+struct GX_EXPORT tSearchSuggestions {
+	int64_t TDSuggestionsBatchId = 0;
+	std::string TDSuggestionsInstanceId;
+	//<xs:element name="Suggestion" type="t:SuggestionType" minOccurs="0" maxOccurs="unbounded"/>
+	//<xs:element name="DiagnosticsData" type="t:SearchDiagnosticsType" minOccurs="0" maxOccurs="1" />
+
+	void serialize(tinyxml2::XMLElement *) const;
+};
+
+/**
+ * Messages.xsd:4354
+ */
+struct GX_EXPORT mGetSearchSuggestionsResponse : public mResponseMessageType {
+	using mResponseMessageType::success;
+
+	std::optional<tSearchSuggestions> SearchSuggestions;
+
+	void serialize(tinyxml2::XMLElement *) const;
+};
+
+/**
  * Messages.xsd:4449
  */
 struct GX_EXPORT mEndSearchSessionRequest {
