@@ -306,7 +306,7 @@ http_status http_write_request(http_context *phttp)
 	
 	if (rq.b_end)
 		return http_status::ok;
-	if (!rq.b_chunked && rq.body_fd < 0) {
+	if (!rq.b_chunked && rq.body_fd < 0 && !rq.b_discard) {
 		if (rq.content_len <= phttp->stream_in.get_total_length())
 			rq.b_end = true;
 		return http_status::ok;
