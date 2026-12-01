@@ -18,12 +18,12 @@
 #include <gromox/exmdb_rpc.hpp>
 #include <gromox/fileio.h>
 #include <gromox/freebusy.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/process.hpp>
 #include <gromox/svc_loader.hpp>
 #include <gromox/util.hpp>
-#include "genimport.hpp"
 #include "mbop.hpp"
 
 using namespace std::string_literals;

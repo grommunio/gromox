@@ -16,13 +16,13 @@
 #include <libHX/option.h>
 #include <libHX/scope.hpp>
 #include <gromox/ext_buffer.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/mapitags.hpp>
 #include <gromox/propval.hpp>
 #include <gromox/textmaps.hpp>
 #include <gromox/tie.hpp>
 #include <gromox/util.hpp>
 #include "edb_pack.hpp"
-#include "genimport.hpp"
 #include "staticnpmap.cpp"
 #define TOCU8(s) reinterpret_cast<const uint8_t *>(s)
 #define TOU8(s) reinterpret_cast<uint8_t *>(s)

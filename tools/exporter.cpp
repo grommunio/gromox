@@ -19,6 +19,7 @@
 #include <gromox/algorithm.hpp>
 #include <gromox/config_file.hpp>
 #include <gromox/exmdb_client.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/ical.hpp>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/oxcmail.hpp>
@@ -27,7 +28,6 @@
 #include <gromox/textmaps.hpp>
 #include <gromox/tnef.hpp>
 #include <gromox/vcard.hpp>
-#include "genimport.hpp"
 #include "mbop.hpp"
 
 using namespace std::string_literals;
@@ -51,6 +51,8 @@ static std::shared_ptr<config_file> g_config_file;
 static const char *g_username;
 static unsigned int g_export_mode = EXPORT_MAIL, g_mlog_level = MLOG_DEFAULT_LEVEL;
 static unsigned int g_recursive, g_associated, g_splice;
+/* Objects that could not be read and are missing from the output */
+static unsigned int g_objects_failed;
 static constexpr HXoption g_options_table[] = {
 	{nullptr, 'a', HXTYPE_NONE, &g_associated, nullptr, nullptr, 0, "Include Associated Messages (FAI) in the export"},
 	{nullptr, 'p', HXTYPE_NONE | HXOPT_INC, &g_show_props, nullptr, nullptr, 0, "Show properties in detail (if -t)"},
@@ -376,7 +378,11 @@ static bool supports_multiple_objects(unsigned int x)
 	return x == EXPORT_GXMT || x == EXPORT_VCARD;
 }
 
-static int do_folder(eid_t folder_id, const parent_desc &pd)
+/**
+ * @named:	the folder is one that was given on the command line, and not
+ * 		one that the recursion into another folder has led to
+ */
+static int do_folder(eid_t folder_id, const parent_desc &pd, bool named)
 {
 	if (g_export_mode != EXPORT_GXMT) {
 		fprintf(stderr, "Folders are only supported by the Gromox Mailbox Transfer format (--mt).\n");
@@ -419,6 +425,18 @@ static int do_folder(eid_t folder_id, const parent_desc &pd)
 	if (HXio_fullwrite(STDOUT_FILENO, ep.m_vdata, ep.m_offset) < 0)
 		throw YError("PG-1020: %s", strerror(errno));
 
+	/*
+	 * The contents of a search folder are links to messages of other
+	 * folders, and it has no subfolders. When the recursion gets to a
+	 * search folder, those other folders are exported as well, and
+	 * emitting its contents would duplicate the messages on import. A
+	 * search folder which was asked for by name is exported with what it
+	 * lists.
+	 */
+	auto fld_type = fld_propvals.get<const uint32_t>(PR_FOLDER_TYPE);
+	if (!named && fld_type != nullptr && *fld_type == FOLDER_SEARCH)
+		return 0;
+
 	parent_desc new_pd;
 	new_pd.type      = MAPI_FOLDER;
 	new_pd.folder_id = folder_id.gcv();
@@ -443,8 +461,15 @@ static int do_folder(eid_t folder_id, const parent_desc &pd)
 		message_content *ctnt = nullptr;
 		if (!exmdb_client_remote::read_message(g_storedir, nullptr, CP_UTF8,
 		    msg_id, &ctnt)) {
-			fprintf(stderr, "read_message RPC failed\n");
-			return -1;
+			/*
+			 * One unreadable message should not cost the rest of
+			 * the mailbox; the exit status tells of the omission.
+			 */
+			fprintf(stderr, "read_message RPC failed for message %llxh "
+				"in folder %llxh; message skipped\n",
+				LLU{msg_id.gcv()}, LLU{folder_id.gcv()});
+			++g_objects_failed;
+			continue;
 		}
 		if (ctnt == nullptr)
 			continue;
@@ -463,7 +488,7 @@ static int do_folder(eid_t folder_id, const parent_desc &pd)
 		return -1;
 	}
 	for (auto subfld_id : chosen) {
-		auto ret = do_folder(subfld_id, new_pd);
+		auto ret = do_folder(subfld_id, new_pd, false);
 		if (ret != 0)
 			return ret;
 	}
@@ -475,14 +500,14 @@ static int do_item(const char *idstr, const parent_desc &pd)
 	auto cl_0 = HX::make_scope_exit(gi_purge_alloc);
 	auto eid = gi_lookup_eid_by_name(g_storedir, idstr);
 	if (eid != 0)
-		return do_folder(eid, pd);
+		return do_folder(eid, pd, true);
 	if (*idstr == 'f') {
 		eid = gi_lookup_eid_any_way(g_storedir, idstr + 1);
 		if (eid == 0) {
 			fprintf(stderr, "Could not parse part of \"%s\" as a folder ID\n", idstr + 1);
 			return -1;
 		}
-		return do_folder(eid, pd);
+		return do_folder(eid, pd, true);
 	}
 
 	std::string log_id;
@@ -589,6 +614,11 @@ int main(int argc, char **argv) try
 		auto err = do_item(argp.uarg[i], pd);
 		if (err != 0)
 			return EXIT_FAILURE;
+	}
+	if (g_objects_failed > 0) {
+		fprintf(stderr, "gromox-export: %u message(s) could not be read "
+			"and are missing from the output\n", g_objects_failed);
+		return EXIT_FAILURE;
 	}
 	return EXIT_SUCCESS;
 } catch (const std::exception &e) {

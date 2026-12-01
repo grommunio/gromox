@@ -177,9 +177,10 @@ https://learn.microsoft.com/en-us/office/client-developer/outlook/mapi/mapi-name
 		  trailing U+0000 codepoint.
 		* Reader implementations are free to ignore this field.
 		* Writer implementations must not underspecify the size.
-	* ``char16_t name[];``
-	  A run of UTF-16 codepoints that make up the name. A U+0000 codepoint
-	  marks the authoritative end of the string.
+	* ``char name[];``
+	  The name in UTF-8 encoding (not UTF-16, even though the name is a
+	  wide string in MAPI). A NUL byte marks the authoritative end of the
+	  string.
 * On any other kind: Illegal namedprop, consider aborting the parse.
 
 
@@ -206,7 +207,9 @@ TAGGED_PROPVAL serialization
 	* PT_I8 (0x14): a s64LE integer
 	* PT_STRING8 (0x1e): a C string terminated by NUL. Character set encoding is
 	  not conveyed, so it should only use US-ASCII.
-	* PT_UNICODE (0x1f): a UTF-16 string terminated by a U+0000 codepoint.
+	* PT_UNICODE (0x1f): a string in UTF-8 encoding terminated by NUL. (The
+	  type code says that the property is a wide string in MAPI; the
+	  serialization in GXMT is not UTF-16.)
 	* PT_SYSTIME (0x40): a s64LE integer indicating time since the NT
 	  epoch (1601-01-01) in units of 100 nanoseconds
 	* PT_CLSID (0x48): 16 bytes specifying a GUID
@@ -222,7 +225,8 @@ TAGGED_PROPVAL serialization
 	* PT_MV_APPTIME (0x1007): DOUBLE_ARRAY serialized struct
 	* PT_MV_I8 (0x1014): LONGLONG_ARRAY serialized struct
 	* PT_MV_STRING8 (0x101e): STRING_ARRAY serialized struct
-	* PT_MV_UNICODE (0x101f): WSTRING_ARRAY serialized struct
+	* PT_MV_UNICODE (0x101f): WSTRING_ARRAY serialized struct (elements in
+	  UTF-8 encoding, like PT_UNICODE)
 	* PT_MV_SYSTIME (0x1040): LONGLONG_ARRAY serialized struct
 	* PT_MV_CLSID (0x1048): GUID_ARRAY serialized struct
 	* PT_MV_BINARY (0x1102): BINARY_ARRAY serialized struct

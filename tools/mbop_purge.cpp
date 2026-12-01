@@ -15,10 +15,10 @@
 #include <gromox/authmgr.hpp>
 #include <gromox/exmdb_client.hpp>
 #include <gromox/exmdb_rpc.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
-#include "genimport.hpp"
 #include "mbop.hpp"
 
 using namespace gromox;

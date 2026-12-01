@@ -6,6 +6,25 @@ for the reader, not a replica of the Git history/changelog. The concept is
 sometimes known as the "NEWS" file in other software projects.
 
 
+Development 3.14.x
+==================
+
+Behavior changes:
+
+* exm2mt: a message that cannot be read no longer ends the export. It is
+  skipped, and the exit status is non-zero at the end.
+* exm2mt: with -r, the contents of search folders are no longer exported,
+  they were duplicated on import. A search folder named on the command line
+  is exported with its contents as before.
+
+Fixes:
+
+* pff2mt: PR_SUBJECT now carries the complete subject, with PR_SUBJECT_PREFIX
+  and PR_NORMALIZED_SUBJECT beside it. "RE: RE: x" no longer loses a prefix
+  on import, and a prefix with non-ASCII characters is no longer cut at the
+  wrong place.
+
+
 Gromox 3.14 (2026-11-24)
 ========================
 

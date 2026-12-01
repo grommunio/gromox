@@ -27,6 +27,7 @@
 #include <gromox/exmdb_rpc.hpp>
 #include <gromox/ext_buffer.hpp>
 #include <gromox/fileio.h>
+#include <gromox/genimport.hpp>
 #include <gromox/list_file.hpp>
 #include <gromox/mapidefs.h>
 #include <gromox/paths.h>
@@ -36,7 +37,6 @@
 #include <gromox/textmaps.hpp>
 #include <gromox/tie.hpp>
 #include <gromox/util.hpp>
-#include "genimport.hpp"
 
 using namespace std::string_literals;
 using namespace gromox;

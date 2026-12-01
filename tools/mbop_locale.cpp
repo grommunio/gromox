@@ -5,9 +5,9 @@
 #include <cstdlib>
 #include <libHX/option.h>
 #include <gromox/exmdb_client.hpp>
+#include <gromox/genimport.hpp>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/textmaps.hpp>
-#include "genimport.hpp"
 #include "mbop.hpp"
 
 using namespace gromox;

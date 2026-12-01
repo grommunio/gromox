@@ -18,8 +18,8 @@
 #include <spawn.h>
 #include <libHX/option.h>
 #include <libHX/scope.hpp>
+#include <gromox/genimport.hpp>
 #include <sys/wait.h>
-#include "genimport.hpp"
 
 extern "C" {
 extern char **environ;

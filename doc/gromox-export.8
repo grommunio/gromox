@@ -69,7 +69,10 @@ also a separate option for gromox-export.)
 Show properties in detail (enhances \fB\-t\fP).
 .TP
 \fB\-r\fP
-Process folders recursively. (Only in conjunction with GXMT export.)
+Process folders recursively. (Only in conjunction with GXMT export.) The
+contents of a search folder that is reached through recursion are not
+exported, since they are links to messages in other folders. A search folder
+that is named on the command line is exported with the messages it lists.
 .TP
 \fB\-s\fP
 Mark objects for splicing when later imported. For example, objects exported
@@ -89,6 +92,11 @@ Maximum verbosity of general logging (not connected to \fB\-p\fP, \fB\-t\fP or
 \fB\-v\fP). 1=crit, 2=error, 3=warn, 4=notice, 5=info, 6=debug.
 .br
 Default: \fI4\fP (notice)
+.SH Exit status
+The exit status is 0 on success. If a message of a folder cannot be read during
+GXMT export, the message is skipped, the export continues, and the exit status
+is non-zero at the end. A GXMT stream has no end marker, so consumers need to
+evaluate the exit status to know whether the stream is complete.
 .SH Examples
 .IP \(bu 4
 Export entire mailbox: gromox\-exm2mt \-u user@example.com \-ar / >dump.mt
