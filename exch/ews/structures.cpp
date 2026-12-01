@@ -768,7 +768,7 @@ void sCalendarMeetingRequestCommon::firstLastOccurrence(const TAGGED_PROPVAL &ei
     const APPOINTMENT_RECUR_PAT &apr, const BINARY *tzbin, const uint64_t *start) try
 {
 	auto &rp = apr.recur_pat;
-	auto tzdef = EXT_PULL::bin_to_tzdef(*tzbin);
+	auto tzdef = tzbin != nullptr ? EXT_PULL::bin_to_tzdef(*tzbin) : std::nullopt;
 	int64_t fixed = 0;
 	if (start != nullptr)
 		fixed = (rop_util_nttime_to_unix(*start) -
