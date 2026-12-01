@@ -176,17 +176,19 @@ static ec_error_t oxomsg_extract_delegator(message_object *pmessage,
 		username = str;
 		return ecSuccess;
 	}
-	err = cvt_entryid_to_smtpaddr(tmp_propvals.get<const BINARY>(PR_SENT_REPRESENTING_ENTRYID),
-	      g_emsmdb_org_name, mysql_adaptor_userid_to_name, username);
+	auto sentrepr = tmp_propvals.get<const BINARY>(PR_SENT_REPRESENTING_ENTRYID);
+	err = cvt_entryid_to_smtpaddr(sentrepr, g_emsmdb_org_name,
+	      mysql_adaptor_userid_to_name, username);
 	if (err == ecSuccess)
 		return ecSuccess;
-	if (err == ecNullObject) {
+	if (err == ecNullObject || sentrepr == nullptr) {
 		username.clear();
 		return ecSuccess;
 	}
-	mlog(LV_WARN, "W-1643: rejecting submission of msgid %llxh because "
-		"its PR_SENT_REPRESENTING_ENTRYID does not reference "
-		"a user in the local system", LLU{pmessage->message_id.gcv()});
+	mlog(LV_WARN, "W-1643: rejecting submission of msgid %llxh: "
+		"PR_SENT_REPRESENTING_ENTRYID (%s) does not reference "
+		"a user in the local system", LLU{pmessage->message_id.gcv()},
+		bin2hex(static_cast<std::string_view>(*sentrepr)).c_str());
 	return ecAccessDenied;
 } catch (const std::bad_alloc &) {
 	return ecServerOOM;

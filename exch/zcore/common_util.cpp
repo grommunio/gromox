@@ -142,18 +142,20 @@ bool cu_extract_delegator(message_object &msg, std::string &username)
 		username = str;
 		return TRUE;
 	}
-	auto ret = cvt_entryid_to_smtpaddr(tmp_propvals.get<const BINARY>(PR_SENT_REPRESENTING_ENTRYID),
-		   g_org_name, mysql_adaptor_userid_to_name, username);
+	auto sentrepr = tmp_propvals.get<const BINARY>(PR_SENT_REPRESENTING_ENTRYID);
+	auto ret = cvt_entryid_to_smtpaddr(sentrepr, g_org_name,
+	           mysql_adaptor_userid_to_name, username);
 	if (ret == ecSuccess)
 		return TRUE;
-	if (ret == ecNullObject) {
+	if (ret == ecNullObject || sentrepr == nullptr) {
 		username.clear();
 		return TRUE;
 	}
-	mlog(LV_WARN, "W-2100: rejecting submission of msgid %llxh because "
-		"its PR_SENT_REPRESENTING_ENTRYID does not reference "
+	mlog(LV_WARN, "W-2100: rejecting submission of msgid %llxh: "
+		"PR_SENT_REPRESENTING_ENTRYID (%s) does not reference "
 		"a user in the local system",
-		static_cast<unsigned long long>(msg.message_id));
+		static_cast<unsigned long long>(msg.message_id),
+		bin2hex(static_cast<std::string_view>(*sentrepr)).c_str());
 	return false;
 }
 

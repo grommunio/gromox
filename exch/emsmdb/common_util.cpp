@@ -1897,8 +1897,9 @@ ec_error_t cu_send_message(logon_object &logon, message_object &msg,
 	auto ptarget = pmsgctnt->proplist.get<BINARY>(PR_TARGET_ENTRYID);
 	if (NULL != ptarget) {
 		if (!cu_entryid_to_mid(logon, ptarget, &folder_id, &new_id)) {
-			mlog2(LV_WARN, "W-1279: PR_TARGET_ENTRYID inconvertible in %s",
-				log_id.c_str());
+			mlog2(LV_WARN, "W-1279: rejecting send of msg %s: "
+				"PR_TARGET_ENTRYID (%s) is incovertible",
+				log_id.c_str(), bin2hex(static_cast<std::string_view>(*ptarget)).c_str());
 			return ecWarnWithErrors;	
 		}
 		if (!exmdb_client->clear_submit(dir, message_id, false)) {
