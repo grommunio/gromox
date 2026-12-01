@@ -20,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <poll.h>
+#include <spawn.h>
 #include <string>
 #include <string_view>
 #include <unistd.h>
@@ -1022,6 +1023,75 @@ int http_parser::auth_finalize(http_context &ctx, const char *user)
 	return 1;
 }
 
+/**
+ * Start the external GSS/NTLM helper with posix_spawn instead of libHX's
+ * HXproc_run_async(). HXproc uses fork(2), which duplicates the whole page
+ * table/VMA tree of the (potentially multi-GB) gromox-http process before
+ * exec. glibc's posix_spawn uses clone(CLONE_VM|CLONE_VFORK), so the cost no
+ * longer scales with the process size. Only used by auth_spnego() for
+ * http.cfg:gss_program.
+ */
+static int spawn_auth_helper(const char *const *args, struct HXproc *p)
+{
+	int in[2], out[2], err[2];
+	if (pipe2(in, O_CLOEXEC) < 0)
+		return -errno;
+	if (pipe2(out, O_CLOEXEC) < 0) {
+		int e = errno;
+		close(in[0]); close(in[1]);
+		return -e;
+	}
+	if (pipe2(err, O_CLOEXEC) < 0) {
+		int e = errno;
+		close(in[0]); close(in[1]);
+		close(out[0]); close(out[1]);
+		return -e;
+	}
+
+	posix_spawn_file_actions_t fa;
+	bool fa_init = false;
+	int ret = posix_spawn_file_actions_init(&fa);
+	if (ret == 0) {
+		fa_init = true;
+		ret = posix_spawn_file_actions_adddup2(&fa, in[0], STDIN_FILENO);
+		if (ret == 0)
+			ret = posix_spawn_file_actions_adddup2(&fa, out[1], STDOUT_FILENO);
+		if (ret == 0)
+			ret = posix_spawn_file_actions_adddup2(&fa, err[1], STDERR_FILENO);
+#if defined(__GLIBC__) && defined(__GLIBC_PREREQ) && __GLIBC_PREREQ(2, 34)
+		/* One close_range(2) in the child, not a walk over 100k descriptors. */
+		if (ret == 0)
+			ret = posix_spawn_file_actions_addclosefrom_np(&fa, 3);
+#else
+		for (int fd = 3; ret == 0 && fd < 1024; ++fd)
+			ret = posix_spawn_file_actions_addclose(&fa, fd);
+#endif
+	}
+
+	pid_t pid = -1;
+	if (ret == 0)
+		ret = posix_spawnp(&pid, args[0], &fa, nullptr,
+		      const_cast<char *const *>(args), environ);
+	if (fa_init)
+		posix_spawn_file_actions_destroy(&fa);
+
+	close(in[0]);
+	close(out[1]);
+	close(err[1]);
+	if (ret != 0) {
+		close(in[1]); close(out[0]); close(err[0]);
+		return -ret;
+	}
+	p->p_pid = pid;
+	p->p_stdin = in[1];
+	p->p_stdout = out[0];
+	p->p_stderr = err[0];
+	p->p_status = 0;
+	p->p_exited = false;
+	p->p_terminated = false;
+	return 0;
+}
+
 int http_parser::auth_exthelper(http_context &ctx, const std::string &prog,
     const char *encinput, std::string &gss_output)
 {
@@ -1033,7 +1103,7 @@ int http_parser::auth_exthelper(http_context &ctx, const std::string &prog,
 		auto args = HX_split(prog.c_str(), " ", nullptr, 0);
 		auto cl_0 = HX::make_scope_exit([=]() { HX_zvecfree(args); });
 		pinfo.p_flags = HXPROC_STDIN | HXPROC_STDOUT | HXPROC_STDERR;
-		auto ret = HXproc_run_async(&args[0], &pinfo);
+		auto ret = spawn_auth_helper(args, &pinfo);
 		if (ret < 0) {
 			mlog(LV_ERR, "execv ntlm_auth: %s", strerror(-ret));
 			return -1;
