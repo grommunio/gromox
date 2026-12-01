@@ -75,7 +75,7 @@ static ec_error_t do_folder(const kdb_user_map &umap, eid_t base_folder_id)
 			return err;
 	}
 	for (auto folder_id : fld_list) {
-		fprintf(stderr, "Processing folder %llxh\n", LLU{folder_id});
+		fprintf(stderr, "Processing folder %llxh\n", LLU{folder_id.gcv()});
 		std::vector<eid_t> msg_list;
 		auto err = select_contents_from_folder(folder_id, 0, nullptr, msg_list);
 		if (err != ecSuccess)

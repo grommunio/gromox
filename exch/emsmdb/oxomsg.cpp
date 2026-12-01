@@ -186,7 +186,7 @@ static ec_error_t oxomsg_extract_delegator(message_object *pmessage,
 	}
 	mlog(LV_WARN, "W-1643: rejecting submission of msgid %llxh because "
 		"its PR_SENT_REPRESENTING_ENTRYID does not reference "
-		"a user in the local system", LLU{pmessage->message_id});
+		"a user in the local system", LLU{pmessage->message_id.gcv()});
 	return ecAccessDenied;
 } catch (const std::bad_alloc &) {
 	return ecServerOOM;
