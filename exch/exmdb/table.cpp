@@ -1118,6 +1118,16 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 	/* [Block 4] Second pass copying from stbl into the MAPI content table. */
 	if (NULL != psorts) {
 		/*
+		 * With one stbl row per message and an ORDER BY that ends in
+		 * message_id, the row order depends neither on the query plan
+		 * nor on how SQLite sorts. A single sort in memory is then
+		 * cheaper than the indexes. MAX/MIN keys are left out of
+		 * ORDER BY, so such tables stay indexed.
+		 */
+		bool b_plain = psorts->ccategories == 0 &&
+		               ptnode->instance_tag == 0 &&
+		               ptnode->extremum_tag == 0;
+		/*
 		 * stbl is complete. SQLite may refuse to change temp_store
 		 * while a transaction is open.
 		 */
@@ -1130,17 +1140,19 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 		 */
 		if (gx_sql_exec(psqlite, "PRAGMA temp_store=MEMORY") != SQLITE_OK)
 			return false;
-		for (size_t i = 0; i < tag_count; ++i) {
+		for (size_t i = 0; !b_plain && i < tag_count; ++i) {
 			sql_string = fmt::format("CREATE INDEX stbl_{} ON stbl (v{:x})",
 			             i, tmp_proptags[i]);
 			if (gx_sql_exec(psqlite, sql_string) != SQLITE_OK)
 				return false;
 		}
 		/*
-		 * The order of rows that tie in a query on stbl is up to the
-		 * sorter, which therefore runs with its usual setup.
+		 * Rows can tie in the queries on an indexed stbl. Their order
+		 * is up to the sorter, which therefore runs with its usual
+		 * setup.
 		 */
-		if (gx_sql_exec(psqlite, "PRAGMA temp_store=DEFAULT") != SQLITE_OK)
+		if (!b_plain &&
+		    gx_sql_exec(psqlite, "PRAGMA temp_store=DEFAULT") != SQLITE_OK)
 			return false;
 		sql_string = fmt::format("INSERT INTO t{} "
 		             "(inst_id, row_type, row_stat, parent_id, depth, "
