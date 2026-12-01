@@ -10,7 +10,7 @@
  *
  * Codes >= 1000 (after normalization to positive number) are divided by 10;
  * this hack is used to send different error strings for different situations,
- * but the same HTTP code.
+ * but with the same HTTP code.
  */
 enum class http_status {
 	none = 0,
