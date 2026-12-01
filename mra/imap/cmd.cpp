@@ -4389,10 +4389,11 @@ int icp_dval(const char *tag, imap_context &ctx, unsigned int ret)
 	if (code == 0)
 		return ret & DISPATCH_ACTMASK;
 	bool trycreate = code == MIDB_E_NO_FOLDER_TRYCREATE;
+	bool overquota = (ret & DISPATCH_MIDB) && code == MIDB_E_MAILBOX_FULL;
 	auto estr = (ret & DISPATCH_MIDB) ? resource_get_error_string(code) : nullptr;
 	if (ret & DISPATCH_MIDB)
 		code = 1907;
-	auto str = resource_get_imap_code(code, 1);
+	auto str = overquota ? "NO [OVERQUOTA] " : resource_get_imap_code(code, 1);
 	char buff[1024];
 	tag = tag_or_bug((ret & DISPATCH_TAG) ? ctx.tag_string :
 	                 tag != nullptr ? tag : "*");
