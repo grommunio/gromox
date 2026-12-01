@@ -119,7 +119,7 @@ struct imap_context final : public schedule_context {
 	char *write_buff = nullptr;
 	size_t write_length = 0, write_offset = 0;
 	size_t wrdat_offset = 0;
-	time_t selected_time = 0;
+	gromox::time_point selected_time{};
 	std::string selected_folder;
 	content_array contents;
 	std::optional<std::string> wrdat_backing;

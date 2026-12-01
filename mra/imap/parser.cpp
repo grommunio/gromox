@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cerrno>
+#include <chrono>
 #include <climits>
 #include <csignal>
 #include <cstdarg>
@@ -50,9 +51,6 @@
 #	define OLD_SSL 1
 #endif
 #define SLEEP_BEFORE_CLOSE true
-#define SCAN_INTERVAL			3600
-
-#define SELECT_INTERVAL			20*60
 
 using namespace std::string_literals;
 using namespace gromox;
@@ -81,6 +79,17 @@ static std::vector<imap_context *> g_sleeping_list;
 static std::string g_certificate_path, g_private_key_path, g_certificate_passwd;
 static SSL_CTX *g_ssl_ctx;
 static std::unique_ptr<std::mutex[]> g_ssl_mutex_buf;
+
+/*
+ * Every so often, look at all IMAP sessions to see if, maybe, some stores
+ * should to be pinged.
+ */
+static time_duration SCAN_INTERVAL = std::chrono::hours{1};
+/*
+ * All the IMAP sessions that have been in SELECT state for this many
+ * seconds will trigger a store ping and rebroadcast of select state.
+ */
+static time_duration SELECT_INTERVAL = std::chrono::minutes{20};
 
 void imap_parser_init(int context_num,
     time_duration timeout, time_duration autologout_time, int max_auth_times,
@@ -1722,7 +1731,7 @@ void imap_context::clear()
 	pcontext->write_buff = nullptr;
 	pcontext->write_length = 0;
 	pcontext->write_offset = 0;
-	pcontext->selected_time = 0;
+	pcontext->selected_time = {};
 	pcontext->selected_folder.clear();
 	pcontext->b_readonly = false;
 	pcontext->tag_string[0] = '\0';
@@ -1875,7 +1884,7 @@ void imap_parser_add_select(imap_context *pcontext)
 
 	gx_strlcpy(temp_string, pcontext->username, std::size(temp_string));
 	HX_strlower(temp_string);
-	pcontext->selected_time = time(nullptr);
+	pcontext->selected_time = tp_now();
 	add_select2(*pcontext, temp_string);
 	system_services_broadcast_select(pcontext->username, pcontext->selected_folder);
 }
@@ -1904,7 +1913,7 @@ void imap_parser_remove_select(imap_context *pcontext)
 {
 	char temp_string[UADDR_SIZE];
 
-	pcontext->selected_time = 0;
+	pcontext->selected_time = {};
 	gx_strlcpy(temp_string, pcontext->username, std::size(temp_string));
 	HX_strlower(temp_string);
 	if (remove_select2(*pcontext, temp_string))
@@ -1920,8 +1929,8 @@ struct bk {
 static std::vector<bk> scan_t1()
 {
 	std::vector<bk> temp_file;
-	auto cur_time = time(nullptr);
 	std::unique_lock hl_hold(g_hash_lock);
+	auto cur_time = tp_now();
 
 	try {
 		for (const auto &xpair : g_select_hash) {
@@ -1940,17 +1949,23 @@ static std::vector<bk> scan_t1()
 	return temp_file;
 }
 
+static struct timespec chrono_to_sys(time_duration d)
+{
+	using namespace std::chrono;
+	struct timespec r;
+	auto s = floor<seconds>(d);
+	r.tv_sec  = s.count();
+	r.tv_nsec = duration_cast<nanoseconds>(d - s).count();
+	return r;
+}
+
 static void *imps_scanwork(void *argp)
 {
-	int i = 0;
 	int err_num;
 
 	while (!g_parser_stop) {
-		i ++;
-		sleep(1);
-		if (i < SCAN_INTERVAL)
-			continue;
-		i = 0;
+		auto wait_for = chrono_to_sys(SCAN_INTERVAL);
+		clock_nanosleep(CLOCK_MONOTONIC, 0, &wait_for, nullptr);
 		for (const auto &e : scan_t1()) {
 			system_services_broadcast_select(e.user.c_str(), e.folder);
 			midb_agent::ping_mailbox(e.dir.c_str(), &err_num);
