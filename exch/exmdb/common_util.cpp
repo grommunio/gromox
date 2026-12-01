@@ -831,9 +831,6 @@ cu_folder_counts(sqlite3 *psqlite, uint64_t folder_id, unsigned int flags)
 	}
 
 	std::pair<int32_t, int32_t> result{};
-	auto username = exmdb_pf_read_per_user ? exmdb_server::get_public_username() : "";
-	if (username == nullptr)
-		return result;
 	snprintf(sql_string, std::size(sql_string),
 	         "SELECT COUNT(*) FROM messages AS m WHERE parent_fid=%llu "
 	         "AND is_deleted=%u AND is_associated=%u",
@@ -845,6 +842,9 @@ cu_folder_counts(sqlite3 *psqlite, uint64_t folder_id, unsigned int flags)
 		pstmt.finalize();
 	}
 
+	auto username = exmdb_pf_read_per_user ? exmdb_server::get_public_username() : "";
+	if (username == nullptr)
+		return result;
 	snprintf(sql_string, std::size(sql_string),
 	         "SELECT COUNT(*) FROM read_states AS rs JOIN messages AS m "
 	         "ON rs.username=? AND m.parent_fid=%llu "
