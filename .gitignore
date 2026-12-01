@@ -81,6 +81,7 @@ Makefile.in
 /tests/epv_unpack
 /tests/exrpctest
 /tests/ewsrules
+/tests/ewssearch
 /tests/gssauth
 /tests/gxl-383
 /tests/http_auth
