@@ -474,6 +474,8 @@ static bool table_load_content_leaf(db_conn &db, sqlite3 *psqlite,
 	while (gx_sql_step(pstmt) == SQLITE_ROW) {
 		if (psorts->ccategories <= 0) {
 			sqlite3_bind_null(pstmt_insert, 9);
+			/* the row_id this row is expected to get */
+			sqlite3_bind_int64(pstmt_insert, 12, prev_id + 1);
 		} else if (0 == sqlite3_column_int64(pstmt, 1)) {
 			/* unread(0) in extremum for message row */
 			sqlite3_bind_int64(pstmt_insert, 9, 0);
@@ -1156,8 +1158,9 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 			return false;
 		sql_string = fmt::format("INSERT INTO t{} "
 		             "(inst_id, row_type, row_stat, parent_id, depth, "
-		             "count, inst_num, value, extremum, prev_id, unread) VALUES"
-		             " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", table_id);
+		             "count, inst_num, value, extremum, prev_id, "
+		             "unread, idx) VALUES "
+		             "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", table_id);
 		pstmt = db.eph_prep(sql_string);
 		if (pstmt == nullptr)
 			return false;
@@ -1235,7 +1238,12 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 			pstmt.finalize();
 			pstmt1.finalize();
 		} else {
-			sql_string = fmt::format("UPDATE t{} SET idx=row_id", table_id);
+			/*
+			 * The rows were inserted with the idx that consecutive
+			 * row_ids imply. This fixes up any row that deviates.
+			 */
+			sql_string = fmt::format("UPDATE t{} SET idx=row_id "
+			             "WHERE idx IS NOT row_id", table_id);
 			if (db.eph_exec(sql_string) != SQLITE_OK)
 				return false;
 		}
