@@ -252,7 +252,7 @@ http_status hpm_processor_take_request(http_context *phttp)
 		if (!pplugin->interface.preproc(phttp->context_id))
 			continue;
 		if (rq.content_len > g_rqbody_max_size) {
-			phttp->log(LV_INFO, "rejected because Content-Length too large "
+			phttp->log(LV_NOTICE, "rejected because Content-Length too large "
 				"(%llu > %zu; http.cfg:http_rqbody_max_size)",
 				static_cast<unsigned long long>(rq.content_len), g_rqbody_max_size);
 			return http_status::payload_too_large;
@@ -409,8 +409,9 @@ http_status http_write_request(http_context *phttp)
 			rq.chunk_offset = rq.chunk_size;
 		}
 		if (rq.posted_size > g_rqbody_max_size) {
-			phttp->log(LV_DEBUG, "chunked content"
-				" length is too long for hpm_processor");
+			phttp->log(LV_NOTICE, "rejected because chunked body too large "
+				"(%llu > %zu; http.cfg:http_rqbody_max_size)",
+				static_cast<unsigned long long>(rq.posted_size), g_rqbody_max_size);
 			return http_status::payload_too_large;
 		}
 		if (rq.chunk_offset == rq.chunk_size)
