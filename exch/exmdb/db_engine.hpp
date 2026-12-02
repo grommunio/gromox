@@ -108,8 +108,11 @@ struct instance_node {
 	void *pcontent = nullptr;
 };
 
+/**
+ * Statements kept between begin_optim and end_optim. Each one is prepared
+ * when it is first asked for.
+ */
 struct prepared_statements {
-	void begin(sqlite3 *, bool pvt_store);
 	gromox::xstmt msg_norm, msg_str, rcpt_norm, rcpt_str, msg_read,
 		msg_atx, msg_fai;
 };

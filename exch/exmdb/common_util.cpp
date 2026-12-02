@@ -394,47 +394,13 @@ bool cu_eid_is_allocated(sqlite3 *psqlite, uint64_t eid_val, BOOL *pb_result)
 
 }
 
-/**
- * Fill the statement cache. Every user of these statements prepares its own
- * copy when the cached one is absent, so a member left null here costs speed
- * and nothing else; gx_sql_prep has already logged the reason.
- */
-void prepared_statements::begin(sqlite3 *psqlite, bool pvt_store)
-{
-	msg_norm = gx_sql_prep(psqlite, "SELECT propval"
-	               " FROM message_properties WHERE "
-	               "message_id=? AND proptag=?");
-	msg_str = gx_sql_prep(psqlite, "SELECT proptag, "
-	              "propval FROM message_properties WHERE "
-	              "message_id=? AND proptag IN (?,?)");
-	rcpt_norm = gx_sql_prep(psqlite, "SELECT propval "
-	                "FROM recipients_properties WHERE "
-	                "recipient_id=? AND proptag=?");
-	rcpt_str = gx_sql_prep(psqlite, "SELECT proptag, propval"
-	               " FROM recipients_properties WHERE recipient_id=?"
-	               " AND proptag IN (?,?)");
-	/* Public stores keep read state in read_states, not messages. */
-	if (pvt_store)
-		msg_read = gx_sql_prep(psqlite, "SELECT read_state FROM "
-		           "messages WHERE message_id=?");
-	else
-		msg_read.reset();
-	msg_atx = gx_sql_prep(psqlite, "SELECT 1 FROM attachments "
-	          "WHERE message_id=? LIMIT 1");
-	msg_fai = gx_sql_prep(psqlite, "SELECT is_associated FROM "
-	          "messages WHERE message_id=?");
-}
-
 bool db_conn::begin_optim() try
 {
 	if (m_prepstm != nullptr) {
 		mlog(LV_ERR, "begin_optim called twice in a row (programming bug)");
 		return true;
 	}
-	auto op = std::make_unique<prepared_statements>();
-	if (g_exmdb_enable_optim_stm)
-		op->begin(psqlite, exmdb_server::is_private());
-	m_prepstm = std::move(op);
+	m_prepstm = std::make_unique<prepared_statements>();
 	return true;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
@@ -442,6 +408,18 @@ bool db_conn::begin_optim() try
 }
 
 namespace exmdb {
+
+/**
+ * Prepare @slot from @query unless that has happened already. A slot that
+ * cannot be prepared stays null and gx_sql_prep has logged the reason.
+ */
+static sqlite3_stmt *cu_fill_stmt(sqlite3 *psqlite, xstmt &slot,
+    const char *query)
+{
+	if (slot == nullptr)
+		slot = gx_sql_prep(psqlite, query);
+	return slot;
+}
 
 static sqlite3_stmt *
 cu_get_optimize_stmt(const db_conn &db, mapi_object_type table_type, bool b_normal)
@@ -452,10 +430,38 @@ cu_get_optimize_stmt(const db_conn &db, mapi_object_type table_type, bool b_norm
 		return NULL;	
 	if (db.m_prepstm == nullptr)
 		return nullptr;
-	auto op = db.m_prepstm.get();
+	auto &op = *db.m_prepstm;
 	if (table_type == MAPI_MESSAGE)
-		return b_normal ? op->msg_norm : op->msg_str;
-	return b_normal ? op->rcpt_norm : op->rcpt_str;
+		return b_normal ?
+		       cu_fill_stmt(db.psqlite, op.msg_norm, "SELECT propval"
+		       " FROM message_properties WHERE "
+		       "message_id=? AND proptag=?") :
+		       cu_fill_stmt(db.psqlite, op.msg_str, "SELECT proptag, "
+		       "propval FROM message_properties WHERE "
+		       "message_id=? AND proptag IN (?,?)");
+	return b_normal ?
+	       cu_fill_stmt(db.psqlite, op.rcpt_norm, "SELECT propval "
+	       "FROM recipients_properties WHERE "
+	       "recipient_id=? AND proptag=?") :
+	       cu_fill_stmt(db.psqlite, op.rcpt_str, "SELECT proptag, propval"
+	       " FROM recipients_properties WHERE recipient_id=?"
+	       " AND proptag IN (?,?)");
+}
+
+/**
+ * Give out the statement for @query. Between begin_optim and end_optim it is
+ * the one kept in @slot. Otherwise it is prepared into @own and lives as long
+ * as that.
+ */
+static sqlite3_stmt *cu_optim_stmt(const db_conn &db,
+    xstmt prepared_statements::*slot, const char *query, xstmt &own)
+{
+	if (!g_exmdb_enable_optim_stm || db.m_prepstm == nullptr)
+		return cu_fill_stmt(db.psqlite, own, query);
+	auto pstmt = cu_fill_stmt(db.psqlite, (*db.m_prepstm).*slot, query);
+	if (pstmt != nullptr)
+		sqlite3_reset(pstmt);
+	return pstmt;
 }
 
 /**
@@ -1138,18 +1144,11 @@ static BINARY *cu_mid_to_entryid(sqlite3 *psqlite, uint64_t message_id)
 bool cu_msg_is_fai(const db_conn &db, uint64_t message_id)
 {
 	xstmt own_stmt;
-	sqlite3_stmt *pstmt = nullptr;
-	if (g_exmdb_enable_optim_stm && db.m_prepstm != nullptr)
-		pstmt = db.m_prepstm->msg_fai;
-	if (pstmt != nullptr) {
-		sqlite3_reset(pstmt);
-	} else {
-		own_stmt = gx_sql_prep(db.psqlite, "SELECT is_associated FROM "
-		           "messages WHERE message_id=?");
-		if (own_stmt == nullptr)
-			return false;
-		pstmt = own_stmt;
-	}
+	auto pstmt = cu_optim_stmt(db, &prepared_statements::msg_fai,
+	             "SELECT is_associated FROM messages WHERE message_id=?",
+	             own_stmt);
+	if (pstmt == nullptr)
+		return false;
 	sqlite3_bind_int64(pstmt, 1, message_id);
 	return gx_sql_step(pstmt) == SQLITE_ROW &&
 	       sqlite3_column_int64(pstmt, 0) != 0;
@@ -1172,18 +1171,11 @@ static bool cu_msg_has_namedprops(sqlite3 *psqlite, uint64_t message_id)
 static bool cu_msg_has_attachments(const db_conn &db, uint64_t message_id)
 {
 	xstmt own_stmt;
-	sqlite3_stmt *pstmt = nullptr;
-	if (g_exmdb_enable_optim_stm && db.m_prepstm != nullptr)
-		pstmt = db.m_prepstm->msg_atx;
-	if (pstmt != nullptr) {
-		sqlite3_reset(pstmt);
-	} else {
-		own_stmt = gx_sql_prep(db.psqlite, "SELECT 1 FROM attachments "
-		           "WHERE message_id=? LIMIT 1");
-		if (own_stmt == nullptr)
-			return false;
-		pstmt = own_stmt;
-	}
+	auto pstmt = cu_optim_stmt(db, &prepared_statements::msg_atx,
+	             "SELECT 1 FROM attachments WHERE message_id=? LIMIT 1",
+	             own_stmt);
+	if (pstmt == nullptr)
+		return false;
 	sqlite3_bind_int64(pstmt, 1, message_id);
 	return gx_sql_step(pstmt) == SQLITE_ROW;
 }
@@ -1208,18 +1200,11 @@ static bool cu_msg_is_read(const db_conn &db, uint64_t message_id)
 	}
 
 	xstmt own_stmt;
-	sqlite3_stmt *pstmt = nullptr;
-	if (g_exmdb_enable_optim_stm && db.m_prepstm != nullptr)
-		pstmt = db.m_prepstm->msg_read;
-	if (pstmt != nullptr) {
-		sqlite3_reset(pstmt);
-	} else {
-		own_stmt = gx_sql_prep(psqlite, "SELECT read_state FROM "
-		           "messages WHERE message_id=?");
-		if (own_stmt == nullptr)
-			return false;
-		pstmt = own_stmt;
-	}
+	auto pstmt = cu_optim_stmt(db, &prepared_statements::msg_read,
+	             "SELECT read_state FROM messages WHERE message_id=?",
+	             own_stmt);
+	if (pstmt == nullptr)
+		return false;
 	sqlite3_bind_int64(pstmt, 1, message_id);
 	return gx_sql_step(pstmt) == SQLITE_ROW &&
 	       sqlite3_column_int64(pstmt, 0) != 0;
