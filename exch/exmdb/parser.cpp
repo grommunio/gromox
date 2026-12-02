@@ -399,7 +399,7 @@ static bool handoff_just_one(const char *rq_dir)
 	return rq_dir != nullptr && strcmp(rq_dir, allow_dir) == 0;
 }
 
-static int rqi_connect(parser_params &param, const exreq_connect &q,
+static int rqi_connect(parser_params &param, const exreq_connect::view_t &q,
     std::string_view input_buf, std::string &output_buf)
 {
 	auto &conn = *param.conn;
@@ -431,7 +431,7 @@ static int rqi_connect(parser_params &param, const exreq_connect &q,
 	return 0;
 }
 
-static int rqi_listen(parser_params &param, const exreq_listen_notification &q,
+static int rqi_listen(parser_params &param, const exreq_listen_notification::view_t &q,
     std::string_view input_buf) try
 {
 	auto &conn = *param.conn;

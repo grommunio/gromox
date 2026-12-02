@@ -13,7 +13,7 @@ static inline pack_result zrpc_pull(PULL_CTX &x, zcresp &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_logon_token &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_logon_token::view_t &d)
 {
 	TRY(x.p_str(d.token));
 	return x.p_str(d.rhost);
@@ -24,7 +24,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_logon_token &d)
 	return x.g_guid(&d.hsession);
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_logon_oidc &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_logon_oidc::view_t &d)
 {
 	TRY(x.p_str(d.token));
 	TRY(x.p_str(d.username));
@@ -37,7 +37,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_logon_oidc &d)
 	return x.g_str(&d.authenticated_user);
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_logon &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_logon::view_t &d)
 {
 	TRY(x.p_str(d.username));
 	if (d.password == nullptr) {
@@ -57,13 +57,13 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_logon &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_checksession &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_checksession::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_uinfo &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_uinfo::view_t &d)
 {
 	TRY(x.p_str(d.username));
 	return pack_result::ok;
@@ -78,14 +78,14 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_uinfo &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_unloadobject &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_unloadobject::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hobject));
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openentry &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openentry::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_bin(d.entryid));
@@ -102,7 +102,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_openentry &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openstoreentry &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openstoreentry::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hobject));
@@ -120,7 +120,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_openstoreentry &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openabentry &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openabentry::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_bin(d.entryid));
@@ -136,7 +136,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_openabentry &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_resolvename &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_resolvename::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_tarray_set(*d.pcond_set));
@@ -149,7 +149,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_resolvename &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getpermissions &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getpermissions::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hobject));
@@ -162,7 +162,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getpermissions &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_modifypermissions &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_modifypermissions::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -170,7 +170,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_modifypermissions &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_modifyrules &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_modifyrules::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -179,7 +179,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_modifyrules &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getabgal &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getabgal::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	return pack_result::ok;
@@ -191,7 +191,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getabgal &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadstoretable &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadstoretable::view_t &d)
 {	
 	TRY(x.p_guid(d.hsession));
 	return pack_result::ok;
@@ -203,7 +203,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_loadstoretable &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openstore &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openstore::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_bin(d.entryid));
@@ -216,7 +216,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_openstore &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openprofilesec &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openprofilesec::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	if (d.puid == nullptr) {
@@ -234,7 +234,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_openprofilesec &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadhierarchytable &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadhierarchytable::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -248,7 +248,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_loadhierarchytable &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadcontenttable &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadcontenttable::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -262,7 +262,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_loadcontenttable &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadrecipienttable &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadrecipienttable::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -275,7 +275,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_loadrecipienttable &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadruletable &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadruletable::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -288,7 +288,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_loadruletable &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_createmessage &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_createmessage::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -302,7 +302,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_createmessage &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deletemessages &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deletemessages::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -311,7 +311,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deletemessages &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_copymessages &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_copymessages::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hsrcfolder));
@@ -321,7 +321,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_copymessages &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setreadflags &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setreadflags::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -330,7 +330,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setreadflags &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_createfolder &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_createfolder::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hparent_folder));
@@ -347,7 +347,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_createfolder &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deletefolder &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deletefolder::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hparent_folder));
@@ -356,7 +356,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deletefolder &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_emptyfolder &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_emptyfolder::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -364,7 +364,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_emptyfolder &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_copyfolder &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_copyfolder::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hsrc_folder));
@@ -380,7 +380,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_copyfolder &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getstoreentryid &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getstoreentryid::view_t &d)
 {
 	TRY(x.p_str(d.mailbox_dn));
 	return pack_result::ok;
@@ -392,7 +392,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getstoreentryid &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_entryidfromsourcekey &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_entryidfromsourcekey::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hstore));
@@ -413,7 +413,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_entryidfromsourcekey &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_storeadvise &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_storeadvise::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hstore));
@@ -433,7 +433,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_storeadvise &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_unadvise &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_unadvise::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hstore));
@@ -441,7 +441,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_unadvise &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_notifdequeue &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_notifdequeue::view_t &d)
 {
 	TRY(x.p_guid(d.sink.hsession));
 	if (d.sink.advise_list.size() > UINT16_MAX)
@@ -461,7 +461,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_notifdequeue &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_queryrows_v &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_queryrows::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.htable));
@@ -488,7 +488,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_queryrows &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setcolumns_v &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setcolumns::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.htable));
@@ -497,7 +497,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setcolumns_v &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_seekrow &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_seekrow::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.htable));
@@ -506,7 +506,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_seekrow &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_sorttable &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_sorttable::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.htable));
@@ -514,7 +514,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_sorttable &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getrowcount &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getrowcount::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.htable));
@@ -527,7 +527,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getrowcount &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_restricttable &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_restricttable::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.htable));
@@ -536,7 +536,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_restricttable &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_findrow &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_findrow::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.htable));
@@ -552,7 +552,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_findrow &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_createbookmark &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_createbookmark::view_t &d)
 {
 	
 	TRY(x.p_guid(d.hsession));
@@ -566,7 +566,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_createbookmark &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_freebookmark &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_freebookmark::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.htable));
@@ -574,7 +574,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_freebookmark &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getreceivefolder &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getreceivefolder::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hstore));
@@ -594,7 +594,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getreceivefolder &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_modifyrecipients &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_modifyrecipients::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -603,14 +603,14 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_modifyrecipients &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_submitmessage &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_submitmessage::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadattachmenttable &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_loadattachmenttable::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -623,7 +623,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_loadattachmenttable &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openattachment &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openattachment::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -637,7 +637,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_openattachment &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_createattachment &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_createattachment::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -650,7 +650,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_createattachment &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deleteattachment &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deleteattachment::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -658,7 +658,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deleteattachment &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setpropvals &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setpropvals::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hobject));
@@ -666,7 +666,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setpropvals &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getpropvals_v &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getpropvals::view_t &d)
 {	
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hobject));
@@ -685,7 +685,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getpropvals &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deletepropvals_v &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deletepropvals::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hobject));
@@ -693,7 +693,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_deletepropvals_v &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setmessagereadflag &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setmessagereadflag::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -701,7 +701,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setmessagereadflag &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openembedded &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_openembedded::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hattachment));
@@ -715,7 +715,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_openembedded &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getnamedpropids &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getnamedpropids::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hstore));
@@ -729,7 +729,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getnamedpropids &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getpropnames &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getpropnames::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hstore));
@@ -743,7 +743,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getpropnames &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_copyto_v &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_copyto::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hsrcobject));
@@ -753,14 +753,14 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_copyto_v &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_savechanges &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_savechanges::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hobject));
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_hierarchysync &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_hierarchysync::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -773,7 +773,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_hierarchysync &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_contentsync &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_contentsync::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -786,7 +786,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_contentsync &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_configsync &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_configsync::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -809,7 +809,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_configsync &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_statesync &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_statesync::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -822,7 +822,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_statesync &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_syncmessagechange &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_syncmessagechange::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -838,7 +838,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_syncmessagechange &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_syncfolderchange &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_syncfolderchange::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -851,7 +851,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_syncfolderchange &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_syncreadstatechanges &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_syncreadstatechanges::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -864,7 +864,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_syncreadstatechanges &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_syncdeletions &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_syncdeletions::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -878,7 +878,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_syncdeletions &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_hierarchyimport &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_hierarchyimport::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -891,7 +891,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_hierarchyimport &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_contentimport &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_contentimport::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -904,7 +904,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_contentimport &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_configimport &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_configimport::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -913,7 +913,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_configimport &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_stateimport &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_stateimport::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -926,7 +926,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_stateimport &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_importmessage &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_importmessage::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -941,7 +941,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_importmessage &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_importfolder &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_importfolder::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -949,7 +949,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_importfolder &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_importdeletion &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_importdeletion::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -958,7 +958,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_importdeletion &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_importreadstates &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_importreadstates::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hctx));
@@ -966,7 +966,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_importreadstates &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getsearchcriteria &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getsearchcriteria::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -991,7 +991,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getsearchcriteria &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setsearchcriteria &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setsearchcriteria::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hfolder));
@@ -1007,7 +1007,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setsearchcriteria &d)
 	}
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_messagetorfc822 &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_messagetorfc822::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -1020,7 +1020,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_messagetorfc822 &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_rfc822tomessage &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_rfc822tomessage::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -1029,7 +1029,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_rfc822tomessage &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_messagetoical &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_messagetoical::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -1042,7 +1042,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_messagetoical &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_icaltomessage &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_icaltomessage::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -1050,7 +1050,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_icaltomessage &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_imtomessage2 &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_imtomessage2::view_t &d)
 {
 	TRY(x.p_guid(d.session));
 	TRY(x.p_uint32(d.folder));
@@ -1059,13 +1059,13 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_imtomessage2 &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_essdn_to_username &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_essdn_to_username::view_t &d)
 {
 	TRY(x.p_str(d.essdn));
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_messagetovcf &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_messagetovcf::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -1078,7 +1078,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_messagetovcf &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_vcftomessage &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_vcftomessage::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hmessage));
@@ -1086,7 +1086,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_vcftomessage &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getuserfreebusy &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getuserfreebusy::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_bin(d.entryid));
@@ -1101,7 +1101,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getuserfreebusy &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getuserfreebusyical &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getuserfreebusyical::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_bin(d.entryid));
@@ -1128,7 +1128,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_essdn_to_username &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setpasswd &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setpasswd::view_t &d)
 {
 	TRY(x.p_str(d.username));
 	TRY(x.p_str(d.passwd));
@@ -1136,7 +1136,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_setpasswd &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_link_messages &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_link_messages::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_bin(d.search_entryid));
@@ -1144,7 +1144,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_link_messages &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getsendpermissions &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getsendpermissions::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_bin(d.entryid));
@@ -1157,7 +1157,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getsendpermissions &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getdelegates &d)
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getdelegates::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.mode));

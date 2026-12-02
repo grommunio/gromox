@@ -247,14 +247,14 @@ static wrapfd make_exmdb_connection(const srv_ident &ident, const char *dir,
 
 	BINARY bin;
 	if (b_listen) {
-		exreq_listen_notification rql;
+		exreq_listen_notification::view_t rql;
 		rql.call_id   = exmdb_callid::listen_notification;
 		rql.dir       = deconst(dir);
 		rql.remote_id = deconst(bp_client->m_client_id.c_str());
 		if (exmdb_ext_push_request(rql, &bin) != pack_result::ok)
 			return -1;
 	} else {
-		exreq_connect rqc;
+		exreq_connect::view_t rqc;
 		rqc.call_id   = exmdb_callid::connect;
 		rqc.dir       = deconst(dir);
 		rqc.remote_id = deconst(bp_client->m_client_id.c_str());
