@@ -29,6 +29,7 @@ Makefile.in
 
 /delivery
 /delivery-queue
+/default.sym
 /dldcheck
 /dldcheck.stamp
 /digest

@@ -327,6 +327,6 @@ AC_SUBST([my_CXXFLAGS])
 AC_SUBST([my_LDFLAGS])
 
 AC_LANG_POP([C++])
-AC_CONFIG_FILES([Makefile])
+AC_CONFIG_FILES([Makefile default.sym])
 AC_OUTPUT
 echo "Install private headers: $install_headers"

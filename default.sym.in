@@ -1,4 +1,4 @@
-{
+GROMOX_@PACKAGE_VERSION@ {
 global:
 	HPM_*;
 	HOOK_*;

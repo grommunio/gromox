@@ -449,3 +449,5 @@ header-presence:
 	@echo ${header_files} | sed -e 's/ /\n/g' | sort -u >hdrinstalled.o
 	@echo include/gromox/*.h include/gromox/*.hpp | sed -e 's/ /\n/g' | sort -u >hdrpresent.o
 	${AM_V_GEN}diff -dpru hdrinstalled.o hdrpresent.o
+
+default.sym: ${top_builddir}/config.status
