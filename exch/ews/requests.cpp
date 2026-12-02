@@ -278,10 +278,44 @@ static mResponseMessageType searchError(const EWSError &err)
 	return mResponseMessageType(err);
 }
 
+/*
+ * Move each element into the default namespace. It is declared wherever it
+ * differs from the namespace of the parent.
+ */
+static void searchUnprefix(XMLElement *xml, const char *parentNs)
+{
+	std::string name = xml->Name();
+	const char *ns = name.starts_with("m:") ? NS_Messages::NS_URL :
+	                 name.starts_with("t:") ? NS_Types::NS_URL : parentNs;
+	if (ns != parentNs) {
+		xml->SetName(name.c_str() + 2);
+		xml->SetAttribute("xmlns", ns);
+	} else if (name.starts_with("m:") || name.starts_with("t:")) {
+		xml->SetName(name.c_str() + 2);
+	}
+	for (auto child = xml->FirstChildElement(); child != nullptr;
+	     child = child->NextSiblingElement())
+		searchUnprefix(child, ns);
+}
+
+static void searchNaming(EWSContext &ctx, XMLElement *response)
+{
+	auto &envelope = ctx.response();
+	auto root = envelope.doc.RootElement();
+	root->SetName("s:Envelope");
+	root->DeleteAttribute("xmlns:SOAP");
+	root->SetAttribute("xmlns:s", SOAP::NS_SOAP);
+	envelope.header->SetName("s:Header");
+	envelope.body->SetName("s:Body");
+	response->DeleteAttribute("xmlns:m");
+	response->DeleteAttribute("xmlns:t");
+	searchUnprefix(response, nullptr);
+}
+
 }
 
 void process(mStartSearchSessionRequest &&request, XMLElement *response,
-    const EWSContext &ctx)
+    EWSContext &ctx)
 {
 	response->SetName("m:StartSearchSessionResponse");
 
@@ -292,19 +326,21 @@ void process(mStartSearchSessionRequest &&request, XMLElement *response,
 		data = searchError(err);
 	}
 	data.serialize(response);
+	searchNaming(ctx, response);
 }
 
-void process(mEndSearchSessionRequest &&, XMLElement *response, const EWSContext &)
+void process(mEndSearchSessionRequest &&, XMLElement *response, EWSContext &ctx)
 {
 	response->SetName("m:EndSearchSessionResponse");
 
 	mResponseMessageType data;
 	data.success();
 	data.serialize(response);
+	searchNaming(ctx, response);
 }
 
 void process(mGetSearchSuggestionsRequest &&request, XMLElement *response,
-    const EWSContext &ctx)
+    EWSContext &ctx)
 {
 	response->SetName("m:GetSearchSuggestionsResponse");
 
@@ -315,6 +351,7 @@ void process(mGetSearchSuggestionsRequest &&request, XMLElement *response,
 		static_cast<mResponseMessageType &>(data) = searchError(err);
 	}
 	data.serialize(response);
+	searchNaming(ctx, response);
 }
 
 static SRestriction *executesearch_res(void *arg, const sGetNameId &getId,
@@ -324,7 +361,7 @@ static SRestriction *executesearch_res(void *arg, const sGetNameId &getId,
 	return request.SearchRestrictions->build(getId, getEssdn);
 }
 
-void process(mExecuteSearchRequest &&request, XMLElement *response, const EWSContext &ctx)
+void process(mExecuteSearchRequest &&request, XMLElement *response, EWSContext &ctx)
 {
 	response->SetName("m:ExecuteSearchResponse");
 
@@ -336,6 +373,7 @@ void process(mExecuteSearchRequest &&request, XMLElement *response, const EWSCon
 		static_cast<mResponseMessageType &>(data) = searchError(err);
 	}
 	data.serialize(response);
+	searchNaming(ctx, response);
 }
 
 void process(mGetPersonaRequest &&request, XMLElement *response, const EWSContext &ctx)
