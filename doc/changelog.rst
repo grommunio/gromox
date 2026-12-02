@@ -12,6 +12,7 @@ Development 3.14.x
 Enhancements:
 
 * mbop: Make zaddrxlat/exaddrxlat process recipient objects,
+* ews: Support for Server 15.1 search operations
 
 Fixes:
 
