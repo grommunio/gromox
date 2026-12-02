@@ -1482,7 +1482,7 @@ static tproc_status http_done_soft(http_context &ctx, enum http_status status) t
 	auto rsp = http_make_err_response(ctx, status);
 	ctx.stream_out.clear();
 	ctx.stream_out.write(rsp.c_str(), rsp.size());
-	ctx.request.b_discard = true;
+	/* Force-feed to mod_cache, which will discard rqbody */
 	return htp_delegate_cache(&ctx);
 } catch (const std::bad_alloc &) {
 	ctx.b_close = TRUE;
@@ -2046,7 +2046,7 @@ tproc_status http_parser::rdbody_nochan2(http_context *pcontext)
 			if (!mod_fastcgi_relay_content(pcontext))
 				return http_done(pcontext, http_status::bad_gateway);
 		} else if (mod_cache_is_in_charge(pcontext) ||
-		    pcontext->request.b_discard) {
+		    pcontext->auth_status >= http_status::bad_request /*unwinder_in_charge*/) {
 			if (!mod_cache_discard_content(pcontext))
 				return http_done(pcontext, http_status::bad_gateway);
 		}
@@ -2066,7 +2066,7 @@ tproc_status http_parser::rdbody_nochan2(http_context *pcontext)
 			return tproc_status::cont;
 		} else if (mod_cache_is_in_charge(pcontext)) {
 			return tproc_status::cont;
-		} else if (pcontext->request.b_discard) {
+		} else if (pcontext->auth_status >= http_status::bad_request /*unwinder_in_charge*/) {
 			return tproc_status::cont;
 		}
 		/* rpc_is_in_charge */

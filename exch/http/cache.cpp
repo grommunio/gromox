@@ -667,7 +667,7 @@ BOOL mod_cache_read_response(http_context *phttp)
 
 bool mod_cache_discard_content(http_context *hc)
 {
-	if (hc->request.body_fd < 0 && !hc->request.b_discard)
+	if (hc->request.body_fd < 0)
 		/* write_request made sure to loop until stream_in has enough bytes */
 		hc->stream_in.fwd_read_ptr(hc->request.content_len);
 	return true;
