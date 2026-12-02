@@ -225,7 +225,7 @@ static void *zcrp_thrwork(void *param)
 	}
 
 	BINARY tmp_bin{};
-	if (rpc_ext_push_response(response.get(), &tmp_bin) != pack_result::ok) {
+	if (rpc_ext_push_response(*response, &tmp_bin) != pack_result::ok) {
 		common_util_free_environment();
 		auto tmp_byte = zcore_response::push_error;
 		fdpoll.events = POLLOUT|POLLWRBAND;

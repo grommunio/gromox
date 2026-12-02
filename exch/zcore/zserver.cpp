@@ -241,7 +241,7 @@ static void *zcorezs_scanwork(void *param)
 			auto psink_node = &holder.front();
 			/* implied ~sink_node at end of scope */
 			BINARY tmp_bin{};
-			if (rpc_ext_push_response(&response, &tmp_bin) != pack_result::ok)
+			if (rpc_ext_push_response(response, &tmp_bin) != pack_result::ok)
 				continue;
 
 			struct pollfd fdpoll = {psink_node->clifd.get(), POLLOUT | POLLWRBAND};
@@ -497,7 +497,7 @@ void zs_notification_proc(const char *dir, BOOL b_table, uint32_t notify_id,
 
 			struct pollfd fdpoll = {psink_node->clifd.get(), POLLOUT | POLLWRBAND};
 			BINARY tmp_bin{};
-			if (rpc_ext_push_response(&response, &tmp_bin) != pack_result::ok) {
+			if (rpc_ext_push_response(response, &tmp_bin) != pack_result::ok) {
 				auto tmp_byte = zcore_response::push_error;
 				if (poll(&fdpoll, 1, SOCKET_TIMEOUT_MS) == 1 &&
 				    HXio_fullwrite(psink_node->clifd.get(), &tmp_byte, 1) != 1)

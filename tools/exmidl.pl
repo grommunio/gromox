@@ -86,7 +86,7 @@ while (<STDIN>) {
 			print "\tq.$field = $field;\n";
 		}
 	}
-	print "\tif (!exmdb_client_do_rpc(&q, &r))\n\t\treturn false;\n";
+	print "\tif (!exmdb_client_do_rpc(q, &r))\n\t\treturn false;\n";
 	for (@$oargs) {
 		my($type, $field) = @$_;
 		if (substr($type, -1, 1) eq "&") {

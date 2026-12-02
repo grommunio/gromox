@@ -66,7 +66,7 @@ struct palloc_ctx {
 extern void palloc_tls_init();
 extern void palloc_tls_free();
 extern void ext_pack_free(void *);
-extern pack_result rpc_ext_push_request(const zcreq *, BINARY *);
+extern pack_result rpc_ext_push_request(const zcreq &, BINARY *);
 extern pack_result rpc_ext_pull_response(std::string_view, zcresp *);
 
 template<typename T> T *st_malloc() { return static_cast<T *>(emalloc(sizeof(T))); }

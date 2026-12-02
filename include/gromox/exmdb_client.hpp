@@ -21,7 +21,7 @@ namespace gromox {
 
 extern GX_EXPORT int exmdb_client_run(const char *cfgdir, void (*build_cb)(bool) = nullptr, void (*free_cb)() = nullptr);
 extern GX_EXPORT bool exmdb_client_can_use_lpc(const char *dir, const char *ourhost, bool *pvt);
-extern GX_EXPORT BOOL exmdb_client_do_rpc(const exreq *, exresp *);
+extern GX_EXPORT bool exmdb_client_do_rpc(const exreq &, exresp *);
 
 class GX_EXPORT exmdb_client_remote {
 	public:

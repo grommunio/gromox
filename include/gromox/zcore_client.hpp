@@ -6,7 +6,7 @@
 
 struct zcreq;
 struct zcresp;
-extern bool zclient_do_rpc(const zcreq *, zcresp *);
+extern bool zclient_do_rpc(const zcreq &, zcresp *);
 extern ec_error_t zclient_setpropval(GUID ses, uint32_t obj, gromox::proptag_t, const void *);
 extern ec_error_t zclient_getpropval(GUID ses, uint32_t obj, gromox::proptag_t, void **);
 

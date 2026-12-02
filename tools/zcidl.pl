@@ -62,7 +62,7 @@ while (<STDIN>) {
 			print "\tq.$field = $field;\n";
 		}
 	}
-	print "\tif (!zclient_do_rpc(&q, &r))\n\t\treturn ecRpcFailed;\n";
+	print "\tif (!zclient_do_rpc(q, &r))\n\t\treturn ecRpcFailed;\n";
 	if (scalar(@$oargs) > 0) {
 		print "\tif (r.result != ecSuccess)\n\t\treturn r.result;\n";
 	}

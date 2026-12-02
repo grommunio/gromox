@@ -251,7 +251,7 @@ static wrapfd make_exmdb_connection(const srv_ident &ident, const char *dir,
 		rql.call_id   = exmdb_callid::listen_notification;
 		rql.dir       = deconst(dir);
 		rql.remote_id = deconst(bp_client->m_client_id.c_str());
-		if (exmdb_ext_push_request(&rql, &bin) != pack_result::ok)
+		if (exmdb_ext_push_request(rql, &bin) != pack_result::ok)
 			return -1;
 	} else {
 		exreq_connect rqc;
@@ -259,7 +259,7 @@ static wrapfd make_exmdb_connection(const srv_ident &ident, const char *dir,
 		rqc.dir       = deconst(dir);
 		rqc.remote_id = deconst(bp_client->m_client_id.c_str());
 		rqc.b_private = ident.type == srv_type::xprivate ? TRUE : false;
-		if (exmdb_ext_push_request(&rqc, &bin) != pack_result::ok)
+		if (exmdb_ext_push_request(rqc, &bin) != pack_result::ok)
 			return -1;
 	}
 	if (!exmdb_client_write_socket(fd.get(), bin, SOCKET_TIMEOUT * 1000)) {
@@ -924,13 +924,13 @@ bool exmdb_client_can_use_lpc(const char *prefix, const char *ourhost,
 	return false;
 }
 
-BOOL exmdb_client_do_rpc(const exreq *rq, exresp *rsp)
+bool exmdb_client_do_rpc(const exreq &req, exresp *rsp)
 {
 	BINARY bin;
 
-	if (exmdb_ext_push_request(rq, &bin) != pack_result::ok)
+	if (exmdb_ext_push_request(req, &bin) != pack_result::ok)
 		return false;
-	auto cref = exmdb_client->locator()->get_connection(rq->dir);
+	auto cref = exmdb_client->locator()->get_connection(req.dir);
 	if (cref == nullptr || !exmdb_client_write_socket(cref->m_fd.get(),
 	    bin, SOCKET_TIMEOUT * 1000)) {
 		free(bin.pb);
@@ -958,11 +958,11 @@ BOOL exmdb_client_do_rpc(const exreq *rq, exresp *rsp)
 		return false;
 	}
 	cref.putback();
-	rsp->call_id = rq->call_id;
+	rsp->call_id = req.call_id;
 	std::string_view rsp_sv(rsp_bin);
 	rsp_sv.remove_prefix(5);
 	auto ret = exmdb_ext_pull_response(rsp_sv, rsp);
-	return ret == pack_result::ok ? TRUE : false;
+	return ret == pack_result::ok;
 }
 
 } /* namespace gromox */

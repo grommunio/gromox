@@ -2211,7 +2211,7 @@ pack_result exmdb_ext_pull_request(std::string_view pbin_in,
 	return pack_result::alloc;
 }
 
-pack_result exmdb_ext_push_request(const exreq *prequest, BINARY *pbin_out)
+pack_result exmdb_ext_push_request(const exreq &req, BINARY *pbin_out)
 {
 	EXT_PUSH ext_push;
 	
@@ -2220,17 +2220,17 @@ pack_result exmdb_ext_push_request(const exreq *prequest, BINARY *pbin_out)
 	auto status = ext_push.advance(sizeof(uint32_t));
 	if (status != pack_result::ok)
 		return status;
-	status = ext_push.p_uint8(static_cast<uint8_t>(prequest->call_id));
+	status = ext_push.p_uint8(static_cast<uint8_t>(req.call_id));
 	if (status != pack_result::ok)
 		return status;
-	status = ext_push.p_str(prequest->dir);
+	status = ext_push.p_str(req.dir);
 	if (status != pack_result::ok)
 		return status;
 
-#define EDEF(t, id) case exmdb_callid::t: status = exmdb_push(ext_push, *static_cast<const exreq_ ## t::view_t *>(prequest)); break;
+#define EDEF(t, id) case exmdb_callid::t: status = exmdb_push(ext_push, static_cast<const exreq_ ## t::view_t &>(req)); break;
 #define EOBSOL(t, id)
 
-		switch (prequest->call_id) {
+		switch (req.call_id) {
 		#include <gromox/exmdb_allcalls.hpp>
 		default:
 			status = pack_result::bad_callid;
@@ -3429,8 +3429,7 @@ pack_result exmdb_ext_pull_response(std::string_view pbin_in, exresp *presponse)
 }
 
 /* exmdb_callid::connect, exmdb_callid::listen_notification not included */
-pack_result exmdb_ext_push_response(const exresp *presponse,
-    std::string &out) try
+pack_result exmdb_ext_push_response(const exresp &resp, std::string &out) try
 {
 	EXT_PUSH ext_push;
 	
@@ -3443,10 +3442,10 @@ pack_result exmdb_ext_push_response(const exresp *presponse,
 	if (status != pack_result::ok)
 		return status;
 
-#define EDEF(t, idx) case exmdb_callid::t: status = exmdb_push(ext_push, *static_cast<const exresp_ ## t::view_t *>(presponse)); break;
+#define EDEF(t, idx) case exmdb_callid::t: status = exmdb_push(ext_push, static_cast<const exresp_ ## t::view_t &>(resp)); break;
 #define EOBSOL(t, idx)
 
-	switch (presponse->call_id) {
+	switch (resp.call_id) {
 	#include <gromox/exmdb_allcalls.hpp>
 	default:
 		status = pack_result::bad_callid;

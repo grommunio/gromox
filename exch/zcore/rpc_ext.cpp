@@ -1674,7 +1674,7 @@ pack_result rpc_ext_pull_request(std::string_view pbin_in,
 	return pack_result::alloc;
 }
 
-pack_result rpc_ext_push_response(const zcresp *presponse, BINARY *pbin_out)
+pack_result rpc_ext_push_response(const zcresp &resp, BINARY *pbin_out)
 {
 	auto b_result = pack_result::failure;
 	EXT_PUSH ext_push;
@@ -1682,21 +1682,21 @@ pack_result rpc_ext_push_response(const zcresp *presponse, BINARY *pbin_out)
 	if (!ext_push.init(nullptr, 0, EXT_FLAG_WCOUNT | EXT_FLAG_ZCORE))
 		return pack_result::alloc;
 	QRF(ext_push.p_uint8(static_cast<uint8_t>(zcore_response::success)));
-	if (presponse->result != ecSuccess) {
+	if (resp.result != ecSuccess) {
 		QRF(ext_push.p_uint32(4));
-		QRF(ext_push.p_uint32(presponse->result));
+		QRF(ext_push.p_uint32(resp.result));
 		pbin_out->cb = ext_push.m_offset;
 		pbin_out->pb = ext_push.release();
 		return pack_result::ok;
 	}
 	QRF(ext_push.advance(sizeof(uint32_t)));
-	QRF(ext_push.p_uint32(presponse->result));
+	QRF(ext_push.p_uint32(resp.result));
 
-#define EDEF(t, id) case zcore_callid::t: b_result = zrpc_push(ext_push, *static_cast<const zcresp_ ## t ::view_t *>(presponse)); break;
+#define EDEF(t, id) case zcore_callid::t: b_result = zrpc_push(ext_push, static_cast<const zcresp_ ## t ::view_t &>(resp)); break;
 #define EOBSOL(t, id)
 #define EUNDEF(t)
 
-	switch (presponse->call_id) {
+	switch (resp.call_id) {
 	#include <gromox/zcore_allcalls.hpp>
 	default:
 		return pack_result::bad_switch;

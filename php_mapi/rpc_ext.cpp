@@ -1170,7 +1170,7 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getdelegates &d)
 	return pack_result::ok;
 }
 
-pack_result rpc_ext_push_request(const zcreq *prequest, BINARY *pbin_out)
+pack_result rpc_ext_push_request(const zcreq &req, BINARY *pbin_out)
 {
 	PUSH_CTX push_ctx;
 	auto b_result = pack_result::failure;
@@ -1178,13 +1178,13 @@ pack_result rpc_ext_push_request(const zcreq *prequest, BINARY *pbin_out)
 	if (!push_ctx.init())
 		return pack_result::alloc;
 	TRY(push_ctx.advance(sizeof(uint32_t)));
-	TRY(push_ctx.p_uint8(static_cast<uint8_t>(prequest->call_id)));
+	TRY(push_ctx.p_uint8(static_cast<uint8_t>(req.call_id)));
 
-#define EDEF(t, id) case zcore_callid::t: b_result = zrpc_push(push_ctx, *static_cast<const zcreq_ ## t ::view_t *>(prequest)); break;
+#define EDEF(t, id) case zcore_callid::t: b_result = zrpc_push(push_ctx, static_cast<const zcreq_ ## t ::view_t &>(req)); break;
 #define EOBSOL(t, id)
 #define EUNDEF(id)
 
-	switch (prequest->call_id) {
+	switch (req.call_id) {
 	#include <gromox/zcore_allcalls.hpp>
 	default:
 		return pack_result::bad_switch;

@@ -100,11 +100,11 @@ static zend_bool zclient_write_socket(int sockd, const BINARY &pbin)
 	}
 }
 
-bool zclient_do_rpc(const zcreq *prequest, zcresp *presponse)
+bool zclient_do_rpc(const zcreq &req, zcresp *presponse)
 {
 	BINARY tmp_bin;
 	
-	if (rpc_ext_push_request(prequest, &tmp_bin) != pack_result::ok)
+	if (rpc_ext_push_request(req, &tmp_bin) != pack_result::ok)
 		return 0;
 	auto sockd = zclient_connect();
 	if (sockd < 0) {
@@ -129,7 +129,7 @@ bool zclient_do_rpc(const zcreq *prequest, zcresp *presponse)
 			ext_pack_free(tmp_bin.pb);
 		return 0;
 	}
-	presponse->call_id = prequest->call_id;
+	presponse->call_id = req.call_id;
 	std::string_view input = tmp_bin;
 	input.remove_prefix(5);
 	if (rpc_ext_pull_response(input, presponse) != pack_result::ok) {

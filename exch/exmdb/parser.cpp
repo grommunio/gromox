@@ -515,7 +515,7 @@ static int rqi_handle_buffer(parser_params &param, std::string_view input_buf,
 		return rqi_terminate(conn, exmdb_response::misconfig_prefix);
 	if (!exmdb_parser_dispatch(request.get(), response))
 		return rqi_terminate(conn, exmdb_response::dispatch_error);
-	if (exmdb_ext_push_response(response.get(), output_buf) != pack_result::success)
+	if (exmdb_ext_push_response(*response, output_buf) != pack_result::success)
 		return rqi_terminate(conn, exmdb_response::push_error);
 	return 0;
 }
