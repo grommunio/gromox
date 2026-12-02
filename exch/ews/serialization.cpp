@@ -2735,9 +2735,10 @@ void mGetSearchSuggestionsResponse::serialize(XMLElement *xml) const
 mExecuteSearchRequest::mExecuteSearchRequest(const XMLElement *xml) :
 	XMLINIT(SearchSessionId),
 	SearchScope(xml->FirstChildElement("SearchScope")), XMLINIT(Query),
-	XMLINIT(ResultRowCount), XMLINIT(ResultRowOffset), XMLINIT(IdFormat),
-	XMLINIT(ItemTypes), XMLINIT(SearchRestrictions),
-	XMLINIT(IncludeDeleted), XMLINIT(SortOrder)
+	XMLINIT(ResultRowCount), XMLINIT(ResultRowOffset),
+	XMLINIT(MaxPreviewLength), XMLINIT(IdFormat), XMLINIT(ItemTypes),
+	XMLINIT(SearchRestrictions), XMLINIT(IncludeDeleted),
+	XMLINIT(SortOrder)
 {}
 
 /**

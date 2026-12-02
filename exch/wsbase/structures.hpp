@@ -4729,7 +4729,7 @@ struct GX_EXPORT mExecuteSearchRequest {
 	std::optional<int64_t> ResultRowCount;
 	std::optional<int64_t> ResultRowOffset;
 	//<xs:element name="MaxResultsCountHint" type="xs:long" minOccurs="0" maxOccurs="1" />
-	//<xs:element name="MaxPreviewLength" type="xs:long" minOccurs="0" maxOccurs="1" />
+	std::optional<int64_t> MaxPreviewLength;
 	//<xs:element name="SearchRefiners" minOccurs="0" maxOccurs="1">
 	//<xs:element name="ExtendedKeywords" minOccurs="0" maxOccurs="1">
 	//<xs:element name="RetrieveRefiners" type="xs:boolean" minOccurs="0" maxOccurs="1" />

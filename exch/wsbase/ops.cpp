@@ -3344,6 +3344,13 @@ namespace {
 
 /* Largest page that EXC returns */
 static constexpr int64_t searchPageSize = 25;
+/* SortKey counts .NET ticks, whose epoch is 1600 years before FILETIME */
+static constexpr int64_t searchTickOffset = 504911232000000000LL;
+
+static const PROPERTY_NAME NtSideEffects = {MNID_ID, PSETID_Common, PidLidSideEffects};
+/* EXC reports PR_NORMALIZED_SUBJECT under this name in search results */
+static const PROPERTY_NAME NtSearchNormalizedSubject =
+	{MNID_ID, PSETID_Common, PROP_ID(PR_NORMALIZED_SUBJECT)};
 
 enum class SearchKind : uint8_t { mail, message, calendar, contacts };
 
@@ -3670,6 +3677,63 @@ static std::vector<SearchFolder> searchFolders(const context &ctx,
 	return folders;
 }
 
+/* EXC reports these elements for every PropertySetName */
+static void searchShape(sShape &shape)
+{
+	for (auto tag : {PR_PARENT_ENTRYID, PR_MESSAGE_CLASS, PR_SUBJECT,
+	     PR_SENSITIVITY, PR_MESSAGE_DELIVERY_TIME, PR_MESSAGE_SIZE,
+	     PR_IMPORTANCE, PR_MESSAGE_FLAGS, PR_CLIENT_SUBMIT_TIME,
+	     PR_CREATION_TIME, PR_DISPLAY_CC, PR_DISPLAY_TO, PR_HASATTACH,
+	     PR_LAST_MODIFICATION_TIME, PR_CONVERSATION_ID, PR_FLAG_STATUS,
+	     PR_ICON_INDEX, PR_SEARCH_KEY, PR_SENDER_ADDRTYPE,
+	     PR_SENDER_EMAIL_ADDRESS, PR_SENDER_NAME, PR_SENDER_SMTP_ADDRESS,
+	     PR_SENT_REPRESENTING_ADDRTYPE, PR_SENT_REPRESENTING_EMAIL_ADDRESS,
+	     PR_SENT_REPRESENTING_NAME, PR_SENT_REPRESENTING_SMTP_ADDRESS,
+	     PR_CONVERSATION_INDEX, PR_READ})
+		shape.add(tag, sShape::FL_FIELD);
+	shape.add(NtCategories, PT_MV_UNICODE, sShape::FL_FIELD);
+	shape.add(NtTaskStartDate, PT_SYSTIME, sShape::FL_FIELD);
+	shape.add(NtTaskDueDate, PT_SYSTIME, sShape::FL_FIELD);
+	shape.add(NtTaskDateCompleted, PT_SYSTIME, sShape::FL_FIELD);
+	shape.add(PR_LOCAL_COMMIT_TIME).add(PR_BODY).add(PR_NORMALIZED_SUBJECT);
+	shape.add(NtSideEffects, PT_LONG);
+	shape.special |= sShape::Preview;
+}
+
+/*
+ * EXC reports DisplayTo, DisplayCc and Preview even when they are empty. Of
+ * the message flags it reports only IsDraft, and Flag only on flagged items.
+ */
+static void searchFinishItem(tItem &item, const sShape &shape, const SearchHit &hit,
+    const std::optional<int64_t> &maxPreview)
+{
+	item.IsSubmitted.reset();
+	item.IsFromMe.reset();
+	item.IsResend.reset();
+	item.IsUnmodified.reset();
+	if (item.Flag && item.Flag->FlagStatus == Enum::NotFlagged)
+		item.Flag.reset();
+	if (!item.DisplayCc)
+		item.DisplayCc.emplace();
+	if (!item.DisplayTo)
+		item.DisplayTo.emplace();
+	if (!item.Preview)
+		item.Preview.emplace();
+	if (maxPreview && *maxPreview < static_cast<int64_t>(item.Preview->size())) {
+		utf8_truncate(item.Preview->data(), static_cast<int>(*maxPreview));
+		item.Preview->resize(strlen(item.Preview->c_str()));
+	}
+	for (auto time : {&item.DateTimeReceived, &item.DateTimeSent,
+	     &item.DateTimeCreated, &item.LastModifiedTime})
+		if (*time)
+			(*time)->time = std::chrono::floor<std::chrono::seconds>((*time)->time);
+	item.SortKey = static_cast<int64_t>(hit.time) + searchTickOffset;
+	if (auto prop = shape.get(NtSideEffects, sShape::FL_ANY))
+		item.ExtendedProperty.emplace_back(*prop, NtSideEffects);
+	if (auto prop = shape.get(PR_NORMALIZED_SUBJECT, sShape::FL_ANY))
+		item.ExtendedProperty.emplace_back(*prop, NtSearchNormalizedSubject);
+}
+
 }
 
 /* Nothing is prepared ahead of a search. The request is only validated. */
@@ -3735,6 +3799,8 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 	int64_t offset = request.ResultRowOffset.value_or(0);
 	if (rowCount < 0 || offset < 0)
 		throw mb_error::InvalidArgument(E3643);
+	if (request.MaxPreviewLength && *request.MaxPreviewLength < 0)
+		throw mb_error::InvalidArgument(E3650);
 	rowCount = std::min(rowCount, searchPageSize);
 	auto query = Search::parse(request.Query.value_or(std::string()));
 	if (query.tooComplex)
@@ -3817,13 +3883,15 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 		results.MoreResultsAvailable = total > wanted;
 
 	sShape shape{tItemResponseShape()};
+	searchShape(shape);
 	for (const auto &hit : hits) try {
 		const std::string &dir = folders[hit.folder].dir;
 		ctx.getNamedTags(dir, shape);
 		auto props = ctx.getItemProps(dir, hit.mid, shape.proptags_vec());
 		shape.clean();
 		shape.properties(props);
-		results.Items.emplace_back(tItem::create(shape));
+		sItem &item = results.Items.emplace_back(tItem::create(shape));
+		std::visit([&](auto &i) { searchFinishItem(i, shape, hit, request.MaxPreviewLength); }, item);
 	} catch (const DispatchError &err) {
 		/* The item may have been deleted since the table was read */
 		mlog(LV_WARN, "%s: ExecuteSearch skipped an item: %s",
