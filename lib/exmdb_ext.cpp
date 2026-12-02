@@ -49,7 +49,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_connect &d)
 	return x.g_bool(&d.b_private);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_connect &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_connect::view_t &d)
 {
 	TRY(x.p_str(d.remote_id));
 	return x.p_bool(d.b_private);
@@ -60,7 +60,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_listen_notification &d)
 	return x.g_str(&d.remote_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_listen_notification &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_listen_notification::view_t &d)
 {
 	return x.p_str(d.remote_id);
 }
@@ -74,7 +74,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_named_propids &d)
 	return x.g_propname_a(d.ppropnames);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_named_propids &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_named_propids::view_t &d)
 {
 	TRY(x.p_bool(d.b_create));
 	return x.p_propname_a(*d.ppropnames);
@@ -85,7 +85,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_named_propnames &d)
 	return x.g_propid_a(&d.ppropids);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_named_propnames &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_named_propnames::view_t &d)
 {
 	return x.p_propid_a(d.ppropids);
 }
@@ -95,7 +95,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_mapping_guid &d)
 	return x.g_uint16(&d.replid);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_mapping_guid &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_mapping_guid::view_t &d)
 {
 	return x.p_uint16(d.replid);
 }
@@ -105,7 +105,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_mapping_replid &d)
 	return x.g_guid(&d.guid);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_mapping_replid &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_mapping_replid::view_t &d)
 {
 	return x.p_guid(d.guid);
 }
@@ -116,7 +116,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_store_properties &d)
 	return x.g_proptag_a(&d.pproptags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_store_properties_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_store_properties::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	return x.p_proptag_a(d.pproptags);
@@ -131,7 +131,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_set_store_properties &d)
 	return x.g_tpropval_a(d.ppropvals);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_store_properties &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_store_properties::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	return x.p_tpropval_a(*d.ppropvals);
@@ -142,7 +142,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_remove_store_properties &d)
 	return x.g_proptag_a(&d.pproptags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_remove_store_properties_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_remove_store_properties::view_t &d)
 {
 	return x.p_proptag_a(d.pproptags);
 }
@@ -152,7 +152,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_mbox_perm &d)
 	return x.g_str(&d.username);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_mbox_perm &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_mbox_perm::view_t &d)
 {
 	return x.p_str(d.username);
 }
@@ -162,7 +162,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_folder_by_class &d)
 	return x.g_str(&d.str_class);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_folder_by_class &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_folder_by_class::view_t &d)
 {
 	return x.p_str(d.str_class);
 }
@@ -173,7 +173,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_set_folder_by_class &d)
 	return x.g_str(&d.str_class);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_folder_by_class &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_folder_by_class::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	return x.p_str(d.str_class);
@@ -184,7 +184,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_is_folder_present &d)
 	return x.g_uint64(&d.folder_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_folder_present &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_folder_present::view_t &d)
 {
 	return x.p_uint64(d.folder_id);
 }
@@ -194,7 +194,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_is_folder_deleted &d)
 	return x.g_uint64(&d.folder_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_folder_deleted &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_folder_deleted::view_t &d)
 {
 	return x.p_uint64(d.folder_id);
 }
@@ -205,7 +205,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_folder_by_name &d)
 	return x.g_str(&d.str_name);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_folder_by_name &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_folder_by_name::view_t &d)
 {
 	TRY(x.p_uint64(d.parent_id));
 	return x.p_str(d.str_name);
@@ -217,7 +217,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_folder_perm &d)
 	return x.g_str(&d.username);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_folder_perm &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_folder_perm::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	return x.p_str(d.username);
@@ -232,7 +232,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_create_folder &d)
 	return x.g_tpropval_a(d.pproperties);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_create_folder &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_create_folder::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	return x.p_tpropval_a(*d.pproperties);
@@ -243,7 +243,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_folder_all_proptags &d)
 	return x.g_uint64(&d.folder_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_folder_all_proptags &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_folder_all_proptags::view_t &d)
 {
 	return x.p_uint64(d.folder_id);
 }
@@ -255,7 +255,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_folder_properties &d)
 	return x.g_proptag_a(&d.pproptags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_folder_properties_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_folder_properties::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	TRY(x.p_uint64(d.folder_id));
@@ -272,7 +272,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_set_folder_properties &d)
 	return x.g_tpropval_a(d.pproperties);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_folder_properties &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_folder_properties::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	TRY(x.p_uint64(d.folder_id));
@@ -285,7 +285,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_remove_folder_properties &d)
 	return x.g_proptag_a(&d.pproptags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_remove_folder_properties_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_remove_folder_properties::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	return x.p_proptag_a(d.pproptags);
@@ -298,7 +298,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_delete_folder &d)
 	return x.g_bool(&d.b_hard);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_delete_folder &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_delete_folder::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	TRY(x.p_uint64(d.folder_id));
@@ -319,7 +319,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_empty_folder &d)
 	return x.g_uint32(&d.flags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_empty_folder &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_empty_folder::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	if (d.username == nullptr) {
@@ -345,7 +345,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_purge_softdelete &d)
 	return x.g_uint64(&d.cutoff);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_purge_softdelete &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_purge_softdelete::view_t &d)
 {
 	if (d.username == nullptr) {
 		TRY(x.p_uint8(0));
@@ -364,7 +364,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_is_descendant_folder &d)
 	return x.g_uint64(&d.child_fid.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_descendant_folder &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_descendant_folder::view_t &d)
 {
 	TRY(x.p_uint64(d.parent_fid));
 	return x.p_uint64(d.child_fid);
@@ -390,7 +390,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_copy_folder_internal &d)
 	return x.g_uint64(&d.dst_fid.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_copy_folder_internal &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_copy_folder_internal::view_t &d)
 {
 	TRY(x.p_int32(-1));
 	TRY(x.p_uint32(d.cpid));
@@ -413,7 +413,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_search_criteria &d)
 	return x.g_uint64(&d.folder_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_search_criteria &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_search_criteria::view_t &d)
 {
 	return x.p_uint64(d.folder_id);
 }
@@ -437,7 +437,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_set_search_criteria &d)
 	return x.g_eid_a(&d.pfolder_ids);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_search_criteria_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_search_criteria::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	TRY(x.p_uint64(d.folder_id));
@@ -462,7 +462,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_movecopy_message &d)
 	return x.g_bool(&d.b_move);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_movecopy_message &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_movecopy_message::view_t &d)
 {
 	TRY(x.p_int32(-1));
 	TRY(x.p_uint32(d.cpid));
@@ -491,7 +491,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_movecopy_messages &d)
 	return x.g_eid_a(&d.pmessage_ids);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_movecopy_messages_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_movecopy_messages::view_t &d)
 {
 	TRY(x.p_int32(-1));
 	TRY(x.p_uint32(d.cpid));
@@ -528,7 +528,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_movecopy_folder &d)
 	return x.g_bool(&d.b_copy);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_movecopy_folder &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_movecopy_folder::view_t &d)
 {
 	TRY(x.p_int32(-1));
 	TRY(x.p_uint32(d.cpid));
@@ -563,7 +563,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_delete_messages &d)
 	return x.g_bool(&d.b_hard);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_delete_messages_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_delete_messages::view_t &d)
 {
 	TRY(x.p_int32(-1));
 	TRY(x.p_uint32(d.cpid));
@@ -584,7 +584,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_message_brief &d)
 	return x.g_uint64(&d.message_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_brief &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_brief::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	return x.p_uint64(d.message_id);
@@ -603,7 +603,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_sum_hierarchy &d)
 	return x.g_bool(&d.b_depth);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_sum_hierarchy &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_sum_hierarchy::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	if (d.username == nullptr) {
@@ -638,7 +638,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_load_hierarchy_table &d)
 	return pack_result::ok;
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_hierarchy_table &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_hierarchy_table::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	if (d.username == nullptr) {
@@ -661,7 +661,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_sum_content &d)
 	return x.g_bool(&d.b_deleted);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_sum_content &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_sum_content::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	TRY(x.p_bool(d.b_fai));
@@ -700,7 +700,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_load_content_table &d)
 	return x.g_sortorder_set(d.psorts);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_content_table &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_content_table::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	TRY(x.p_uint64(d.folder_id));
@@ -728,7 +728,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_reload_content_table &d)
 	return x.g_uint32(&d.table_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_reload_content_table &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_reload_content_table::view_t &d)
 {
 	return x.p_uint32(d.table_id);
 }
@@ -739,7 +739,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_load_permission_table &d)
 	return x.g_uint32(&d.table_flags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_permission_table &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_permission_table::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	return x.p_uint32(d.table_flags);
@@ -762,7 +762,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_load_rule_table &d)
 	return x.g_restriction(d.prestriction);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_rule_table &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_rule_table::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	TRY(x.p_uint8(d.table_flags));
@@ -777,7 +777,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_unload_table &d)
 	return x.g_uint32(&d.table_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_unload_table &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_unload_table::view_t &d)
 {
 	return x.p_uint32(d.table_id);
 }
@@ -787,7 +787,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_sum_table &d)
 	return x.g_uint32(&d.table_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_sum_table &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_sum_table::view_t &d)
 {
 	return x.p_uint32(d.table_id);
 }
@@ -808,7 +808,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_query_table &d)
 	return x.g_int32(&d.row_needed);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_query_table_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_query_table::view_t &d)
 {
 	if (d.username == nullptr) {
 		TRY(x.p_uint8(0));
@@ -843,7 +843,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_match_table &d)
 	return x.g_proptag_a(&d.pproptags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_match_table_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_match_table::view_t &d)
 {
 	if (d.username == nullptr) {
 		TRY(x.p_uint8(0));
@@ -866,7 +866,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_locate_table &d)
 	return x.g_uint32(&d.inst_num);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_locate_table &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_locate_table::view_t &d)
 {
 	TRY(x.p_uint32(d.table_id));
 	TRY(x.p_uint64(d.inst_id));
@@ -889,7 +889,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_read_table_row &d)
 	return x.g_uint32(&d.inst_num);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_read_table_row_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_read_table_row::view_t &d)
 {
 	if (d.username == nullptr) {
 		TRY(x.p_uint8(0));
@@ -910,7 +910,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_mark_table &d)
 	return x.g_uint32(&d.position);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_mark_table &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_mark_table::view_t &d)
 {
 	TRY(x.p_uint32(d.table_id));
 	return x.p_uint32(d.position);
@@ -921,7 +921,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_table_all_proptags &d)
 	return x.g_uint32(&d.table_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_table_all_proptags &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_table_all_proptags::view_t &d)
 {
 	return x.p_uint32(d.table_id);
 }
@@ -932,7 +932,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_expand_table &d)
 	return x.g_uint64(&d.inst_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_expand_table &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_expand_table::view_t &d)
 {
 	TRY(x.p_uint32(d.table_id));
 	return x.p_uint64(d.inst_id);
@@ -944,7 +944,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_collapse_table &d)
 	return x.g_uint64(&d.inst_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_collapse_table &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_collapse_table::view_t &d)
 {
 	TRY(x.p_uint32(d.table_id));
 	return x.p_uint64(d.inst_id);
@@ -957,7 +957,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_store_table_state &d)
 	return x.g_uint32(&d.inst_num);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_store_table_state &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_store_table_state::view_t &d)
 {
 	TRY(x.p_uint32(d.table_id));
 	TRY(x.p_uint64(d.inst_id));
@@ -970,7 +970,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_restore_table_state &d)
 	return x.g_uint32(&d.state_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_restore_table_state &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_restore_table_state::view_t &d)
 {
 	TRY(x.p_uint32(d.table_id));
 	return x.p_uint32(d.state_id);
@@ -982,7 +982,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_is_msg_present &d)
 	return x.g_uint64(&d.message_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_msg_present &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_msg_present::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	return x.p_uint64(d.message_id);
@@ -993,7 +993,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_is_msg_deleted &d)
 	return x.g_uint64(&d.message_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_msg_deleted &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_msg_deleted::view_t &d)
 {
 	return x.p_uint64(d.message_id);
 }
@@ -1013,7 +1013,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_load_message_instance &d)
 	return x.g_uint64(&d.message_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_message_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_message_instance::view_t &d)
 {
 	if (d.username == nullptr) {
 		TRY(x.p_uint8(0));
@@ -1033,7 +1033,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_load_embedded_instance &d)
 	return x.g_uint32(&d.attachment_instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_embedded_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_embedded_instance::view_t &d)
 {
 	TRY(x.p_bool(d.b_new));
 	return x.p_uint32(d.attachment_instance_id);
@@ -1044,7 +1044,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_embedded_cn &d)
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_embedded_cn &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_embedded_cn::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1054,7 +1054,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_reload_message_instance &d)
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_reload_message_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_reload_message_instance::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1064,7 +1064,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_clear_message_instance &d)
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_clear_message_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_clear_message_instance::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1074,7 +1074,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_read_message_instance &d)
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_read_message_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_read_message_instance::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1089,7 +1089,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_write_message_instance &d)
 	return x.g_bool(&d.b_force);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_write_message_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_write_message_instance::view_t &d)
 {
 	TRY(x.p_uint32(d.instance_id));
 	TRY(x.p_msgctnt(*d.pmsgctnt));
@@ -1102,7 +1102,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_load_attachment_instance &d)
 	return x.g_uint32(&d.attachment_num);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_attachment_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_load_attachment_instance::view_t &d)
 {
 	TRY(x.p_uint32(d.message_instance_id));
 	return x.p_uint32(d.attachment_num);
@@ -1113,7 +1113,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_create_attachment_instance &d)
 	return x.g_uint32(&d.message_instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_create_attachment_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_create_attachment_instance::view_t &d)
 {
 	return x.p_uint32(d.message_instance_id);
 }
@@ -1123,7 +1123,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_read_attachment_instance &d)
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_read_attachment_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_read_attachment_instance::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1149,7 +1149,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_write_attachment_instance &d)
 	return x.g_bool(&d.b_force);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_write_attachment_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_write_attachment_instance::view_t &d)
 {
 	TRY(x.p_uint32(d.instance_id));
 	TRY(x.p_tpropval_a(d.pattctnt->proplist));
@@ -1168,7 +1168,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_delete_message_instance_attachm
 	return x.g_uint32(&d.attachment_num);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_delete_message_instance_attachment &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_delete_message_instance_attachment::view_t &d)
 {
 	TRY(x.p_uint32(d.message_instance_id));
 	return x.p_uint32(d.attachment_num);
@@ -1186,7 +1186,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_flush_instance &d)
 	return x.g_str(&unused);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_flush_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_flush_instance::view_t &d)
 {
 	TRY(x.p_uint32(d.instance_id));
 	return x.p_uint8(0);
@@ -1197,7 +1197,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_unload_instance &d)
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_unload_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_unload_instance::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1207,7 +1207,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_instance_all_proptags &d)
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_instance_all_proptags &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_instance_all_proptags::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1219,7 +1219,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_instance_properties &d)
 	return x.g_proptag_a(&d.pproptags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_instance_properties_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_instance_properties::view_t &d)
 {
 	TRY(x.p_uint32(d.size_limit));
 	TRY(x.p_uint32(d.instance_id));
@@ -1235,7 +1235,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_set_instance_properties &d)
 	return x.g_tpropval_a(d.pproperties);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_instance_properties &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_instance_properties::view_t &d)
 {
 	TRY(x.p_uint32(d.instance_id));
 	return x.p_tpropval_a(*d.pproperties);
@@ -1247,7 +1247,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_remove_instance_properties &d)
 	return x.g_proptag_a(&d.pproptags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_remove_instance_properties_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_remove_instance_properties::view_t &d)
 {
 	TRY(x.p_uint32(d.instance_id));
 	return x.p_proptag_a(d.pproptags);
@@ -1259,7 +1259,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_is_descendant_instance &d)
 	return x.g_uint32(&d.child_iid);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_descendant_instance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_is_descendant_instance::view_t &d)
 {
 	TRY(x.p_uint32(d.parent_iid));
 	return x.p_uint32(d.child_iid);
@@ -1270,7 +1270,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_empty_message_instance_rcpts &d
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_empty_message_instance_rcpts &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_empty_message_instance_rcpts::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1280,7 +1280,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_message_instance_rcpts_num 
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_instance_rcpts_num &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_instance_rcpts_num::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1290,7 +1290,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_message_instance_rcpts_all_
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_instance_rcpts_all_proptags &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_instance_rcpts_all_proptags::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1302,7 +1302,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_message_instance_rcpts &d)
 	return x.g_uint16(&d.need_count);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_instance_rcpts &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_instance_rcpts::view_t &d)
 {
 	TRY(x.p_uint32(d.instance_id));
 	TRY(x.p_uint32(d.row_id));
@@ -1318,7 +1318,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_update_message_instance_rcpts &
 	return x.g_tarray_set(d.pset);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_update_message_instance_rcpts &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_update_message_instance_rcpts::view_t &d)
 {
 	TRY(x.p_uint32(d.instance_id));
 	return x.p_tarray_set(*d.pset);
@@ -1331,7 +1331,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_copy_instance_rcpts &d)
 	return x.g_uint32(&d.dst_instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_copy_instance_rcpts &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_copy_instance_rcpts::view_t &d)
 {
 	TRY(x.p_bool(d.b_force));
 	TRY(x.p_uint32(d.src_instance_id));
@@ -1343,7 +1343,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_empty_message_instance_attachme
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_empty_message_instance_attachments &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_empty_message_instance_attachments::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1353,7 +1353,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_message_instance_attachment
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_instance_attachments_num &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_instance_attachments_num::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1363,7 +1363,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_message_instance_attachment
 	return x.g_uint32(&d.instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_instance_attachment_table_all_proptags &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_instance_attachment_table_all_proptags::view_t &d)
 {
 	return x.p_uint32(d.instance_id);
 }
@@ -1376,7 +1376,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_query_message_instance_attachme
 	return x.g_int32(&d.row_needed);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_query_message_instance_attachment_table_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_query_message_instance_attachment_table::view_t &d)
 {
 	TRY(x.p_uint32(d.instance_id));
 	TRY(x.p_proptag_a(d.pproptags));
@@ -1391,7 +1391,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_copy_instance_attachments &d)
 	return x.g_uint32(&d.dst_instance_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_copy_instance_attachments &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_copy_instance_attachments::view_t &d)
 {
 	TRY(x.p_bool(d.b_force));
 	TRY(x.p_uint32(d.src_instance_id));
@@ -1407,7 +1407,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_set_message_instance_conflict &
 	return x.g_msgctnt(d.pmsgctnt);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_message_instance_conflict &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_message_instance_conflict::view_t &d)
 {
 	TRY(x.p_uint32(d.instance_id));
 	return x.p_msgctnt(*d.pmsgctnt);
@@ -1418,7 +1418,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_message_rcpts &d)
 	return x.g_uint64(&d.message_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_rcpts &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_rcpts::view_t &d)
 {
 	return x.p_uint64(d.message_id);
 }
@@ -1437,7 +1437,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_message_properties &d)
 	return x.g_proptag_a(&d.pproptags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_properties_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_message_properties::view_t &d)
 {
 	if (d.username == nullptr) {
 		TRY(x.p_uint8(0));
@@ -1467,7 +1467,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_set_message_properties &d)
 	return x.g_tpropval_a(d.pproperties);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_message_properties &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_message_properties::view_t &d)
 {
 	if (d.username == nullptr) {
 		TRY(x.p_uint8(0));
@@ -1493,7 +1493,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_set_message_read_state &d)
 	return x.g_uint8(&d.mark_as_read);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_message_read_state &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_message_read_state::view_t &d)
 {
 	if (d.username == nullptr) {
 		TRY(x.p_uint8(0));
@@ -1512,7 +1512,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_remove_message_properties &d)
 	return x.g_proptag_a(&d.pproptags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_remove_message_properties_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_remove_message_properties::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	TRY(x.p_uint64(d.message_id));
@@ -1524,7 +1524,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_allocate_message_id &d)
 	return x.g_uint64(&d.folder_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_allocate_message_id &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_allocate_message_id::view_t &d)
 {
 	return x.p_uint64(d.folder_id);
 }
@@ -1534,7 +1534,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_mark_modified &d)
 	return x.g_uint64(&d.message_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_mark_modified &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_mark_modified::view_t &d)
 {
 	return x.p_uint64(d.message_id);
 }
@@ -1544,7 +1544,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_try_mark_submit &d)
 	return x.g_uint64(&d.message_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_try_mark_submit &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_try_mark_submit::view_t &d)
 {
 	return x.p_uint64(d.message_id);
 }
@@ -1555,7 +1555,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_clear_submit &d)
 	return x.g_bool(&d.b_unsent);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_clear_submit &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_clear_submit::view_t &d)
 {
 	TRY(x.p_uint64(d.message_id));
 	return x.p_bool(d.b_unsent);
@@ -1568,7 +1568,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_link_message &d)
 	return x.g_uint64(&d.message_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_link_message &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_link_message::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	TRY(x.p_uint64(d.folder_id));
@@ -1582,7 +1582,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_link_messages &d)
 	return x.g_eid_a(&d.message_ids);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_link_messages_v &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_link_messages::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	TRY(x.p_uint64(d.folder_id));
@@ -1596,7 +1596,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_unlink_message &d)
 	return x.g_uint64(&d.message_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_unlink_message &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_unlink_message::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	TRY(x.p_uint64(d.folder_id));
@@ -1608,7 +1608,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_empty_folder_permission &d)
 	return x.g_uint64(&d.folder_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_empty_folder_permission &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_empty_folder_permission::view_t &d)
 {
 	return x.p_uint64(d.folder_id);
 }
@@ -1633,7 +1633,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_update_folder_permission &d)
 	return pack_result::ok;
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_update_folder_permission &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_update_folder_permission::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	TRY(x.p_bool(d.b_freebusy));
@@ -1648,7 +1648,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_empty_folder_rule &d)
 	return x.g_uint64(&d.folder_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_empty_folder_rule &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_empty_folder_rule::view_t &d)
 {
 	return x.p_uint64(d.folder_id);
 }
@@ -1672,7 +1672,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_update_folder_rule &d)
 	return pack_result::ok;
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_update_folder_rule &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_update_folder_rule::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	TRY(x.p_uint16(d.count));
@@ -1694,7 +1694,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_deliver_message &d)
 	return x.g_str(&d.pdigest);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_deliver_message &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_deliver_message::view_t &d)
 {
 	TRY(x.p_str(d.from_address));
 	TRY(x.p_str(d.account));
@@ -1715,7 +1715,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_write_message &d)
 	return x.g_str(&d.digest);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_write_message &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_write_message::view_t &d)
 {
 	TRY(x.p_uint32(d.cpid));
 	TRY(x.p_uint64(d.folder_id));
@@ -1736,7 +1736,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_read_message &d)
 	return x.g_uint64(&d.message_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_read_message &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_read_message::view_t &d)
 {
 	if (d.username == nullptr) {
 		TRY(x.p_uint8(0));
@@ -1834,7 +1834,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_content_sync &d)
 	return pack_result::ok;
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_content_sync &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_content_sync::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	if (d.username == nullptr) {
@@ -1947,7 +1947,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_hierarchy_sync &d)
 	return pack_result::ok;
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_hierarchy_sync &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_hierarchy_sync::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	if (d.username == nullptr) {
@@ -1987,7 +1987,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_allocate_ids &d)
 	return x.g_uint32(&d.count);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_allocate_ids &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_allocate_ids::view_t &d)
 {
 	return x.p_uint32(d.count);
 }
@@ -2000,7 +2000,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_subscribe_notification &d)
 	return x.g_uint64(&d.message_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_subscribe_notification &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_subscribe_notification::view_t &d)
 {
 	TRY(x.p_uint16(d.notification_type));
 	TRY(x.p_bool(d.b_whole));
@@ -2013,7 +2013,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_unsubscribe_notification &d)
 	return x.g_uint32(&d.sub_id);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_unsubscribe_notification &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_unsubscribe_notification::view_t &d)
 {
 	return x.p_uint32(d.sub_id);
 }
@@ -2026,7 +2026,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_transport_new_mail &d)
 	return x.g_str(&d.pstr_class);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_transport_new_mail &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_transport_new_mail::view_t &d)
 {
 	TRY(x.p_uint64(d.folder_id));
 	TRY(x.p_uint64(d.message_id));
@@ -2039,7 +2039,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_check_contact_address &d)
 	return x.g_str(&d.paddress);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_check_contact_address &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_check_contact_address::view_t &d)
 {
 	return x.p_str(d.paddress);
 }
@@ -2050,7 +2050,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_public_folder_unread_count 
 	return x.g_uint64(&d.folder_id.m_value);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_public_folder_unread_count &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_public_folder_unread_count::view_t &d)
 {
 	TRY(x.p_str(d.username));
 	return x.p_uint64(d.folder_id);
@@ -2064,7 +2064,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_store_eid_to_user &d)
 	return x.g_store_eid(d.store_eid);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_store_eid_to_user &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_store_eid_to_user::view_t &d)
 {
 	return x.p_store_eid(*d.store_eid);
 }
@@ -2075,7 +2075,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_autoreply_tsquery &d)
 	return x.g_uint64(&d.window);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_autoreply_tsquery &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_autoreply_tsquery::view_t &d)
 {
 	TRY(x.p_str(d.peer));
 	return x.p_uint64(d.window);
@@ -2086,7 +2086,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_autoreply_tsupdate &d)
 	return x.g_str(&d.peer);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_autoreply_tsupdate &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_autoreply_tsupdate::view_t &d)
 {
 	return x.p_str(d.peer);
 }
@@ -2096,7 +2096,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_recalc_store_size &d)
 	return x.g_uint32(&d.flags);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_recalc_store_size &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_recalc_store_size::view_t &d)
 {
 	return x.p_uint32(d.flags);
 }
@@ -2107,7 +2107,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_imapfile_read &d)
 	return x.g_str(&d.mid);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_imapfile_read &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_imapfile_read::view_t &d)
 {
 	TRY(x.p_str(d.type));
 	return x.p_str(d.mid);
@@ -2126,7 +2126,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_imapfile_write &d) try
 	return pack_result::alloc;
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_imapfile_write &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_imapfile_write::view_t &d)
 {
 	TRY(x.p_str(d.type));
 	TRY(x.p_str(d.mid));
@@ -2140,7 +2140,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_set_maintenance &d)
 	return x.g_uint32(&d.mode);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_maintenance &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_set_maintenance::view_t &d)
 {
 	return x.p_uint32(d.mode);
 }
@@ -2155,7 +2155,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exresp_read_delegates &d)
 	return x.g_str_a(&d.userlist);
 }
 
-static pack_result exmdb_push(EXT_PUSH &x, const exreq_write_delegates &d)
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_write_delegates::view_t &d)
 {
 	TRY(x.p_uint32(d.mode));
 	return x.p_str_a(d.userlist);
