@@ -3114,6 +3114,11 @@ ec_error_t zs_getreceivefolder(GUID hsession,
 	return ecSuccess;
 }
 
+/**
+ * @flags:	MODRECIP_MODIFY replaces the rows matching PR_ROWID and adds
+ * 		the others. If the list is empty or a row lacks PR_ROWID, the
+ * 		whole table is replaced.
+ */
 ec_error_t zs_modifyrecipients(GUID hsession,
 	uint32_t hmessage, uint32_t flags, const TARRAY_SET *prcpt_list)
 {
@@ -3138,11 +3143,7 @@ ec_error_t zs_modifyrecipients(GUID hsession,
 		return ecNullObject;
 	if (mapi_type != zs_objtype::message)
 		return ecNotSupported;
-	if (MODRECIP_MODIFY == flags) {
-		auto err = pmessage->empty_rcpts();
-		if (err != ecSuccess)
-			return err;
-	} else if (MODRECIP_REMOVE == flags) {
+	if (MODRECIP_REMOVE == flags) {
 		for (size_t i = 0; i < prcpt_list->count; ++i) {
 			prcpt = prcpt_list->pparray[i];
 			b_found = FALSE;
@@ -3159,15 +3160,26 @@ ec_error_t zs_modifyrecipients(GUID hsession,
 		}
 		return pmessage->set_rcpts(prcpt_list);
 	}
+	bool by_rowid = prcpt_list->count > 0;
+	for (const auto &row : *prcpt_list) {
+		if (!row.has(PR_ENTRYID) && !row.has(PR_EMAIL_ADDRESS) &&
+		    !row.has(PR_SMTP_ADDRESS))
+			return ecInvalidParam;
+		if (!row.has(PR_ROWID))
+			by_rowid = false;
+	}
+	if (flags == MODRECIP_MODIFY) {
+		if (by_rowid)
+			return pmessage->set_rcpts(prcpt_list);
+		auto err = pmessage->empty_rcpts();
+		if (err != ecSuccess)
+			return err;
+	}
 	auto err = pmessage->get_rowid_begin(&last_rowid);
 	if (err != ecSuccess)
 		return err;
 
 	for (size_t i = 0; i < prcpt_list->count; ++i, ++last_rowid) {
-		if (!prcpt_list->pparray[i]->has(PR_ENTRYID) &&
-		    !prcpt_list->pparray[i]->has(PR_EMAIL_ADDRESS) &&
-		    !prcpt_list->pparray[i]->has(PR_SMTP_ADDRESS))
-			return ecInvalidParam;
 		auto prowid = prcpt_list->pparray[i]->get<uint32_t>(PR_ROWID);
 		if (NULL != prowid) {
 			if (*prowid < last_rowid)
