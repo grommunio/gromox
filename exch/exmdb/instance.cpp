@@ -166,9 +166,8 @@ static BOOL sync_message_body_formats(instance_node *pinstance,
 	const uint32_t *cpraw = props.get<const uint32_t>(PR_INTERNET_CPID);
 	cpid_t cpid = cpraw != nullptr ? static_cast<cpid_t>(*cpraw) : pinstance->cpid;
 
-	if (pinstance->change_mask != 0) /* any part was updated */
-		if (!smb_distribute(pinstance, props, cpid))
-			return false;
+	if (!smb_distribute(pinstance, props, cpid))
+		return false;
 	uint8_t in_sync = props.has(PR_BODY) && props.has(PR_RTF_COMPRESSED);
 	props.set(PR_RTF_IN_SYNC, &in_sync);
 	pinstance->change_mask = 0;
@@ -1523,7 +1522,8 @@ BOOL exmdb_server::flush_instance(const char *dir, uint32_t instance_id,
 		return TRUE;
 	}
 	auto ict = static_cast<MESSAGE_CONTENT *>(pinstance->pcontent);
-	if (!sync_message_body_formats(pinstance, ict->proplist))
+	if (pinstance->change_mask != 0 &&
+	    !sync_message_body_formats(pinstance, ict->proplist))
 		return FALSE;
 	if (0 != pinstance->parent_id) {
 		auto pinstance1 = dbase->get_instance_c(pinstance->parent_id);
