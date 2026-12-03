@@ -449,9 +449,9 @@ cu_get_optimize_stmt(const db_conn &db, mapi_object_type table_type, bool b_norm
 }
 
 /**
- * Give out the statement for @query. Between begin_optim and end_optim it is
- * the one kept in @slot. Otherwise it is prepared into @own and lives as long
- * as that.
+ * Hand out the statement for @query. Between begin_optim and end_optim, it is
+ * the one kept in @slot. Otherwise, it is prepared into @own and lives as long
+ * as that does.
  */
 static sqlite3_stmt *cu_optim_stmt(const db_conn &db,
     xstmt prepared_statements::*slot, const char *query, xstmt &own)

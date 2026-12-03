@@ -881,6 +881,9 @@ BOOL exmdb_server::get_message_brief(const char *dir, cpid_t cpid,
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::read);
 	if (!sql_transact)
 		return false;
+	if (!pdb->begin_optim())
+		return FALSE;
+	auto cl_0 = HX::make_scope_exit([&]() { pdb->end_optim(); });
 	auto mid_val = message_id.gcv();
 	char sql_string[256];
 	snprintf(sql_string, std::size(sql_string), "SELECT message_id FROM"
@@ -1010,6 +1013,9 @@ BOOL exmdb_server::get_message_rcpts(const char *dir,
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::read);
 	if (!sql_transact)
 		return false;
+	if (!pdb->begin_optim())
+		return FALSE;
+	auto cl_0 = HX::make_scope_exit([&]() { pdb->end_optim(); });
 	return message_get_message_rcpts(*pdb, message_id.gcv(), pset);
 }
 
@@ -1023,10 +1029,19 @@ BOOL exmdb_server::get_message_properties(const char *dir,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
-	/* Only one SQL operation, no transaction needed. */
 	if (!exmdb_server::is_private())
 		exmdb_server::set_public_username(username);
 	auto cl_0 = HX::make_scope_exit([]() STATIC_IN_CXX23 { exmdb_server::set_public_username(nullptr); });
+	if (pproptags.size() < 2)
+		/* A transaction around one tag costs more than it saves. */
+		return cu_get_properties(MAPI_MESSAGE, message_id.gcv(), cpid,
+		       *pdb, pproptags, ppropvals);
+	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::read);
+	if (!sql_transact)
+		return false;
+	if (!pdb->begin_optim())
+		return FALSE;
+	auto cl_1 = HX::make_scope_exit([&]() { pdb->end_optim(); });
 	return cu_get_properties(MAPI_MESSAGE, message_id.gcv(), cpid, *pdb,
 	       pproptags, ppropvals);
 } catch (const std::bad_alloc &) {
