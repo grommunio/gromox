@@ -52,7 +52,7 @@ static constexpr cfg_directive emsmdb_gxcfg_dflt[] = {
 	{"backfill_transport_headers", "0", CFG_BOOL},
 	{"emsmdb_compress_threshold", "-1", CFG_SIZE},
 	{"outgoing_smtp_url", "sendmail://localhost"},
-	{"reported_server_version", "15.00.0847.4040"},
+	{"reported_server_version", "15.02.2562.057"},
 	CFG_TABLE_END,
 };
 
