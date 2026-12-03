@@ -88,81 +88,87 @@ static bool smb_ensure_utf8_cpid(cpid_t &cpid, TPROPVAL_ARRAY &props)
 	return props.set(PR_INTERNET_CPID, &cpid) == ecSuccess;
 }
 
+static bool smb_distribute(instance_node *pinstance, TPROPVAL_ARRAY &props, cpid_t cpid)
+{
+	bool body_updated  = pinstance->change_mask & CHANGE_MASK_BODY;
+	bool html_updated  = pinstance->change_mask & CHANGE_MASK_HTML;
+	bool rtf_updated   = pinstance->change_mask & CHANGE_MASK_RTF;
+	/* plain: UTF-8 guaranteed */
+	const char *plain  = body_updated ? props.get<const char>(PR_BODY) : nullptr;
+	/* html: cpid applies */
+	const BINARY *html = html_updated ? props.get<const BINARY>(PR_HTML) : nullptr;
+	const BINARY *rtfc = rtf_updated  ? props.get<const BINARY>(PR_RTF_COMPRESSED) : nullptr;
+
+	if (!rtf_updated && !msgclass_needs_rtf(props)) {
+		/* RTF needs updating. Deleting it entirely is good enough an update, though! */
+		props.erase(PR_RTF_COMPRESSED);
+	} else if (!rtf_updated) {
+		/* RTF needs updating from one of the other formats */
+		std::string newdoc;
+		if (html_updated && html != nullptr) {
+			if (html_to_rtf(*html, cpid, newdoc) == ecSuccess &&
+			    rtfcp_encode(newdoc, newdoc) == ecSuccess &&
+			    !smb_set_rtfc(props, newdoc))
+				return false;
+		} else if (body_updated && plain != nullptr) {
+			if (plain_to_html(plain, newdoc) == ecSuccess &&
+			    html_to_rtf(newdoc, CP_UTF8, newdoc) == ecSuccess &&
+			    rtfcp_encode(newdoc, newdoc) == ecSuccess &&
+			    !smb_set_rtfc(props, newdoc))
+				return false;
+		}
+	}
+	if (!html_updated) {
+		/* HTML needs updating from one of the others */
+		std::string newdoc;
+		if (rtf_updated && rtfc != nullptr) {
+			if (rtfcp_uncompress(*rtfc, newdoc) == ecSuccess &&
+			    rtf_to_html(newdoc, "utf-8", newdoc, nullptr) == ecSuccess &&
+			    smb_ensure_utf8_cpid(cpid, props) &&
+			    !smb_set_html(props, newdoc))
+				return false;
+		} else if (body_updated && plain != nullptr) {
+			if (plain_to_html(plain, newdoc) == ecSuccess &&
+			    smb_ensure_utf8_cpid(cpid, props) &&
+			    !smb_set_html(props, newdoc))
+				return false;
+		}
+	}
+	if (!body_updated) {
+		/* Plaintext needs updating from one of the others */
+		std::string newdoc;
+		if (rtf_updated && rtfc != nullptr) {
+			if (rtfcp_uncompress(*rtfc, newdoc) == ecSuccess &&
+			    rtf_to_html(newdoc, "utf-8", newdoc, nullptr) == ecSuccess &&
+			    html_to_plain(newdoc, CP_UTF8, newdoc) >= 0 &&
+			    !smb_set_plain(props, newdoc.c_str()))
+				return false;
+		} else if (html_updated && html != nullptr) {
+			auto new_cpid = static_cast<cpid_t>(html_to_plain(*html, cpid, newdoc));
+			if (new_cpid == CP_UTF8 && !smb_set_plain(props, newdoc.c_str())) {
+				return false;
+			} else if (new_cpid >= 0) {
+				auto cset = cpid_to_cset(new_cpid);
+				if (cset == nullptr)
+					cset = "windows-1252";
+				newdoc = iconvtext(newdoc, cset, "utf-8");
+				if (!smb_set_plain(props, newdoc.c_str()))
+					return false;
+			}
+		}
+	}
+	return true;
+}
+
 static BOOL sync_message_body_formats(instance_node *pinstance,
     TPROPVAL_ARRAY &props)
 {
 	const uint32_t *cpraw = props.get<const uint32_t>(PR_INTERNET_CPID);
 	cpid_t cpid = cpraw != nullptr ? static_cast<cpid_t>(*cpraw) : pinstance->cpid;
 
-	if (pinstance->change_mask != 0) { /* any part was updated */
-		bool body_updated  = pinstance->change_mask & CHANGE_MASK_BODY;
-		bool html_updated  = pinstance->change_mask & CHANGE_MASK_HTML;
-		bool rtf_updated   = pinstance->change_mask & CHANGE_MASK_RTF;
-		/* plain: UTF-8 guaranteed */
-		const char *plain  = body_updated ? props.get<const char>(PR_BODY) : nullptr;
-		/* html: cpid applies */
-		const BINARY *html = html_updated ? props.get<const BINARY>(PR_HTML) : nullptr;
-		const BINARY *rtfc = rtf_updated  ? props.get<const BINARY>(PR_RTF_COMPRESSED) : nullptr;
-
-		if (!rtf_updated && !msgclass_needs_rtf(props)) {
-			/* RTF needs updating. Deleting it entirely is good enough an update, though! */
-			props.erase(PR_RTF_COMPRESSED);
-		} else if (!rtf_updated) {
-			/* RTF needs updating from one of the other formats */
-			std::string newdoc;
-			if (html_updated && html != nullptr) {
-				if (html_to_rtf(*html, cpid, newdoc) == ecSuccess &&
-				    rtfcp_encode(newdoc, newdoc) == ecSuccess &&
-				    !smb_set_rtfc(props, newdoc))
-					return false;
-			} else if (body_updated && plain != nullptr) {
-				if (plain_to_html(plain, newdoc) == ecSuccess &&
-				    html_to_rtf(newdoc, CP_UTF8, newdoc) == ecSuccess &&
-				    rtfcp_encode(newdoc, newdoc) == ecSuccess &&
-				    !smb_set_rtfc(props, newdoc))
-					return false;
-			}
-		}
-		if (!html_updated) {
-			/* HTML needs updating from one of the others */
-			std::string newdoc;
-			if (rtf_updated && rtfc != nullptr) {
-				if (rtfcp_uncompress(*rtfc, newdoc) == ecSuccess &&
-				    rtf_to_html(newdoc, "utf-8", newdoc, nullptr) == ecSuccess &&
-				    smb_ensure_utf8_cpid(cpid, props) &&
-				    !smb_set_html(props, newdoc))
-					return false;
-			} else if (body_updated && plain != nullptr) {
-				if (plain_to_html(plain, newdoc) == ecSuccess &&
-				    smb_ensure_utf8_cpid(cpid, props) &&
-				    !smb_set_html(props, newdoc))
-					return false;
-			}
-		}
-		if (!body_updated) {
-			/* Plaintext needs updating from one of the others */
-			std::string newdoc;
-			if (rtf_updated && rtfc != nullptr) {
-				if (rtfcp_uncompress(*rtfc, newdoc) == ecSuccess &&
-				    rtf_to_html(newdoc, "utf-8", newdoc, nullptr) == ecSuccess &&
-				    html_to_plain(newdoc, CP_UTF8, newdoc) >= 0 &&
-				    !smb_set_plain(props, newdoc.c_str()))
-					return false;
-			} else if (html_updated && html != nullptr) {
-				auto new_cpid = static_cast<cpid_t>(html_to_plain(*html, cpid, newdoc));
-				if (new_cpid == CP_UTF8 && !smb_set_plain(props, newdoc.c_str())) {
-					return false;
-				} else if (new_cpid >= 0) {
-					auto cset = cpid_to_cset(new_cpid);
-					if (cset == nullptr)
-						cset = "windows-1252";
-					newdoc = iconvtext(newdoc, cset, "utf-8");
-					if (!smb_set_plain(props, newdoc.c_str()))
-						return false;
-				}
-			}
-		}
-	}
+	if (pinstance->change_mask != 0) /* any part was updated */
+		if (!smb_distribute(pinstance, props, cpid))
+			return false;
 	uint8_t in_sync = props.has(PR_BODY) && props.has(PR_RTF_COMPRESSED);
 	props.set(PR_RTF_IN_SYNC, &in_sync);
 	pinstance->change_mask = 0;
