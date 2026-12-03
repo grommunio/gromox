@@ -493,6 +493,19 @@ class passthrough_value final : public vmime::text {
 
 }
 
+/* Canonicalization (RFC 2049 §4, no. (2)) */
+static std::string omv_crlf(std::string_view text)
+{
+	std::string out;
+	out.reserve(text.size());
+	for (size_t i = 0; i < text.size(); ++i) {
+		if (text[i] == '\n' && (i == 0 || text[i-1] != '\r'))
+			out += '\r';
+		out += text[i];
+	}
+	return out;
+}
+
 static std::string omv_export_content_class_1(const char *cls)
 {
 	if (class_match_prefix(cls, "IPM.Note.Microsoft.Fax") == 0)
@@ -860,15 +873,7 @@ static GX_WUR ec_error_t omv_export_mail_head(const message_content &mct,
 static void omv_set_bodytext(vmime::bodyPart &bp, std::string_view text,
     vmime::mediaType mtype = mt_plain, vmime::charset cset = vmime::charsets::UTF_8)
 {
-	std::string crlf_text;
-	crlf_text.reserve(text.size());
-	/* Canonicalization (RFC 2049 §4, no. (2)) */
-	for (size_t i = 0; i < text.size(); ++i) {
-		if (text[i] == '\n' && (i == 0 || text[i-1] != '\r'))
-			crlf_text += '\r';
-		crlf_text += text[i];
-	}
-	auto cth = vmime::make_shared<vmime::stringContentHandler>(std::move(crlf_text));
+	auto cth = vmime::make_shared<vmime::stringContentHandler>(omv_crlf(text));
 	auto enc = vmime::encoding::decide(cth, vmime::charsets::UTF_8, vmime::encoding::USAGE_TEXT);
 	bp.getBody()->setContents(std::move(cth), mtype, cset, std::move(enc));
 }
