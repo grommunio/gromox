@@ -709,7 +709,6 @@ struct zcreq_getdelegates final : public zcreq {
 };
 
 struct zcresp {
-	using view_t = zcresp;
 	zcresp() = default; /* Prevent use of direct-init-list */
 	virtual ~zcresp() = default;
 	zcore_callid call_id{};
@@ -717,318 +716,250 @@ struct zcresp {
 };
 
 struct zcresp_logon final : public zcresp {
-	using view_t = zcresp_logon;
 	GUID hsession{};
 };
 
 struct zcresp_logon_token final : public zcresp {
-	using view_t = zcresp_logon_token;
 	GUID hsession{};
 };
 
 struct zcresp_logon_oidc final : public zcresp {
-	using view_t = zcresp_logon_oidc;
 	GUID hsession{};
 	std::string authenticated_user;
 };
 
 struct zcresp_uinfo final : public zcresp {
-	using view_t = zcresp_uinfo;
 	BINARY entryid{};
 	std::string pdisplay_name, px500dn;
 	uint32_t privilege_bits = 0;
 };
 
 struct zcresp_openentry final : public zcresp {
-	using view_t = zcresp_openentry;
 	zs_objtype mapi_type{};
 	uint32_t hobject = 0;
 };
 
 struct zcresp_openstoreentry final : public zcresp {
-	using view_t = zcresp_openstoreentry;
 	zs_objtype mapi_type{};
 	uint32_t hxobject = 0;
 };
 
 struct zcresp_openabentry final : public zcresp {
-	using view_t = zcresp_openabentry;
 	zs_objtype mapi_type{};
 	uint32_t hobject = 0;
 };
 
 struct zcresp_resolvename final : public zcresp {
-	using view_t = zcresp_resolvename;
 	TARRAY_SET result_set{};
 };
 
 struct zcresp_getpermissions final : public zcresp {
-	using view_t = zcresp_getpermissions;
 	PERMISSION_SET perm_set{};
 };
 
 struct zcresp_getabgal final : public zcresp {
-	using view_t = zcresp_getabgal;
 	BINARY entryid{};
 };
 
 struct zcresp_loadstoretable final : public zcresp {
-	using view_t = zcresp_loadstoretable;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_openstore final : public zcresp {
-	using view_t = zcresp_openstore;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_openprofilesec final : public zcresp {
-	using view_t = zcresp_openprofilesec;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_loadhierarchytable final : public zcresp {
-	using view_t = zcresp_loadhierarchytable;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_loadcontenttable final : public zcresp {
-	using view_t = zcresp_loadcontenttable;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_loadrecipienttable final : public zcresp {
-	using view_t = zcresp_loadrecipienttable;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_loadruletable final : public zcresp {
-	using view_t = zcresp_loadruletable;
 	uint32_t hobject = 0;
 };
 	
 struct zcresp_createmessage final : public zcresp {
-	using view_t = zcresp_createmessage;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_createfolder final : public zcresp {
-	using view_t = zcresp_createfolder;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_getstoreentryid final : public zcresp {
-	using view_t = zcresp_getstoreentryid;
 	BINARY entryid{};
 };
 
 struct zcresp_entryidfromsourcekey final : public zcresp {
-	using view_t = zcresp_entryidfromsourcekey;
 	BINARY entryid{};
 };
 
 struct zcresp_storeadvise final : public zcresp {
-	using view_t = zcresp_storeadvise;
 	uint32_t sub_id = 0;
 };
 
 struct zcresp_notifdequeue final : public zcresp {
-	using view_t = zcresp_notifdequeue;
 	ZNOTIFICATION_ARRAY notifications{};
 };
 
 struct zcresp_queryrows final : public zcresp {
-	using view_t = zcresp_queryrows;
 	TARRAY_SET rowset{};
 };
 
 struct zcresp_setcolumns final : public zcresp {
-	using view_t = zcresp_setcolumns;
 	GUID hsession{};
 	uint32_t htable = 0, flags = 0;
 	PROPTAG_ARRAY *pproptags = nullptr;
 };
 
 struct zcresp_seekrow final : public zcresp {
-	using view_t = zcresp_seekrow;
 	int32_t sought_rows = 0;
 };
 
 struct zcresp_getrowcount final : public zcresp {
-	using view_t = zcresp_getrowcount;
 	uint32_t count = 0;
 };
 
 struct zcresp_findrow final : public zcresp {
-	using view_t = zcresp_findrow;
 	uint32_t row_idx = 0;
 };
 
 struct zcresp_createbookmark final : public zcresp {
-	using view_t = zcresp_createbookmark;
 	uint32_t bookmark = 0;
 };
 
 struct zcresp_getreceivefolder final : public zcresp {
-	using view_t = zcresp_getreceivefolder;
 	BINARY entryid{};
 };
 
 struct zcresp_loadattachmenttable final : public zcresp {
-	using view_t = zcresp_loadattachmenttable;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_openattachment final : public zcresp {
-	using view_t = zcresp_openattachment;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_createattachment final : public zcresp {
-	using view_t = zcresp_createattachment;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_getpropvals final : public zcresp {
-	using view_t = zcresp_getpropvals;
 	TPROPVAL_ARRAY propvals{};
 };
 
 struct zcresp_openembedded final : public zcresp {
-	using view_t = zcresp_openembedded;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_getnamedpropids final : public zcresp {
-	using view_t = zcresp_getnamedpropids;
 	PROPID_ARRAY propids{};
 };
 
 struct zcresp_getpropnames final : public zcresp {
-	using view_t = zcresp_getpropnames;
 	PROPNAME_ARRAY propnames{};
 };
 
 struct zcresp_hierarchysync final : public zcresp {
-	using view_t = zcresp_hierarchysync;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_contentsync final : public zcresp {
-	using view_t = zcresp_contentsync;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_configsync final : public zcresp {
-	using view_t = zcresp_configsync;
 	uint8_t b_changed = false;
 	uint32_t count = 0;
 };
 
 struct zcresp_statesync final : public zcresp {
-	using view_t = zcresp_statesync;
 	BINARY state{};
 };
 
 struct zcresp_syncmessagechange final : public zcresp {
-	using view_t = zcresp_syncmessagechange;
 	uint8_t b_new = false;
 	TPROPVAL_ARRAY proplist{};
 };
 
 struct zcresp_syncfolderchange final : public zcresp {
-	using view_t = zcresp_syncfolderchange;
 	TPROPVAL_ARRAY proplist{};
 };
 
 struct zcresp_syncreadstatechanges final : public zcresp {
-	using view_t = zcresp_syncreadstatechanges;
 	STATE_ARRAY states{};
 };
 
 struct zcresp_syncdeletions final : public zcresp {
-	using view_t = zcresp_syncdeletions;
 	BINARY_ARRAY bins{};
 };
 
 struct zcresp_hierarchyimport final : public zcresp {
-	using view_t = zcresp_hierarchyimport;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_contentimport final : public zcresp {
-	using view_t = zcresp_contentimport;
 	uint32_t hobject = 0;
 };
 	
 struct zcresp_stateimport final : public zcresp {
-	using view_t = zcresp_stateimport;
 	BINARY state{};
 };
 
 struct zcresp_importmessage final : public zcresp {
-	using view_t = zcresp_importmessage;
 	uint32_t hobject = 0;
 };
 
 struct zcresp_getsearchcriteria final : public zcresp {
-	using view_t = zcresp_getsearchcriteria;
 	BINARY_ARRAY folder_array{};
 	RESTRICTION *prestriction = nullptr;
 	uint32_t search_stat = 0;
 };
 
 struct zcresp_messagetorfc822 final : public zcresp {
-	using view_t = zcresp_messagetorfc822;
 	BINARY eml_bin{};
 };
 
 struct zcresp_messagetoical final : public zcresp {
-	using view_t = zcresp_messagetoical;
 	BINARY ical_bin{};
 };
 
 struct zcresp_messagetovcf final : public zcresp {
-	using view_t = zcresp_messagetovcf;
 	BINARY vcf_bin{};
 };
 
-struct zcresp_imtomessage2_v final : public zcresp {
-	std::span<const uint32_t> msg_handles;
-};
-
 struct zcresp_imtomessage2 final : public zcresp {
-	using view_t = zcresp_imtomessage2_v;
 	std::vector<uint32_t> msg_handles;
-	operator view_t() const {
-		view_t v;
-		v.msg_handles = msg_handles;
-		return v;
-	}
 };
 
 struct zcresp_essdn_to_username final : public zcresp {
-	using view_t = zcresp_essdn_to_username;
 	char *username = nullptr;
 };
 
 struct zcresp_getuserfreebusy final : public zcresp {
-	using view_t = zcresp_getuserfreebusy;
 	std::vector<freebusy_event> fb_events;
 };
 
 struct zcresp_getuserfreebusyical final : public zcresp {
-	using view_t = zcresp_getuserfreebusyical;
 	BINARY ical_bin{};
 };
 
 struct zcresp_getsendpermissions final : public zcresp {
-	using view_t = zcresp_getsendpermissions;
 	uint32_t permissions = 0;
 };
 
 struct zcresp_getdelegates final : public zcresp {
-	using view_t = zcresp_getdelegates;
 	std::vector<std::string> delegates;
 };
 

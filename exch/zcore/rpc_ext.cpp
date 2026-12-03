@@ -1567,7 +1567,7 @@ static pack_result zrpc_push(EXT_PUSH &x, const zcresp_getuserfreebusyical &d)
 	return pack_result::ok;
 }
 
-static pack_result zrpc_push(EXT_PUSH &x, const zcresp_imtomessage2_v &d)
+static pack_result zrpc_push(EXT_PUSH &x, const zcresp_imtomessage2 &d)
 {
 	QRF(x.p_uint32_a(d.msg_handles));
 	return pack_result::ok;
@@ -1692,7 +1692,7 @@ pack_result rpc_ext_push_response(const zcresp &resp, BINARY *pbin_out)
 	QRF(ext_push.advance(sizeof(uint32_t)));
 	QRF(ext_push.p_uint32(resp.result));
 
-#define EDEF(t, id) case zcore_callid::t: b_result = zrpc_push(ext_push, static_cast<const zcresp_ ## t ::view_t &>(static_cast<const zcresp_ ## t &>(resp))); break;
+#define EDEF(t, id) case zcore_callid::t: b_result = zrpc_push(ext_push, static_cast<const zcresp_ ## t &>(resp)); break;
 #define EOBSOL(t, id)
 #define EUNDEF(t)
 

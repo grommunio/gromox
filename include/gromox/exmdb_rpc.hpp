@@ -38,6 +38,12 @@ enum class exmdb_callid : uint8_t {
 #undef EDEF
 #undef EOBSOL
 
+/*
+ * Only the request structs will have non-owning views (::view_t...).
+ * Only the transition from arguments (in e.g. lib/exmdb_rpc.cpp,
+ * php_mapi/zrpc.cpp) really needs a non-owning struct. In other
+ * places, we can pass references to whole structs.
+ */
 struct exreq {
 	using view_t = exreq;
 	exreq() = default; /* Prevent use of direct-list-init */
@@ -982,56 +988,46 @@ using exreq_imapfile_delete = exreq_imapfile_read;
 using exreq_cgkreset = exreq_recalc_store_size;
 
 struct exresp {
-	using view_t = exresp;
 	exresp() = default; /* Prevent use of direct-init-list */
 	virtual ~exresp() = default;
 	exmdb_callid call_id{};
 };
 
 struct exresp_error final : public exresp {
-	using view_t = exresp_error;
 	ec_error_t e_result{};
 };
 
 struct exresp_get_all_named_propids final : public exresp {
-	using view_t = exresp_get_all_named_propids;
 	PROPID_ARRAY propids{};
 };
 
 struct exresp_get_named_propids final : public exresp {
-	using view_t = exresp_get_named_propids;
 	PROPID_ARRAY propids{};
 };
 
 struct exresp_get_named_propnames final : public exresp {
-	using view_t = exresp_get_named_propnames;
 	PROPNAME_ARRAY propnames{};
 };
 
 struct exresp_get_mapping_guid final : public exresp {
-	using view_t = exresp_get_mapping_guid;
 	BOOL b_found = false;
 	GUID guid{};
 };
 
 struct exresp_get_mapping_replid final : public exresp {
-	using view_t = exresp_get_mapping_replid;
 	uint16_t replid = 0;
 	ec_error_t e_result = ecSuccess;
 };
 
 struct exresp_get_store_all_proptags final : public exresp {
-	using view_t = exresp_get_store_all_proptags;
 	PROPTAG_ARRAY proptags{};
 };
 
 struct exresp_get_store_properties final : public exresp {
-	using view_t = exresp_get_store_properties;
 	TPROPVAL_ARRAY propvals{};
 };
 
 struct exresp_set_store_properties final : public exresp {
-	using view_t = exresp_set_store_properties;
 	PROBLEM_ARRAY problems{};
 };
 
@@ -1039,389 +1035,314 @@ using exresp_autoreply_getprop = exresp_get_store_properties;
 using exresp_autoreply_setprop = exresp_set_store_properties;
 
 struct exresp_get_mbox_perm final : public exresp {
-	using view_t = exresp_get_mbox_perm;
 	uint32_t permission = 0;
 };
 
 struct exresp_get_folder_by_class final : public exresp {
-	using view_t = exresp_get_folder_by_class;
 	uint64_t id = 0;
 	std::string str_explicit;
 };
 
 struct exresp_set_folder_by_class final : public exresp {
-	using view_t = exresp_set_folder_by_class;
 	BOOL b_result = false;
 };
 
 struct exresp_get_folder_class_table final : public exresp {
-	using view_t = exresp_get_folder_class_table;
 	TARRAY_SET table{};
 };
 
 struct exresp_is_folder_present final : public exresp {
-	using view_t = exresp_is_folder_present;
 	BOOL b_exist = false;
 };
 
 struct exresp_is_folder_deleted final : public exresp {
-	using view_t = exresp_is_folder_deleted;
 	BOOL b_del = false;
 };
 
 struct exresp_get_folder_by_name final : public exresp {
-	using view_t = exresp_get_folder_by_name;
 	uint64_t folder_id = 0;
 };
 
 struct exresp_get_folder_perm final : public exresp {
-	using view_t = exresp_get_folder_perm;
 	uint32_t permission = 0;
 };
 
 struct exresp_create_folder_v1 final : public exresp {
-	using view_t = exresp_create_folder_v1;
 	uint64_t folder_id = 0;
 };
 
 struct exresp_create_folder final : public exresp {
-	using view_t = exresp_create_folder;
 	uint64_t folder_id = 0;
 	ec_error_t e_result{};
 };
 
 struct exresp_get_folder_all_proptags final : public exresp {
-	using view_t = exresp_get_folder_all_proptags;
 	PROPTAG_ARRAY proptags{};
 };
 
 struct exresp_get_folder_properties final : public exresp {
-	using view_t = exresp_get_folder_properties;
 	TPROPVAL_ARRAY propvals{};
 };
 
 struct exresp_set_folder_properties final : public exresp {
-	using view_t = exresp_set_folder_properties;
 	PROBLEM_ARRAY problems{};
 };
 
 struct exresp_delete_folder final : public exresp {
-	using view_t = exresp_delete_folder;
 	BOOL b_result = false;
 };
 
 struct exresp_empty_folder final : public exresp {
-	using view_t = exresp_empty_folder;
 	BOOL b_partial = false;
 };
 
 struct exresp_is_descendant_folder final : public exresp {
-	using view_t = exresp_is_descendant_folder;
 	BOOL b_included = false;
 };
 
 struct exresp_copy_folder_internal final : public exresp {
-	using view_t = exresp_copy_folder_internal;
 	BOOL b_collid = false, b_partial = false;
 };
 
 struct exresp_get_search_criteria final : public exresp {
-	using view_t = exresp_get_search_criteria;
 	uint32_t search_status = 0;
 	RESTRICTION *prestriction = nullptr;
 	EID_ARRAY folder_ids{};
 };
 
 struct exresp_set_search_criteria final : public exresp {
-	using view_t = exresp_set_search_criteria;
 	BOOL b_result = false;
 };
 
 struct exresp_movecopy_message final : public exresp {
-	using view_t = exresp_movecopy_message;
 	BOOL b_result = false;
 };
 
 struct exresp_movecopy_messages final : public exresp {
-	using view_t = exresp_movecopy_messages;
 	BOOL b_partial = false;
 };
 
 struct exresp_delete_messages final : public exresp {
-	using view_t = exresp_delete_messages;
 	BOOL b_partial = false;
 };
 
 struct exresp_get_message_brief final : public exresp {
-	using view_t = exresp_get_message_brief;
 	MESSAGE_CONTENT *pbrief = nullptr;
 };
 
 struct exresp_sum_hierarchy final : public exresp {
-	using view_t = exresp_sum_hierarchy;
 	uint32_t count = 0;
 };
 
 struct exresp_load_hierarchy_table final : public exresp {
-	using view_t = exresp_load_hierarchy_table;
 	uint32_t table_id = 0, row_count = 0;
 };
 
 struct exresp_sum_content final : public exresp {
-	using view_t = exresp_sum_content;
 	uint32_t count = 0;
 };
 
 struct exresp_load_content_table final : public exresp {
-	using view_t = exresp_load_content_table;
 	uint32_t table_id = 0, row_count = 0;
 };
 
 struct exresp_load_permission_table final : public exresp {
-	using view_t = exresp_load_permission_table;
 	uint32_t table_id = 0, row_count = 0;
 };
 
 struct exresp_load_rule_table final : public exresp {
-	using view_t = exresp_load_rule_table;
 	uint32_t table_id = 0, row_count = 0;
 };
 
 struct exresp_sum_table final : public exresp {
-	using view_t = exresp_sum_table;
 	uint32_t rows = 0;
 };
 
 struct exresp_query_table final : public exresp {
-	using view_t = exresp_query_table;
 	TARRAY_SET set{};
 };
 
 struct exresp_match_table final : public exresp {
-	using view_t = exresp_match_table;
 	int32_t position = 0;
 	TPROPVAL_ARRAY propvals{};
 };
 
 struct exresp_locate_table final : public exresp {
-	using view_t = exresp_locate_table;
 	int32_t position = 0;
 	uint32_t row_type = 0;
 };
 
 struct exresp_read_table_row final : public exresp {
-	using view_t = exresp_read_table_row;
 	TPROPVAL_ARRAY propvals{};
 };
 
 struct exresp_mark_table final : public exresp {
-	using view_t = exresp_mark_table;
 	uint64_t inst_id = 0;
 	uint32_t inst_num = 0, row_type = 0;
 };
 
 struct exresp_get_table_all_proptags final : public exresp {
-	using view_t = exresp_get_table_all_proptags;
 	PROPTAG_ARRAY proptags{};
 };
 
 struct exresp_expand_table final : public exresp {
-	using view_t = exresp_expand_table;
 	BOOL b_found = false;
 	int32_t position = 0;
 	uint32_t row_count = 0;
 };
 
 struct exresp_collapse_table final : public exresp {
-	using view_t = exresp_collapse_table;
 	BOOL b_found = false;
 	int32_t position = 0;
 	uint32_t row_count = 0;
 };
 
 struct exresp_store_table_state final : public exresp {
-	using view_t = exresp_store_table_state;
 	uint32_t state_id = 0;
 };
 
 struct exresp_restore_table_state final : public exresp {
-	using view_t = exresp_restore_table_state;
 	int32_t position = 0;
 };
 
 struct exresp_is_msg_present final : public exresp {
-	using view_t = exresp_is_msg_present;
 	BOOL b_exist = false;
 };
 
 struct exresp_is_msg_deleted final : public exresp {
-	using view_t = exresp_is_msg_deleted;
 	BOOL b_del = false;
 };
 
 struct exresp_load_message_instance final : public exresp {
-	using view_t = exresp_load_message_instance;
 	uint32_t instance_id = 0;
 };
 
 struct exresp_load_embedded_instance final : public exresp {
-	using view_t = exresp_load_embedded_instance;
 	uint32_t instance_id = 0;
 };
 
 struct exresp_get_embedded_cn final : public exresp {
-	using view_t = exresp_get_embedded_cn;
 	uint64_t *pcn = nullptr;
 };
 
 struct exresp_reload_message_instance final : public exresp {
-	using view_t = exresp_reload_message_instance;
 	BOOL b_result = false;
 };
 
 struct exresp_read_message_instance final : public exresp {
-	using view_t = exresp_read_message_instance;
 	MESSAGE_CONTENT msgctnt{};
 };
 
 struct exresp_write_message_instance final : public exresp {
-	using view_t = exresp_write_message_instance;
 	PROPTAG_ARRAY proptags{};
 	PROBLEM_ARRAY problems{};
 };
 
 struct exresp_load_attachment_instance final : public exresp {
-	using view_t = exresp_load_attachment_instance;
 	uint32_t instance_id = 0;
 };
 
 struct exresp_create_attachment_instance final : public exresp {
-	using view_t = exresp_create_attachment_instance;
 	uint32_t instance_id = 0, attachment_num = 0;
 };
 
 struct exresp_read_attachment_instance final : public exresp {
-	using view_t = exresp_read_attachment_instance;
 	ATTACHMENT_CONTENT attctnt{};
 };
 
 struct exresp_write_attachment_instance final : public exresp {
-	using view_t = exresp_write_attachment_instance;
 	PROBLEM_ARRAY problems{};
 };
 
 struct exresp_get_instance_all_proptags final : public exresp {
-	using view_t = exresp_get_instance_all_proptags;
 	PROPTAG_ARRAY proptags{};
 };
 
 struct exresp_get_instance_properties final : public exresp {
-	using view_t = exresp_get_instance_properties;
 	TPROPVAL_ARRAY propvals{};
 };
 
 struct exresp_set_instance_properties final : public exresp {
-	using view_t = exresp_set_instance_properties;
 	PROBLEM_ARRAY problems{};
 };
 
 struct exresp_remove_instance_properties final : public exresp {
-	using view_t = exresp_remove_instance_properties;
 	PROBLEM_ARRAY problems{};
 };
 
 struct exresp_is_descendant_instance final : public exresp {
-	using view_t = exresp_is_descendant_instance;
 	BOOL b_included = false;
 };
 
 struct exresp_get_message_instance_rcpts_num final : public exresp {
-	using view_t = exresp_get_message_instance_rcpts_num;
 	uint16_t num = 0;
 };
 
 struct exresp_get_message_instance_rcpts_all_proptags final : public exresp {
-	using view_t = exresp_get_message_instance_rcpts_all_proptags;
 	PROPTAG_ARRAY proptags{};
 };
 
 struct exresp_get_message_instance_rcpts final : public exresp {
-	using view_t = exresp_get_message_instance_rcpts;
 	TARRAY_SET set{};
 };
 
 struct exresp_copy_instance_rcpts final : public exresp {
-	using view_t = exresp_copy_instance_rcpts;
 	BOOL b_result = false;
 };
 
 struct exresp_get_message_instance_attachments_num final : public exresp {
-	using view_t = exresp_get_message_instance_attachments_num;
 	uint16_t num = 0;
 };
 
 struct exresp_get_message_instance_attachment_table_all_proptags final : public exresp {
-	using view_t = exresp_get_message_instance_attachment_table_all_proptags;
 	PROPTAG_ARRAY proptags{};
 };
 
 struct exresp_query_message_instance_attachment_table final : public exresp {
-	using view_t = exresp_query_message_instance_attachment_table;
 	TARRAY_SET set{};
 };
 
 struct exresp_copy_instance_attachments final : public exresp {
-	using view_t = exresp_copy_instance_attachments;
 	BOOL b_result = false;
 };
 
 struct exresp_get_message_rcpts final : public exresp {
-	using view_t = exresp_get_message_rcpts;
 	TARRAY_SET set{};
 };
 
 struct exresp_get_message_properties final : public exresp {
-	using view_t = exresp_get_message_properties;
 	TPROPVAL_ARRAY propvals{};
 };
 
 struct exresp_set_message_properties final : public exresp {
-	using view_t = exresp_set_message_properties;
 	PROBLEM_ARRAY problems{};
 };
 
 struct exresp_set_message_read_state final : public exresp {
-	using view_t = exresp_set_message_read_state;
 	uint64_t read_cn = 0;
 };
 
 struct exresp_allocate_message_id final : public exresp {
-	using view_t = exresp_allocate_message_id;
 	uint64_t message_id = 0;
 };
 
 struct exresp_allocate_cn final : public exresp {
-	using view_t = exresp_allocate_cn;
 	uint64_t cn = 0;
 };
 
 struct exresp_try_mark_submit final : public exresp {
-	using view_t = exresp_try_mark_submit;
 	BOOL b_marked = false;
 };
 
 struct exresp_link_message final : public exresp {
-	using view_t = exresp_link_message;
 	BOOL b_result = false;
 };
 
 struct exresp_link_messages final : public exresp {
-	using view_t = exresp_link_messages;
 	BOOL b_partial = false;
 };
 
 struct exresp_update_folder_rule final : public exresp {
-	using view_t = exresp_update_folder_rule;
 	BOOL b_exceed = false;
 };
 
@@ -1435,18 +1356,15 @@ enum deliver_message_result {
 };
 
 struct exresp_deliver_message final : public exresp {
-	using view_t = exresp_deliver_message;
 	uint64_t folder_id = 0, message_id = 0;
 	uint32_t result = 0;
 };
 
 struct exresp_read_message final : public exresp {
-	using view_t = exresp_read_message;
 	MESSAGE_CONTENT *pmsgctnt = nullptr;
 };
 
 struct exresp_get_content_sync final : public exresp {
-	using view_t = exresp_get_content_sync;
 	uint32_t fai_count = 0, normal_count = 0;
 	uint64_t fai_total = 0, normal_total = 0;
 	uint64_t last_cn = 0, last_readcn = 0;
@@ -1455,62 +1373,51 @@ struct exresp_get_content_sync final : public exresp {
 };
 
 struct exresp_get_hierarchy_sync final : public exresp {
-	using view_t = exresp_get_hierarchy_sync;
 	FOLDER_CHANGES fldchgs{};
 	uint64_t last_cn = 0;
 	EID_ARRAY given_fids{}, deleted_fids{};
 };
 
 struct exresp_allocate_ids final : public exresp {
-	using view_t = exresp_allocate_ids;
 	uint64_t begin_eid = 0;
 };
 
 struct exresp_subscribe_notification final : public exresp {
-	using view_t = exresp_subscribe_notification;
 	uint32_t sub_id = 0;
 };
 
 struct exresp_check_contact_address final : public exresp {
-	using view_t = exresp_check_contact_address;
 	BOOL b_found = false;
 };
 
 struct exresp_get_public_folder_unread_count final : public exresp {
-	using view_t = exresp_get_public_folder_unread_count;
 	uint32_t count = 0;
 };
 
 struct exresp_store_eid_to_user final : public exresp {
-	using view_t = exresp_store_eid_to_user;
 	char *maildir = nullptr;
 	unsigned int user_id = 0, domain_id = 0;
 };
 
 struct exresp_autoreply_tsquery final : public exresp {
-	using view_t = exresp_autoreply_tsquery;
 	uint64_t tdiff = 0;
 };
 
 struct exresp_write_message final : public exresp {
-	using view_t = exresp_write_message;
 	uint64_t outmid = 0, outcn = 0;
 	ec_error_t e_result{};
 };
 
 struct exresp_imapfile_read final : public exresp {
-	using view_t = exresp_imapfile_read;
 	std::string data;
 };
 
 struct exresp_purge_softdelete final : public exresp {
-	using view_t = exresp_purge_softdelete;
 	uint32_t cnt_folders = 0, cnt_messages = 0;
 	uint64_t sz_normal = 0, sz_fai = 0;
 };
 
 struct exresp_read_delegates final : public exresp {
-	using view_t = exresp_read_delegates;
 	std::vector<std::string> userlist;
 };
 

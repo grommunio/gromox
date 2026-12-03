@@ -3442,7 +3442,7 @@ pack_result exmdb_ext_push_response(const exresp &resp, std::string &out) try
 	if (status != pack_result::ok)
 		return status;
 
-#define EDEF(t, idx) case exmdb_callid::t: status = exmdb_push(ext_push, static_cast<const exresp_ ## t::view_t &>(resp)); break;
+#define EDEF(t, idx) case exmdb_callid::t: status = exmdb_push(ext_push, static_cast<const exresp_ ## t &>(resp)); break;
 #define EOBSOL(t, idx)
 
 	switch (resp.call_id) {
