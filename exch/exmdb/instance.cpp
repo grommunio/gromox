@@ -57,35 +57,42 @@ static bool msgclass_needs_rtf(const TPROPVAL_ARRAY &props)
 	return cls != nullptr && class_match_prefix(cls, "IPM.Task") == 0;
 }
 
+static bool smb_set_html(TPROPVAL_ARRAY &props, std::string_view data)
+{
+	if (data.size() > UINT32_MAX)
+		return false;
+	BINARY hb{};
+	hb.cb = data.size();
+	hb.pc = hb.cb != 0 ? deconst(data.data()) : nullptr;
+	return props.set(PR_HTML, &hb) == ecSuccess;
+}
+
+static bool smb_set_plain(TPROPVAL_ARRAY &props, const char *data)
+{
+	return data != nullptr && props.set(PR_BODY, data) == ecSuccess;
+}
+
+static bool smb_set_rtfc(TPROPVAL_ARRAY &props, std::string_view enc)
+{
+	if (enc.size() > UINT32_MAX)
+		return false;
+	BINARY bin{};
+	bin.cb = enc.size();
+	bin.pc = bin.cb != 0 ? deconst(enc.data()) : nullptr;
+	return props.set(PR_RTF_COMPRESSED, &bin) == ecSuccess;
+}
+
+static bool smb_ensure_utf8_cpid(cpid_t &cpid, TPROPVAL_ARRAY &props)
+{
+	cpid = CP_UTF8;
+	return props.set(PR_INTERNET_CPID, &cpid) == ecSuccess;
+}
+
 static BOOL sync_message_body_formats(instance_node *pinstance,
     TPROPVAL_ARRAY &props)
 {
 	const uint32_t *cpraw = props.get<const uint32_t>(PR_INTERNET_CPID);
 	cpid_t cpid = cpraw != nullptr ? static_cast<cpid_t>(*cpraw) : pinstance->cpid;
-
-	auto ensure_utf8_cpid = [&]() -> bool {
-		cpid = CP_UTF8;
-		return props.set(PR_INTERNET_CPID, &cpid) == ecSuccess;
-	};
-	auto set_html = [&](std::string_view data) -> bool {
-		if (data.size() > UINT32_MAX)
-			return false;
-		BINARY hb{};
-		hb.cb = data.size();
-		hb.pc = hb.cb != 0 ? deconst(data.data()) : nullptr;
-		return props.set(PR_HTML, &hb) == ecSuccess;
-	};
-	auto set_plain = [&](const char *data) -> bool {
-		return data != nullptr && props.set(PR_BODY, data) == ecSuccess;
-	};
-	auto set_rtfc = [&](std::string_view enc) -> bool {
-		if (enc.size() > UINT32_MAX)
-			return false;
-		BINARY bin{};
-		bin.cb = enc.size();
-		bin.pc = bin.cb != 0 ? deconst(enc.data()) : nullptr;
-		return props.set(PR_RTF_COMPRESSED, &bin) == ecSuccess;
-	};
 
 	if (pinstance->change_mask != 0) { /* any part was updated */
 		bool body_updated  = pinstance->change_mask & CHANGE_MASK_BODY;
@@ -106,13 +113,13 @@ static BOOL sync_message_body_formats(instance_node *pinstance,
 			if (html_updated && html != nullptr) {
 				if (html_to_rtf(*html, cpid, newdoc) == ecSuccess &&
 				    rtfcp_encode(newdoc, newdoc) == ecSuccess &&
-				    !set_rtfc(newdoc))
+				    !smb_set_rtfc(props, newdoc))
 					return false;
 			} else if (body_updated && plain != nullptr) {
 				if (plain_to_html(plain, newdoc) == ecSuccess &&
 				    html_to_rtf(newdoc, CP_UTF8, newdoc) == ecSuccess &&
 				    rtfcp_encode(newdoc, newdoc) == ecSuccess &&
-				    !set_rtfc(newdoc))
+				    !smb_set_rtfc(props, newdoc))
 					return false;
 			}
 		}
@@ -122,11 +129,13 @@ static BOOL sync_message_body_formats(instance_node *pinstance,
 			if (rtf_updated && rtfc != nullptr) {
 				if (rtfcp_uncompress(*rtfc, newdoc) == ecSuccess &&
 				    rtf_to_html(newdoc, "utf-8", newdoc, nullptr) == ecSuccess &&
-				    ensure_utf8_cpid() && !set_html(newdoc))
+				    smb_ensure_utf8_cpid(cpid, props) &&
+				    !smb_set_html(props, newdoc))
 					return false;
 			} else if (body_updated && plain != nullptr) {
 				if (plain_to_html(plain, newdoc) == ecSuccess &&
-				    ensure_utf8_cpid() && !set_html(newdoc))
+				    smb_ensure_utf8_cpid(cpid, props) &&
+				    !smb_set_html(props, newdoc))
 					return false;
 			}
 		}
@@ -137,18 +146,18 @@ static BOOL sync_message_body_formats(instance_node *pinstance,
 				if (rtfcp_uncompress(*rtfc, newdoc) == ecSuccess &&
 				    rtf_to_html(newdoc, "utf-8", newdoc, nullptr) == ecSuccess &&
 				    html_to_plain(newdoc, CP_UTF8, newdoc) >= 0 &&
-				    !set_plain(newdoc.c_str()))
+				    !smb_set_plain(props, newdoc.c_str()))
 					return false;
 			} else if (html_updated && html != nullptr) {
 				auto new_cpid = static_cast<cpid_t>(html_to_plain(*html, cpid, newdoc));
-				if (new_cpid == CP_UTF8 && !set_plain(newdoc.c_str())) {
+				if (new_cpid == CP_UTF8 && !smb_set_plain(props, newdoc.c_str())) {
 					return false;
 				} else if (new_cpid >= 0) {
 					auto cset = cpid_to_cset(new_cpid);
 					if (cset == nullptr)
 						cset = "windows-1252";
 					newdoc = iconvtext(newdoc, cset, "utf-8");
-					if (!set_plain(newdoc.c_str()))
+					if (!smb_set_plain(props, newdoc.c_str()))
 						return false;
 				}
 			}
