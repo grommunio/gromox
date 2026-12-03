@@ -2708,7 +2708,7 @@ int icp_append(std::span<std::string> argv, imap_context &ctx) try
 		    &errnum) == MIDB_RESULT_OK &&
 		    midb_agent::get_uid(pcontext->maildir, sys_name,
 		    mid_string.c_str(), &uid) == MIDB_RESULT_OK) {
-			buf = fmt::format("{} {} [APPENDUID {} {}] {}",
+			buf = fmt::format("{} {}[APPENDUID {} {}]{}",
 			      argv[0], imap_reply_str, uidvalid,
 			      uid, imap_reply_str1);
 			break;
@@ -2716,7 +2716,7 @@ int icp_append(std::span<std::string> argv, imap_context &ctx) try
 		usleep(50000);
 	}
 	if (i == 10)
-		buf = fmt::format("{} {} {}", argv[0], imap_reply_str,
+		buf = fmt::format("{} {}{}", argv[0], imap_reply_str,
 		      imap_reply_str1);
 	else if (pcontext->proto_stat == iproto_stat::select &&
 	    pcontext->selected_folder == sys_name)
@@ -2852,7 +2852,7 @@ static int icp_long_append_end2(imap_context &ctx) try
 		    nullptr, &errnum) == MIDB_RESULT_OK &&
 		    midb_agent::get_uid(pcontext->maildir, sys_name,
 		    cmid.c_str(), &uid) == MIDB_RESULT_OK) {
-			buf = fmt::format("{} {} [APPENDUID {} {}] {}",
+			buf = fmt::format("{} {}[APPENDUID {} {}]{}",
 			      pcontext->tag_string, imap_reply_str, uidvalid,
 			      uid, imap_reply_str1);
 			break;
@@ -2860,7 +2860,7 @@ static int icp_long_append_end2(imap_context &ctx) try
 		usleep(50000);
 	}
 	if (i == 10)
-		buf = fmt::format("{} {} {}", pcontext->tag_string,
+		buf = fmt::format("{} {}{}", pcontext->tag_string,
 		      imap_reply_str, imap_reply_str1);
 	imap_parser_safe_write(pcontext, buf.c_str(), buf.size());
 	return DISPATCH_CONTINUE;
@@ -3676,11 +3676,11 @@ int icp_copy(std::span<std::string> argv, imap_context &ctx) try
 		auto imap_reply_str = resource_get_imap_code(1722, 1);
 		auto imap_reply_str1 = resource_get_imap_code(1722, 2);
 		if (uidvalidity != 0)
-			buf = fmt::format("{} {} [COPYUID {} {} {}] {}",
+			buf = fmt::format("{} {}[COPYUID {} {} {}]{}",
 			      argv[0], imap_reply_str, uidvalidity,
 			      uid_string, uid_string1, imap_reply_str1);
 		else
-			buf = fmt::format("{} {} {}", argv[0],
+			buf = fmt::format("{} {}{}", argv[0],
 			      imap_reply_str, imap_reply_str1);
 	} else {
 		/* IMAP_CODE_2190016: NO COPY failed */
@@ -3936,11 +3936,11 @@ int icp_uid_copy(std::span<std::string> argv, imap_context &ctx) try
 		auto imap_reply_str = resource_get_imap_code(1725, 1);
 		auto imap_reply_str1 = resource_get_imap_code(1725, 2);
 		if (uidvalidity != 0)
-			buf = fmt::format("{} {} [COPYUID {} {} {}] {}", argv[0],
+			buf = fmt::format("{} {}[COPYUID {} {} {}]{}", argv[0],
 				imap_reply_str, uidvalidity, argv[3],
 				uid_string, imap_reply_str1);
 		else
-			buf = fmt::format("{} {} {}", argv[0], imap_reply_str,
+			buf = fmt::format("{} {}{}", argv[0], imap_reply_str,
 			      imap_reply_str1);
 	} else {
 		/* IMAP_CODE_2190017: NO UID COPY failed */
