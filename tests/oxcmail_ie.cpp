@@ -3003,6 +3003,61 @@ static int vexport_embedded()
 	return EXIT_SUCCESS;
 }
 
+static int vexport_received()
+{
+	static constexpr char hdrs[] =
+		"Received: from a.example.org by b.example.org;"
+		" Tue, 1 Dec 2026 10:00:00 +0100\r\n"
+		"X-Mid: one\r\n"
+		"Received: from c.example.org\r\n"
+		"\tby a.example.org; Tue, 1 Dec 2026 09:00:00 +0100\r\n"
+		"Subject: other\r\n\r\n";
+	auto cvt = ve_converter();
+	message_content_ptr mct(message_content_init());
+	mct->proplist.set(PR_BODY, "outer");
+	mct->proplist.set(PR_TRANSPORT_MESSAGE_HEADERS, hdrs);
+	auto inner = message_content_init();
+	inner->proplist.set(PR_MESSAGE_CLASS, "IPM.Note");
+	inner->proplist.set(PR_SUBJECT, "inner subject");
+	inner->proplist.set(PR_BODY, "inner body");
+	inner->proplist.set(PR_TRANSPORT_MESSAGE_HEADERS, hdrs);
+	auto atx = ve_new_attachment(mct.get());
+	uint32_t method = ATTACH_EMBEDDED_MSG;
+	atx->proplist.set(PR_ATTACH_METHOD, &method);
+	atx->set_embedded_internal(inner);
+
+	auto vmsg = vmime::make_shared<vmime::message>();
+	assert(cvt.mapi_to_inet(*mct, vmsg) == ecSuccess);
+	auto ostr = vmsg->generate();
+	static constexpr char rcvd[] =
+		"Received: from a.example.org by b.example.org;"
+		" Tue, 1 Dec 2026 10:00:00 +0100\r\n"
+		"Received: from c.example.org\r\n"
+		"\tby a.example.org; Tue, 1 Dec 2026 09:00:00 +0100\r\n";
+	auto p = ostr.find("Content-Type: message/rfc822");
+	assert(p != ostr.npos);
+	assert(ostr.rfind("Received:", p) == ostr.npos);
+	p = ostr.find("\r\n\r\n", p);
+	assert(p != ostr.npos);
+	assert(ostr.compare(p + 4, strlen(rcvd), rcvd) == 0);
+	assert(ostr.find("X-Mid") == ostr.npos);
+
+	MAIL m;
+	assert(m.refonly_parse(ostr.c_str(), ostr.size()));
+	oxcmail_converter icvt;
+	icvt.alloc = g_alloc;
+	icvt.get_propids = ee_get_propids;
+	auto mc = icvt.inet_to_mapi(m);
+	assert(mc != nullptr);
+	auto atl = mc->children.pattachments;
+	assert(atl != nullptr && atl->count == 1);
+	auto emb = atl->pplist[0]->pembedded;
+	assert(emb != nullptr);
+	auto dlv = emb->proplist.get<const uint64_t>(PR_MESSAGE_DELIVERY_TIME);
+	assert(dlv != nullptr && *dlv == rop_util_unix_to_nttime(1796115600));
+	return EXIT_SUCCESS;
+}
+
 static int vexport_depth_cap()
 {
 	auto cvt = ve_converter();
@@ -3775,7 +3830,8 @@ int main()
 		E(vexport_headers), E(vexport_internet_headers),
 		E(vexport_sharing_class), E(vexport_opaque_headers),
 		E(vexport_dsn), E(vexport_mdn), E(vexport_smime),
-		E(vexport_embedded), E(vexport_depth_cap), E(vexport_tnef),
+		E(vexport_embedded), E(vexport_received),
+		E(vexport_depth_cap), E(vexport_tnef),
 		E(vexport_mfn),
 		E(vexport_dataless_attachment),
 		E(vexport_filename_utf8), E(vexport_body_fallback),
