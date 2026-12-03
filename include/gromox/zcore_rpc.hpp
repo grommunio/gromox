@@ -1000,6 +1000,11 @@ struct zcresp_imtomessage2_v final : public zcresp {
 struct zcresp_imtomessage2 final : public zcresp {
 	using view_t = zcresp_imtomessage2_v;
 	std::vector<uint32_t> msg_handles;
+	operator view_t() const {
+		view_t v;
+		v.msg_handles = msg_handles;
+		return v;
+	}
 };
 
 struct zcresp_essdn_to_username final : public zcresp {
