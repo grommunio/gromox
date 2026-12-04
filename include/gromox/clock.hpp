@@ -14,3 +14,7 @@ inline time_point tp_now() { return time_point::clock::now(); }
 	gromox::time_point::clock::now() - CLK_ ## tmr).count()))
 #define CLK_DTOR(tmr, s) \
 	auto CLK_ ## tmr ## _dtor = HX::make_scope_exit([&]() { CLK_TICK(tmr, (s)); })
+
+#ifdef __OpenBSD__
+#	define clock_nanosleep(clockid, flags, req, rem) nanosleep((req), (rem))
+#endif

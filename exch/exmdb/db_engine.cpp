@@ -21,7 +21,6 @@
 #include <pthread.h>
 #include <semaphore>
 #include <string>
-#include <thread>
 #include <unistd.h>
 #include <unordered_map>
 #include <utility>
@@ -91,6 +90,7 @@ struct rowdel_node {
 
 }
 
+static constexpr struct timespec fifty_msec = {0, 50000000};
 static size_t g_table_size; /* hash table size */
 static unsigned int g_sfpop_thrmax;
 unsigned int g_exmdb_par_shutdown;
@@ -361,7 +361,7 @@ BOOL db_engine_unload_db(const char *path)
 			return TRUE;
 		}
 		hhold.unlock();
-		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		clock_nanosleep(CLOCK_MONOTONIC, 0, &fifty_msec, nullptr);
 		cov_retake(hhold);
 	}
 	return FALSE;
@@ -399,7 +399,7 @@ bool db_engine_claim(const char *path)
 			return true;
 		}
 		hhold.unlock();
-		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		clock_nanosleep(CLOCK_MONOTONIC, 0, &fifty_msec, nullptr);
 	}
 	return false;
 }
