@@ -80,7 +80,7 @@ Flag 0x2: Separation of individual stores. If set, the Information Store
 director, i.e. the code that has the port 5000 listening socket open, will
 spawn worker processes instead of threads.
 .br
-Default: \fI0\fP
+Default: \fI3\fP
 .TP
 \fBrunning_identity\fP
 An unprivileged user account to switch the process to after startup.

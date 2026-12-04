@@ -85,7 +85,7 @@ static constexpr cfg_directive gromox_cfg_defaults[] = {
 	{"http_basic_auth_cred_caching", "1min", CFG_TIME_NS},
 	{"http_fd_limit", "0", CFG_SIZE},
 	{"http_remote_host_hdr", ""},
-	{"istore_standalone", "0"},
+	{"istore_standalone", "3"},
 	{"malloc_trim_interval", "10min", CFG_TIME},
 	{"oauth2_authorization_uri", "auto"},
 	{"oauth2_client_id", "00000002-0000-0ff1-ce00-000000000000"},

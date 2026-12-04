@@ -107,7 +107,7 @@ Default: (empty)
 A bitmask controlling how the Information Store code should run as separate
 processes in separate address spaces. See istore(8gx) for details.
 .br
-Default: \fI0\fP
+Default: \fI3\fP
 .TP
 \fBoauth2_authorization_uri\fP
 OAuth authorization endpoint advertised in Bearer challenges when
