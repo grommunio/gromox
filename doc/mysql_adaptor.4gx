@@ -91,8 +91,9 @@ machines, the basic default is to do nothing.
 .RS
 .TP
 \fBhost:\fP\fIxyz\fP
-Perform automatic schema upgrades if the program which has loaded mysql_adaptor
-is http(8gx) and only if http.cfg's \fBhost_id\fP value matches \fIxyz\fP.
+Perform automatic schema upgrades in the process with the istore-director role
+(influenced by gromox.cfg:istore_standalone), and only if the \fBhost_id\fP
+value in gromox.cfg matches \fIxyz\fP.
 .TP
 (any other value)
 No automatic schema upgrades are performed in the process which has loaded the
