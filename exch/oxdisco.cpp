@@ -1315,7 +1315,7 @@ void OxdiscoPlugin::soap_user(XMLElement *ur, const char *actor,
 			return mailboxid.empty() ? std::string() :
 			       fmt::format("{}@{}", mailboxid, domain);
 		if (n == "EwsSupportedSchemas")
-			return "Exchange2007, Exchange2007_SP1, Exchange2010, Exchange2010_SP1, Exchange2010_SP2, Exchange2013, Exchange2013_SP1";
+			return "Exchange2007, Exchange2007_SP1, Exchange2010, Exchange2010_SP1, Exchange2010_SP2, Exchange2013, Exchange2013_SP1, Exchange2015";
 		if (n == "CasVersion")
 			return m_server_version_dotted;
 		if (n == "GroupingInformation")
@@ -1441,7 +1441,7 @@ http_status OxdiscoPlugin::resp_soap(int ctx_id, const char *actor,
 	add_child(svi, "h:MinorVersion", std::to_string(ver[1]));
 	add_child(svi, "h:MajorBuildNumber", std::to_string(ver[2]));
 	add_child(svi, "h:MinorBuildNumber", std::to_string(ver[3]));
-	add_child(svi, "h:Version", "Exchange2013_SP1");
+	add_child(svi, "h:Version", "Exchange2015");
 	auto rmsg = add_child(add_child(env, "s:Body"), "GetUserSettingsResponseMessage");
 	rmsg->SetAttribute("xmlns", "http://schemas.microsoft.com/exchange/2010/Autodiscover");
 	auto rsp = add_child(rmsg, "Response");
