@@ -9,13 +9,9 @@ sometimes known as the "NEWS" file in other software projects.
 Development 3.14.x
 ==================
 
-Behavior changes:
+Enhancements:
 
-* exm2mt: a message that cannot be read no longer ends the export. It is
-  skipped, and the exit status is non-zero at the end.
-* exm2mt: with -r, the contents of search folders are no longer exported,
-  they were duplicated on import. A search folder named on the command line
-  is exported with its contents as before.
+* mbop: Make zaddrxlat/exaddrxlat process recipient objects,
 
 Fixes:
 
@@ -23,6 +19,18 @@ Fixes:
   and PR_NORMALIZED_SUBJECT beside it. "RE: RE: x" no longer loses a prefix
   on import, and a prefix with non-ASCII characters is no longer cut at the
   wrong place.
+* mbop: `emptyfld -R` without `-t` did not clear messages, which is now fixed.
+
+Behavior changes:
+
+* istore: Standalone mode is now the default (gromox.cfg:istore_standalone=3).
+* exm2mt: a message that cannot be read no longer ends the export. It is
+  skipped, and the exit status is non-zero at the end.
+* exm2mt: with -r, the contents of search folders are no longer exported,
+  they were duplicated on import. A search folder named on the command line
+  is exported with its contents as before.
+* imap: answer a full mailbox with the OVERQUOTA response code
+
 
 
 Gromox 3.14 (2026-11-24)
@@ -30,7 +38,6 @@ Gromox 3.14 (2026-11-24)
 
 Enhancements:
 
-<<<<<<< HEAD
 * The default LDAP connection parameters can now be placed in MariaDB
   (grommunio.default_orgparam), it is no longer necessary to have a local
   ldap_adaptor.cfg file for it.
