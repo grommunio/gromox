@@ -30,6 +30,7 @@
 #include <libHX/defs.h>
 #include <libHX/endian.h>
 #include <libHX/io.h>
+#include <libHX/scope.hpp>
 #include <libHX/string.h>
 #include <openssl/evp.h>
 #include <sys/file.h>
@@ -987,16 +988,40 @@ static uint32_t common_util_get_folder_flags(
 	return folder_flags;
 }
 
-static uint64_t common_util_get_message_size(
-	sqlite3 *psqlite, uint64_t message_id)
+static uint64_t common_util_get_message_size(const db_conn &db,
+    uint64_t message_id)
 {
-	char sql_string[128];
-	
-	snprintf(sql_string, std::size(sql_string), "SELECT message_size FROM "
-	          "messages WHERE message_id=%llu", LLU{message_id});
-	auto pstmt = gx_sql_prep(psqlite, sql_string);
-	return pstmt == nullptr || pstmt.step() != SQLITE_ROW ? 0 :
-	       sqlite3_column_int64(pstmt, 0);
+	xstmt own_stmt;
+	auto pstmt = cu_optim_stmt(db, &prepared_statements::msg_size,
+	             "SELECT message_size FROM messages WHERE message_id=?",
+	             own_stmt);
+	if (pstmt == nullptr)
+		return 0;
+	sqlite3_bind_int64(pstmt, 1, message_id);
+	uint64_t size = gx_sql_step(pstmt) != SQLITE_ROW ? 0 :
+	                sqlite3_column_int64(pstmt, 0);
+	sqlite3_reset(pstmt);
+	return size;
+}
+
+/**
+ * This is the same lookup as in `common_util_get_message_parent_folder`,
+ * but for the property getters that run once per table row.
+ */
+static bool cu_get_msg_parent_fid(const db_conn &db, uint64_t message_id,
+    uint64_t *pfolder_id)
+{
+	xstmt own_stmt;
+	auto pstmt = cu_optim_stmt(db, &prepared_statements::msg_parent,
+	             "SELECT parent_fid FROM messages WHERE message_id=?",
+	             own_stmt);
+	if (pstmt == nullptr)
+		return false;
+	sqlite3_bind_int64(pstmt, 1, message_id);
+	*pfolder_id = gx_sql_step(pstmt) != SQLITE_ROW ? 0 :
+	              sqlite3_column_int64(pstmt, 0);
+	sqlite3_reset(pstmt);
+	return true;
 }
 
 uint64_t common_util_get_folder_parent_fid(
@@ -1101,13 +1126,14 @@ static BINARY *cu_fid_to_entryid(sqlite3 *psqlite, uint64_t folder_id)
 	return pbin;
 }
 
-static BINARY *cu_mid_to_entryid(sqlite3 *psqlite, uint64_t message_id)
+static BINARY *cu_mid_to_entryid(const db_conn &db, uint64_t message_id)
 {
+	auto &psqlite = db.psqlite;
 	EXT_PUSH ext_push;
 	uint64_t folder_id;
 	MESSAGE_ENTRYID tmp_entryid;
 	
-	if (!common_util_get_message_parent_folder(psqlite, message_id, &folder_id))
+	if (!cu_get_msg_parent_fid(db, message_id, &folder_id))
 		return NULL;	
 	auto account_id = exmdb_server::get_account_id();
 	tmp_entryid.flags = 0;
@@ -1210,17 +1236,21 @@ static bool cu_msg_is_read(const db_conn &db, uint64_t message_id)
 	       sqlite3_column_int64(pstmt, 0) != 0;
 }
 
-static uint64_t common_util_get_message_changenum(
-	sqlite3 *psqlite, uint64_t message_id)
+static uint64_t common_util_get_message_changenum(const db_conn &db,
+    uint64_t message_id)
 {
-	char sql_string[128];
-	
-	snprintf(sql_string, std::size(sql_string), "SELECT change_number FROM "
-	          "messages WHERE message_id=%llu", LLU{message_id});
-	auto pstmt = gx_sql_prep(psqlite, sql_string);
-	if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
+	xstmt own_stmt;
+	auto pstmt = cu_optim_stmt(db, &prepared_statements::msg_cn,
+	             "SELECT change_number FROM messages WHERE message_id=?",
+	             own_stmt);
+	if (pstmt == nullptr)
 		return 0;
-	return eid_t(1, pstmt.col_uint64(0));
+	sqlite3_bind_int64(pstmt, 1, message_id);
+	uint64_t cn = 0;
+	if (gx_sql_step(pstmt) == SQLITE_ROW)
+		cn = eid_t(1, sqlite3_column_int64(pstmt, 0));
+	sqlite3_reset(pstmt);
+	return cn;
 }
 
 /**
@@ -1297,7 +1327,7 @@ static char *cu_get_msg_parent_display(const db_conn &psqlite, uint64_t message_
 	void *pvalue;
 	uint64_t folder_id;
 	
-	if (!common_util_get_message_parent_folder(psqlite.psqlite, message_id, &folder_id))
+	if (!cu_get_msg_parent_fid(psqlite, message_id, &folder_id))
 		return NULL;	
 	if (!cu_get_property(MAPI_FOLDER, folder_id, CP_ACP,
 	    psqlite, PR_DISPLAY_NAME, &pvalue))
@@ -1376,7 +1406,6 @@ static bool cu_get_msg_display_recipients(const db_conn &psqlite,
 {
 	void *pvalue;
 	uint64_t rcpt_id;
-	char sql_string[256];
 	std::string dr;
 	uint32_t recipient_type = 0;
 	static const uint8_t fake_empty = 0;
@@ -1395,12 +1424,15 @@ static bool cu_get_msg_display_recipients(const db_conn &psqlite,
 		recipient_type = MAPI_BCC;
 		break;
 	}
-	snprintf(sql_string, std::size(sql_string), "SELECT recipient_id FROM"
-	          " recipients WHERE message_id=%llu", LLU{message_id});
-	auto pstmt = gx_sql_prep(psqlite.psqlite, sql_string);
+	xstmt own_stmt;
+	auto pstmt = cu_optim_stmt(psqlite, &prepared_statements::msg_rcpts,
+	             "SELECT recipient_id FROM recipients WHERE message_id=?",
+	             own_stmt);
 	if (pstmt == nullptr)
 		return FALSE;
-	while (pstmt.step() == SQLITE_ROW) {
+	auto cl_0 = HX::make_scope_exit([&]() { sqlite3_reset(pstmt); });
+	sqlite3_bind_int64(pstmt, 1, message_id);
+	while (gx_sql_step(pstmt) == SQLITE_ROW) {
 		rcpt_id = sqlite3_column_int64(pstmt, 0);
 		if (!cu_get_property(MAPI_MAILUSER, rcpt_id, CP_ACP, psqlite,
 		    PR_RECIPIENT_TYPE, &pvalue))
@@ -1419,7 +1451,6 @@ static bool cu_get_msg_display_recipients(const db_conn &psqlite,
 			dr += "; ";
 		dr += static_cast<const char *>(pvalue);
 	}
-	pstmt.finalize();
 	if (dr.empty()) {
 		*ppvalue = deconst(&fake_empty);
 		return TRUE;
@@ -1850,11 +1881,11 @@ static GP_RESULT gp_msgprop(proptag_t tag, TAGGED_PROPVAL &pv,
 	auto &db = db_conn.psqlite;
 	switch (tag) {
 	case PR_ENTRYID:
-		pv.pvalue = cu_mid_to_entryid(db, id);
+		pv.pvalue = cu_mid_to_entryid(db_conn, id);
 		return pv.pvalue != nullptr ? GP_ADV : GP_ERR;
 	case PR_PARENT_ENTRYID: {
 		uint64_t tmp_id;
-		if (!common_util_get_message_parent_folder(db, id, &tmp_id) || tmp_id == 0)
+		if (!cu_get_msg_parent_fid(db_conn, id, &tmp_id) || tmp_id == 0)
 			return GP_ERR;
 		pv.pvalue = cu_fid_to_entryid(db, tmp_id);
 		return pv.pvalue != nullptr ? GP_ADV : GP_ERR;
@@ -1862,7 +1893,7 @@ static GP_RESULT gp_msgprop(proptag_t tag, TAGGED_PROPVAL &pv,
 	case PidTagFolderId:
 	case PidTagParentFolderId: {
 		uint64_t tmp_id;
-		if (!common_util_get_message_parent_folder(db, id, &tmp_id) || tmp_id == 0)
+		if (!cu_get_msg_parent_fid(db_conn, id, &tmp_id) || tmp_id == 0)
 			return GP_ERR;
 		auto v = cu_alloc<uint64_t>();
 		pv.pvalue = v;
@@ -1873,7 +1904,7 @@ static GP_RESULT gp_msgprop(proptag_t tag, TAGGED_PROPVAL &pv,
 	}
 	case PR_INSTANCE_SVREID: {
 		uint64_t tmp_id;
-		if (!common_util_get_message_parent_folder(db, id, &tmp_id) || tmp_id == 0)
+		if (!cu_get_msg_parent_fid(db_conn, id, &tmp_id) || tmp_id == 0)
 			return GP_ERR;
 		auto se = cu_alloc<SVREID>();
 		pv.pvalue = se;
@@ -1900,7 +1931,7 @@ static GP_RESULT gp_msgprop(proptag_t tag, TAGGED_PROPVAL &pv,
 		pv.pvalue = v;
 		if (pv.pvalue == nullptr)
 			return GP_ERR;
-		*v = common_util_get_message_size(db, id);
+		*v = common_util_get_message_size(db_conn, id);
 		return GP_ADV;
 	}
 	case PR_ASSOCIATED: {
@@ -1916,7 +1947,7 @@ static GP_RESULT gp_msgprop(proptag_t tag, TAGGED_PROPVAL &pv,
 		pv.pvalue = v;
 		if (pv.pvalue == nullptr)
 			return GP_ERR;
-		*v = common_util_get_message_changenum(db, id);
+		*v = common_util_get_message_changenum(db_conn, id);
 		return GP_ADV;
 	}
 	case PR_READ: {
@@ -1982,7 +2013,7 @@ static GP_RESULT gp_msgprop(proptag_t tag, TAGGED_PROPVAL &pv,
 		pv.pvalue = cu_get_object_text(db, CP_ACP, id, tag);
 		return pv.pvalue != nullptr ? GP_ADV : GP_SKIP;
 	case PidTagMidString: /* self-defined proptag */
-		return common_util_get_mid_string(db, id, reinterpret_cast<char **>(&pv.pvalue)) &&
+		return common_util_get_mid_string(db_conn, id, reinterpret_cast<char **>(&pv.pvalue)) &&
 		       pv.pvalue != nullptr ? GP_ADV : GP_SKIP;
 	}
 	return GP_UNHANDLED;
@@ -4651,21 +4682,25 @@ bool cu_srchfld_has_msgresult(sqlite3 *psqlite, uint64_t folder_id,
 	return TRUE;
 }
 
-BOOL common_util_get_mid_string(sqlite3 *psqlite,
-	uint64_t message_id, char **ppmid_string)
+BOOL common_util_get_mid_string(const db_conn &db,
+    uint64_t message_id, char **ppmid_string)
 {
-	char sql_string[128];
-	
-	snprintf(sql_string, std::size(sql_string), "SELECT mid_string FROM"
-	          " messages WHERE message_id=%llu", LLU{message_id});
-	auto pstmt = gx_sql_prep(psqlite, sql_string);
-	if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
+	xstmt own_stmt;
+	auto pstmt = cu_optim_stmt(db, &prepared_statements::msg_midstr,
+	             "SELECT mid_string FROM messages WHERE message_id=?",
+	             own_stmt);
+	if (pstmt == nullptr)
+		return false;
+	auto cl_0 = HX::make_scope_exit([&]() { sqlite3_reset(pstmt); });
+	sqlite3_bind_int64(pstmt, 1, message_id);
+	if (gx_sql_step(pstmt) != SQLITE_ROW)
 		return FALSE;
 	if (SQLITE_NULL == sqlite3_column_type(pstmt, 0)) {
 		*ppmid_string = NULL;
 		return TRUE;
 	}
-	*ppmid_string = common_util_dup(pstmt.col_text(0));
+	*ppmid_string = common_util_dup(znul(S2A(
+	                sqlite3_column_text(pstmt, 0))));
 	return *ppmid_string != nullptr ? TRUE : false;
 }
 

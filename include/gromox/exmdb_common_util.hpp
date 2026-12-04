@@ -128,8 +128,7 @@ extern bool cu_load_search_scopes(sqlite3 *, uint64_t folder_id, std::vector<uin
 extern bool cu_eval_folder_restriction(const db_conn &, uint64_t folder_id, const RESTRICTION *);
 extern bool cu_eval_msg_restriction(const db_conn &, cpid_t, uint64_t msgid, const RESTRICTION *);
 extern bool cu_srchfld_has_msgresult(sqlite3 *, uint64_t folder_id, uint64_t message_id, bool *exist);
-BOOL common_util_get_mid_string(sqlite3 *psqlite,
-	uint64_t message_id, char **ppmid_string);
+extern BOOL common_util_get_mid_string(const db_conn &, uint64_t message_id, char **ppmid_string);
 BOOL common_util_set_mid_string(sqlite3 *psqlite,
 	uint64_t message_id, const char *pmid_string);
 extern bool cu_msg_test_owner(const db_conn &, uint64_t msg_id, const char *username, BOOL *status);
