@@ -114,6 +114,7 @@ int do_zone(DYNAMIC_TIME_ZONE_INFORMATION &dtz)
 	name.resize(need);
 	WideCharToMultiByte(CP_UTF8, 0, wname, wcslen(wname), name.data(),
 		need, nullptr, nullptr);
+	/* Strip explicit mention of normal time to keep filenames short */
 	auto pos = name.find(" Standard Time"); /* from wintz_load_namemap */
 	if (pos != name.npos)
 		name.erase(pos, 14);

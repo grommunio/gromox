@@ -69,6 +69,7 @@ static errno_t wintz_load_namemap(const archive &arc)
 			continue;
 		std::string ovs = oval, ivs = ival;
 		HX_strlower(ivs.data());
+		/* Follow filename shortening logic from getzones.cpp */
 		auto p = strcasestr(ovs.c_str(), " Standard Time");
 		if (p != nullptr)
 			ovs.erase(p - ovs.c_str(), 14);
@@ -134,6 +135,7 @@ const std::string_view *wintz_to_tzdef(const char *izone)
 	if (wintz_load_once() != 0)
 		return nullptr;
 	std::string name = izone;
+	/* A tzd blob encodes both ST and DT */
 	if (class_match_suffix(izone, " Standard Time") == 0 ||
 	    class_match_suffix(izone, " Daylight Time") == 0)
 		name.erase(name.size() - 14);
