@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <unistd.h>
 #include <vector>
 #include <sys/types.h>
@@ -36,7 +37,27 @@ struct GX_EXPORT DIR_mp {
  */
 class GX_EXPORT tmpfile {
 	public:
+	tmpfile() = default;
+	tmpfile(const tmpfile &) = delete;
+	tmpfile(tmpfile &&o) noexcept :
+		m_fd(o.m_fd), m_path(std::move(o.m_path))
+	{
+		o.m_fd = -1;
+		o.m_path.clear();
+	}
 	~tmpfile() { close(); }
+	tmpfile &operator=(const tmpfile &) = delete;
+	tmpfile &operator=(tmpfile &&o) noexcept
+	{
+		if (this == &o)
+			return *this;
+		close();
+		m_fd = o.m_fd;
+		o.m_fd = -1;
+		m_path = std::move(o.m_path);
+		o.m_path.clear();
+		return *this;
+	}
 	operator int() const { return m_fd; }
 	void close();
 	int open_anon(const char *dir, unsigned int flags, unsigned int mode = FMODE_PRIVATE);
