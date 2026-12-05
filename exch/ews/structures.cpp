@@ -2811,21 +2811,23 @@ tCalendarEvent::tCalendarEvent(const freebusy_event& fb_event,
  * @brief      Cerate restriction to filter by date
  *
  * @param      time      Timestamp to filter by
- * @param      isStart   Whether timestamp marks beginning of the time range
+ * @param      op        relop::ge for the beginning of the time range,
+ *                       relop::lt or relop::le for its end
  * @param      getId     Function to retrieve named property IDs
  *
  * @return     Pointer to restriction or nullptr if no condition is set
  */
-RESTRICTION* tCalendarView::datefilter(const sTimePoint& time, bool isStart, const sGetNameId& getId)
+RESTRICTION* tCalendarView::datefilter(const sTimePoint& time, enum relop op, const sGetNameId& getId)
 {
 	static const PROPERTY_NAME startName = {MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole, nullptr},
 		endName = {MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole, nullptr};
-	// Counterintuitive: isStart == true -> check if end of event is after start, invert for isStart == false
-	const PROPERTY_NAME &tagName = isStart ? endName : startName;
+	// Counterintuitive: the window start is tested against the end of
+	// the event and vice versa
+	const PROPERTY_NAME &tagName = op == relop::ge ? endName : startName;
 	RESTRICTION* res = EWSContext::construct<RESTRICTION>();
 	res->rt = mapi_rtype::property;
 	res->prop = EWSContext::construct<RESTRICTION_PROPERTY>();
-	res->prop->relop = isStart ? relop::ge : relop::le;
+	res->prop->relop = op;
 	res->prop->proptag = res->prop->propval.proptag = PROP_TAG(PT_SYSTIME, getId(tagName));
 	res->prop->propval.pvalue = EWSContext::construct<uint64_t>(time.toNT());
 	return res;
@@ -2931,8 +2933,12 @@ RESTRICTION* tCalendarView::recurfilter(const sGetNameId& getId) const
 
 RESTRICTION* tCalendarView::restriction(const sGetNameId& getId) const
 {
-	auto startRes = StartDate ? datefilter(*StartDate, true, getId) : nullptr;
-	auto endRes = EndDate ? datefilter(*EndDate, false, getId) : nullptr;
+	/* EndDate is exclusive, except in a zero-length view */
+	auto end_op = relop::lt;
+	if (StartDate && EndDate && StartDate->toNT() == EndDate->toNT())
+		end_op = relop::le;
+	auto startRes = StartDate ? datefilter(*StartDate, relop::ge, getId) : nullptr;
+	auto endRes = EndDate ? datefilter(*EndDate, end_op, getId) : nullptr;
 	return tRestriction::any(tRestriction::all(startRes, endRes), recurfilter(getId));
 }
 
