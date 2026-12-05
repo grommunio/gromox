@@ -965,6 +965,22 @@ static int t_fb_recur()
 		printf("fb_recur: overlapping occurrence missing\n");
 		return EXIT_FAILURE;
 	}
+	/* Touching the window start counts, touching its end does not */
+	v = fb_starts(apr, h8, h8 + 3 * day + 3600, h8 + 4 * day);
+	if (v != std::vector<time_t>{h8 + 3 * day}) {
+		printf("fb_recur: touching occurrences mishandled\n");
+		return EXIT_FAILURE;
+	}
+	v = fb_starts(apr, h8, h8 + 3 * day, h8 + 3 * day);
+	if (v != std::vector<time_t>{h8 + 3 * day}) {
+		printf("fb_recur: zero-length window mishandled\n");
+		return EXIT_FAILURE;
+	}
+	v = fb_starts(apr, h8, h8 + 3 * day, h8 + 3 * day - 1800);
+	if (!v.empty()) {
+		printf("fb_recur: inverted window mishandled\n");
+		return EXIT_FAILURE;
+	}
 
 	/* The 11-06 occurrence moved to 10:00 to 11:00 */
 	auto nov6 = rop_util_unix_to_rtime(nov2 + 4 * day);
@@ -981,6 +997,16 @@ static int t_fb_recur()
 	v = fb_starts(apr, h8, h8 + 4 * day + 9000, h8 + 4 * day + 9900);
 	if (v != std::vector<time_t>{h8 + 4 * day + 7200}) {
 		printf("fb_recur: overlapping exception missing\n");
+		return EXIT_FAILURE;
+	}
+	v = fb_starts(apr, h8, h8 + 4 * day + 10800, h8 + 4 * day + 14400);
+	if (v != std::vector<time_t>{h8 + 4 * day + 7200}) {
+		printf("fb_recur: exception ending at window start missing\n");
+		return EXIT_FAILURE;
+	}
+	v = fb_starts(apr, h8, h8 + 4 * day + 3600, h8 + 4 * day + 7200);
+	if (!v.empty()) {
+		printf("fb_recur: exception starting at window end reported\n");
 		return EXIT_FAILURE;
 	}
 	return EXIT_SUCCESS;

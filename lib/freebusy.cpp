@@ -230,10 +230,10 @@ static bool recurrencepattern_to_rrule(const ical_component *tzcom,
 }
 
 /**
- * Expand the occurrences of a series that overlap or touch
- * [start_time, end_time], like the C1 to C3 conditions of get_freebusy do
- * for single appointments. A negative end_time yields just the next
- * occurrence.
+ * Expand the occurrences of a series that start before end_time and end at
+ * or after start_time, like C1 of get_freebusy. A zero-length window keeps
+ * occurrences starting at start_time. A negative end_time yields just the
+ * next occurrence.
  */
 bool gromox::fb_recur_times(const ical_component *tzcom,
     time_t start_whole, const APPOINTMENT_RECUR_PAT &apr,
@@ -244,11 +244,14 @@ bool gromox::fb_recur_times(const ical_component *tzcom,
 
 	if (!recurrencepattern_to_rrule(tzcom, start_whole, apr, &irrule))
 		return false;
+	auto past_end = [=](time_t t) {
+		return start_time == end_time ? t > end_time : t >= end_time;
+	};
 	do {
 		ical_time itime = irrule.instance_itime;
 		time_t ut{}, utnz{};
 		if (!ical_itime_to_utc(tzcom, itime, &ut) ||
-		    (end_time >= 0 && ut > end_time))
+		    (end_time >= 0 && past_end(ut)))
 			break;
 		if (ut + duration < start_time)
 			continue;
@@ -286,7 +289,7 @@ bool gromox::fb_recur_times(const ical_component *tzcom,
 		auto ut = rop_util_rtime_to_unix(ei.startdatetime);
 		ical_time itime;
 		if (!ical_utc_to_datetime(nullptr, ut, &itime) ||
-		    !ical_itime_to_utc(tzcom, itime, &ut) || ut > end_time)
+		    !ical_itime_to_utc(tzcom, itime, &ut) || past_end(ut))
 			continue;
 		fb_instance event = {ut};
 		ut = rop_util_rtime_to_unix(ei.enddatetime);
@@ -547,41 +550,33 @@ ec_error_t get_freebusy(const char *username, const char *dir, const char *org,
 	bool see_private  = username == nullptr ||
 	                    (detailed && sees_private_items(dir, org, username));
 
-	/* C1: apptstartwhole >= start && apptstartwhole <= end */
-	RESTRICTION_PROPERTY rst_1 = {RELOP_GE, ptag.apptstartwhole, {ptag.apptstartwhole, &start_nttime}};
-	RESTRICTION_PROPERTY rst_2 = {RELOP_LE, ptag.apptstartwhole, {ptag.apptstartwhole, &end_nttime}};
+	/*
+	 * C1: apptstartwhole < end && apptendwhole >= start.
+	 * A zero-length window uses apptstartwhole <= end.
+	 */
+	auto end_relop = end_nttime == start_nttime ? RELOP_LE : RELOP_LT;
+	RESTRICTION_PROPERTY rst_1 = {end_relop, ptag.apptstartwhole, {ptag.apptstartwhole, &end_nttime}};
+	RESTRICTION_PROPERTY rst_2 = {RELOP_GE, ptag.apptendwhole, {ptag.apptendwhole, &start_nttime}};
 	RESTRICTION rst_3[2]       = {{RES_PROPERTY, {&rst_1}}, {RES_PROPERTY, {&rst_2}}};
 	RESTRICTION_AND_OR rst_4   = {std::size(rst_3), rst_3};
 
-	/* C2: apptendwhole >= start && apptendwhole <= end */
-	RESTRICTION_PROPERTY rst_5 = {RELOP_GE, ptag.apptendwhole, {ptag.apptendwhole, &start_nttime}};
-	RESTRICTION_PROPERTY rst_6 = {RELOP_LE, ptag.apptendwhole, {ptag.apptendwhole, &end_nttime}};
-	RESTRICTION rst_7[2]       = {{RES_PROPERTY, {&rst_5}}, {RES_PROPERTY, {&rst_6}}};
-	RESTRICTION_AND_OR rst_8   = {std::size(rst_7), rst_7};
-
-	/* C3: apptstartwhole < start && apptendwhole > end */
-	RESTRICTION_PROPERTY rst_9  = {RELOP_LT, ptag.apptstartwhole, {ptag.apptstartwhole, &start_nttime}};
-	RESTRICTION_PROPERTY rst_10 = {RELOP_GT, ptag.apptendwhole, {ptag.apptendwhole, &end_nttime}};
-	RESTRICTION rst_11[2]       = {{RES_PROPERTY, {&rst_9}}, {RES_PROPERTY, {&rst_10}}};
-	RESTRICTION_AND_OR rst_12   = {std::size(rst_11), rst_11};
-
-	/* C4: have(clipend) && recurring && clipend >= start - slack */
+	/* C2: have(clipend) && recurring && clipend >= start - slack */
 	RESTRICTION_EXIST rst_13    = {ptag.clipend};
 	RESTRICTION_PROPERTY rst_14 = {RELOP_EQ, ptag.recurring, {ptag.recurring, deconst(&byte_value_one)}};
 	RESTRICTION_PROPERTY rst_15 = {RELOP_GE, ptag.clipend, {ptag.clipend, &clip_nttime}};
 	RESTRICTION rst_16[3]       = {{RES_EXIST, {&rst_13}}, {RES_PROPERTY, {&rst_14}}, {RES_PROPERTY, {&rst_15}}};
 	RESTRICTION_AND_OR rst_17   = {std::size(rst_16), rst_16};
 
-	/* C5: !have(clipend) && recurring && apptstartwhole <= end */
+	/* C3: !have(clipend) && recurring && apptstartwhole < end */
 	RESTRICTION_EXIST rst_18    = {ptag.clipend};
 	RESTRICTION rst_19          = {RES_EXIST, {&rst_18}};
 	RESTRICTION_PROPERTY rst_20 = {RELOP_EQ, ptag.recurring, {ptag.recurring, deconst(&byte_value_one)}};
-	RESTRICTION_PROPERTY rst_21 = {RELOP_LE, ptag.apptstartwhole, {ptag.apptstartwhole, &end_nttime}};
+	RESTRICTION_PROPERTY rst_21 = {end_relop, ptag.apptstartwhole, {ptag.apptstartwhole, &end_nttime}};
 	RESTRICTION rst_22[3]       = {{RES_NOT, {&rst_19}}, {RES_PROPERTY, {&rst_20}}, {RES_PROPERTY, {&rst_21}}};
 	RESTRICTION_AND_OR rst_23   = {std::size(rst_22), rst_22};
 
-	/* OR over C1-C5 */
-	RESTRICTION rst_24[5]       = {{RES_AND, {&rst_4}}, {RES_AND, {&rst_8}}, {RES_AND, {&rst_12}}, {RES_AND, {&rst_17}}, {RES_AND, {&rst_23}}};
+	/* OR over C1-C3 */
+	RESTRICTION rst_24[3]       = {{RES_AND, {&rst_4}}, {RES_AND, {&rst_17}}, {RES_AND, {&rst_23}}};
 	RESTRICTION_AND_OR rst_25   = {std::size(rst_24), rst_24};
 	RESTRICTION rst_26          = {RES_OR, {&rst_25}};
 

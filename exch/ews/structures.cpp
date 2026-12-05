@@ -944,7 +944,8 @@ void sCalendarMeetingRequestCommon::loadConflicts(const char *user,
     time_t end)
 {
 	std::vector<freebusy_event> events;
-	if (get_freebusy(user, dir, org, start, end, events) != ecSuccess)
+	/* + 1 to also get the meetings starting at end */
+	if (get_freebusy(user, dir, org, start, end + 1, events) != ecSuccess)
 		return;
 	std::string self;
 	if (goid != nullptr)
