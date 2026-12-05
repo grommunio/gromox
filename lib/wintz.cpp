@@ -106,11 +106,11 @@ static errno_t wintz_load_once()
 		return 0;
 	static constexpr char pak[] = PKGDATADIR "/timezone.pak";
 	auto err = tzd_archive.open(pak);
-	if (err != 0) {
-		if (errno == ENOENT)
-			return 0;
-		mlog(LV_ERR, "Could not read %s: %s", pak, strerror(errno));
-		return errno;
+	if (err == ENOENT) {
+		return 0;
+	} else if (err != 0) {
+		mlog(LV_ERR, "%s: Could not read %s: %s", __func__, pak, strerror(err));
+		return err;
 	}
 	err = wintz_load_namemap(tzd_archive);
 	if (err == 0)
