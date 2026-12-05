@@ -3,6 +3,10 @@
 // This file is part of Gromox.
 /*
  * Use: x86_64-w64-mingw32-g++ -static getzones.cpp && ./a.exe
+ *
+ * Documentation:
+ * <https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/ns-timezoneapi-time_zone_information>
+ * <https://learn.microsoft.com/en-us/windows/win32/api/timezoneapi/ns-timezoneapi-dynamic_time_zone_information>
  */
 #include <windows.h>
 #include <cctype>
@@ -140,8 +144,19 @@ int do_zone(DYNAMIC_TIME_ZONE_INFORMATION &dtz)
 		return -1;
 	}
 	fclose(fp);
-	fprintf(stderr, "%s: %zu bytes\n", name.c_str(), blob.size());
+	fprintf(stderr, "%s (%zu bytes)\n", name.c_str(), blob.size());
 	return 0;
+}
+
+static void print_version()
+{
+	DWORD value = 0, size = sizeof(value);
+	auto ret = RegGetValueW(HKEY_LOCAL_MACHINE,
+	           L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones",
+	           L"TzVersion", RRF_RT_REG_DWORD, nullptr, &value, &size);
+	if (ret != ERROR_SUCCESS)
+		return;
+	fprintf(stderr, "Version %u.%u\n", value >> 16, value & 0xFFFF);
 }
 
 int main()
@@ -151,5 +166,6 @@ int main()
 	     EnumDynamicTimeZoneInformation(idx, &tz) == ERROR_SUCCESS;
 	     ++idx)
 		do_zone(tz);
+	print_version();
 	return 0;
 }
