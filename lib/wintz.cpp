@@ -20,7 +20,7 @@
 using namespace gromox;
 
 static std::once_flag wintz_once;
-static errno_t wintz_load_err;
+static errno_t wintz_load_err{0};
 static gromox::archive tzd_archive;
 static std::unordered_map<std::string, std::string> iana_to_wzone;
 static std::unordered_map<std::string, std::string> wzone_to_tzdef;
