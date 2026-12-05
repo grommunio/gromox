@@ -12,12 +12,14 @@
 #include <cstring>
 #include <ctime>
 #include <list>
+#include <map>
 #include <mutex>
 #include <poll.h>
 #include <pthread.h>
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -40,6 +42,7 @@
 #include <gromox/list_file.hpp>
 #include <gromox/midb.hpp>
 #include <gromox/midb_agent.hpp>
+#include <gromox/mysql_adaptor.hpp>
 #include <gromox/process.hpp>
 #include <gromox/range_set.hpp>
 #include <gromox/svc_common.h>
@@ -72,11 +75,28 @@ struct BACK_CONN_floating {
 	std::list<BACK_CONN> tmplist;
 };
 
+/*
+ * @prefix:  midb_list.txt prefix (static entries only)
+ * @host:    midb host (address or hostname)
+ * @dynamic: entry was created from a users.homeserver lookup
+ */
 struct BACK_SVR {
-	std::string prefix;
-	char ip_addr[40]{};
+	std::string prefix, host;
 	uint16_t port = 0;
+	bool dynamic = false;
 	std::list<BACK_CONN> conn_list;
+};
+
+/*
+ * Result of a homeserver lookup for one mailbox directory.
+ * @svr:    dynamic midb server, or nullptr to use the static midb_list.txt map
+ * @when:   time of the lookup
+ * @reject: the homeserver entry is unusable; refuse requests for this mailbox
+ */
+struct dir_route {
+	BACK_SVR *svr = nullptr;
+	time_t when = 0;
+	bool reject = false;
 };
 
 }
@@ -106,10 +126,33 @@ static std::list<BACK_SVR> g_server_list;
 static std::mutex g_server_lock;
 static int g_file_ratio;
 
+/*
+ * Homeserver lookup (like the exmdb client does it): route each mailbox to
+ * the midb running on the server named in users.homeserver.
+ *
+ * @g_dyn_servers: hostname -> dynamic BACK_SVR (in g_server_list); protected by g_server_lock
+ * @g_dir_routes:  maildir -> lookup result; protected by g_route_lock
+ * @g_local_hosts: homeserver names that mean "this host" (use midb_list.txt)
+ */
+static gromox::atomic_bool g_homeserver_lookup;
+static std::atomic<uint16_t> g_homeserver_port{5555};
+static std::map<std::string, BACK_SVR *> g_dyn_servers;
+static std::unordered_map<std::string, dir_route> g_dir_routes;
+static std::vector<std::string> g_local_hosts;
+static std::mutex g_route_lock;
+static time_t g_last_route_purge;
+/* time after which mysql_adaptor_get_homeserver_for_dir() should be called again */
+static constexpr time_t ROUTE_REFRESH_TIME = 60;
+/* time after which an unused route entry may be removed entirely */
+static constexpr time_t ROUTE_PURGE_TIME = 120;
+
 static constexpr cfg_directive midb_agent_cfg_defaults[] = {
 	{"connection_num", "5", CFG_SIZE, "2", "100"},
 	{"context_average_mem", "1024", CFG_SIZE},
 	{"midb_agent_command_buffer_size", "256K", CFG_SIZE},
+	{"midb_homeserver_lookup", "0", CFG_BOOL},
+	{"midb_homeserver_port", "5555", CFG_SIZE, "1", "65535"},
+	{"midb_homeserver_local", ""},
 	CFG_TABLE_END,
 };
 
@@ -132,7 +175,7 @@ static bool list_file_read_midb(const char *filename) try
 		auto &svr = g_server_list.emplace_back();
 		auto pserver = &svr;
 		svr.prefix = "/";
-		strcpy(pserver->ip_addr, "::1");
+		svr.host = "::1";
 		pserver->port = 5555;
 		for (decltype(g_conn_num) j = 0; j < g_conn_num; ++j)
 			g_lost_list.emplace_back(-1, 0, pserver);
@@ -142,7 +185,7 @@ static bool list_file_read_midb(const char *filename) try
 		auto &svr = g_server_list.emplace_back();
 		auto pserver = &svr;
 		svr.prefix = pitem[i].prefix;
-		gx_strlcpy(pserver->ip_addr, pitem[i].ip_addr, std::size(pserver->ip_addr));
+		svr.host = pitem[i].ip_addr;
 		pserver->port = pitem[i].port;
 		for (decltype(g_conn_num) j = 0; j < g_conn_num; ++j)
 			g_lost_list.emplace_back(BACK_CONN{-1, 0, pserver});
@@ -166,6 +209,31 @@ static bool midb_agent_reload(std::shared_ptr<config_file> &&cfg)
 	if (g_file_ratio == 0)
 		fprintf(stderr, "[midb_agent]: memory pool is switched off through config\n");
 	g_midb_command_buffer_size = cfg->get_ll("midb_agent_command_buffer_size");
+
+	std::vector<std::string> local_hosts;
+	auto lh = cfg->get_value("midb_homeserver_local");
+	if (lh != nullptr && *lh != '\0') {
+		local_hosts = gx_split(lh, ' ');
+		std::erase(local_hosts, "");
+	} else {
+		char hn[256]{};
+		if (gethostname(hn, std::size(hn) - 1) == 0 && *hn != '\0')
+			local_hosts.emplace_back(hn);
+	}
+	for (auto &h : local_hosts)
+		HX_strlower(h.data());
+	bool lookup = cfg->get_ll("midb_homeserver_lookup");
+	g_homeserver_port = cfg->get_ll("midb_homeserver_port");
+	{
+		std::lock_guard hold(g_route_lock);
+		g_local_hosts = std::move(local_hosts);
+		/* local hostnames or the port may have changed: look up again */
+		g_dir_routes.clear();
+	}
+	if (lookup && !g_homeserver_lookup)
+		mlog(LV_NOTICE, "midb_agent: homeserver lookup enabled (midb port %u)",
+		     static_cast<unsigned int>(g_homeserver_port));
+	g_homeserver_lookup = lookup;
 	return true;
 }
 
@@ -208,6 +276,11 @@ bool SVC_midb_agent(enum plugin_op reason, const struct dlfuncs &ppdata)
 			}
 		}
 		g_lost_list.clear();
+		{
+			std::lock_guard hold(g_route_lock);
+			g_dir_routes.clear();
+		}
+		g_dyn_servers.clear();
 		for (auto &srv : g_server_list) {
 			for (auto &c : srv.conn_list) {
 				auto pback = &c;
@@ -266,7 +339,7 @@ static void *midbag_scanwork(void *param)
 
 		while (temp_list.size() > 0) {
 			auto pback = &temp_list.front();
-			pback->sockd = connect_midb(pback->psvr->ip_addr,
+			pback->sockd = connect_midb(pback->psvr->host.c_str(),
 							pback->psvr->port);
 			if (-1 != pback->sockd) {
 				pback->last_time = time(nullptr);
@@ -282,13 +355,147 @@ static void *midbag_scanwork(void *param)
 	return NULL;
 }
 
+/**
+ * servers.hostname is used as a connect target and written to the log: accept
+ * only a DNS name or an IP address literal (letters, digits, '.', '-', '_',
+ * ':'), at most 253 characters.
+ */
+static bool valid_homeserver_name(const std::string &host)
+{
+	if (host.size() > 253)
+		return false;
+	return std::all_of(host.cbegin(), host.cend(), [](unsigned char c) {
+		return HX_isalnum(c) || c == '.' || c == '-' || c == '_' || c == ':';
+	});
+}
+
+static bool is_local_host(const std::string &host)
+{
+	if (host.empty())
+		/* homeserver 0 / no server entry: served locally */
+		return true;
+	auto lc = host;
+	HX_strlower(lc.data());
+	return std::find(g_local_hosts.cbegin(), g_local_hosts.cend(), lc) != g_local_hosts.cend();
+}
+
+/**
+ * Find (or create) the dynamic midb server entry for a homeserver.
+ * Caller must hold g_server_lock.
+ */
+static BACK_SVR *get_dynamic_server(const std::string &host)
+{
+	auto it = g_dyn_servers.find(host);
+	if (it != g_dyn_servers.end())
+		return it->second;
+	auto &svr = g_server_list.emplace_back();
+	svr.host = host;
+	svr.port = g_homeserver_port;
+	svr.dynamic = true;
+	for (decltype(g_conn_num) j = 0; j < g_conn_num; ++j)
+		g_lost_list.emplace_back(BACK_CONN{-1, 0, &svr});
+	g_dyn_servers.emplace(host, &svr);
+	mlog(LV_NOTICE, "midb_agent: added midb target [%s]:%hu (homeserver lookup)",
+	     host.c_str(), svr.port);
+	return &svr;
+}
+
+/**
+ * Look up the homeserver of a mailbox directory in the user database
+ * (users.homeserver / domains.homeserver -> servers.hostname), like the exmdb
+ * client does. Results are cached for ROUTE_REFRESH_TIME seconds.
+ *
+ * Returns the midb server to use, or nullptr if the static midb_list.txt map
+ * applies (lookup disabled, mailbox is served locally, or not found).
+ * Sets @reject if the mailbox must not be served at all (unusable homeserver
+ * name in the database).
+ */
+static BACK_SVR *locate_server(const char *dir, bool &reject) try
+{
+	reject = false;
+	auto now = time(nullptr);
+	{
+		std::lock_guard hold(g_route_lock);
+		auto it = g_dir_routes.find(dir);
+		if (it != g_dir_routes.end() && now - it->second.when < ROUTE_REFRESH_TIME) {
+			reject = it->second.reject;
+			return it->second.svr;
+		}
+	}
+
+	bool is_pvt = false;
+	std::string host;
+	auto err = mysql_adaptor_get_homeserver_for_dir(dir, &is_pvt, host);
+	if (err == ENOENT) {
+		host.clear(); /* not a known mailbox: static map */
+	} else if (err != 0) {
+		/* Do not cache transient errors; use a previous result if there is one. */
+		mlog(LV_ERR, "midb_agent: homeserver lookup for %s: %s", dir, strerror(err));
+		std::lock_guard hold(g_route_lock);
+		auto it = g_dir_routes.find(dir);
+		if (it == g_dir_routes.end())
+			return nullptr;
+		reject = it->second.reject;
+		return it->second.svr;
+	}
+
+	BACK_SVR *svr = nullptr;
+	bool local = false;
+	if (!valid_homeserver_name(host)) {
+		/*
+		 * Do not connect anywhere, and do not fall back to the local
+		 * midb. Cached like a normal result, so this is logged (and
+		 * looked up) only once per ROUTE_REFRESH_TIME.
+		 */
+		mlog(LV_ERR, "midb_agent: homeserver lookup for %s: unusable servers.hostname "
+		     "(%zu bytes); refusing requests for this mailbox", dir, host.size());
+		reject = true;
+	} else {
+		std::lock_guard hold(g_route_lock);
+		local = is_local_host(host);
+	}
+	if (!reject && !local) {
+		std::lock_guard hold(g_server_lock);
+		svr = get_dynamic_server(host);
+	}
+
+	std::lock_guard hold(g_route_lock);
+	if (now - g_last_route_purge >= ROUTE_PURGE_TIME) {
+		g_last_route_purge = now;
+		std::erase_if(g_dir_routes, [&](const auto &e) {
+			return now - e.second.when >= ROUTE_PURGE_TIME;
+		});
+	}
+	g_dir_routes.insert_or_assign(dir, dir_route{svr, now, reject});
+	return svr;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "E-1657: ENOMEM");
+	reject = true;
+	return nullptr;
+}
+
 static BACK_CONN_floating get_connection(const char *prefix)
 {
 	BACK_CONN_floating fc;
-	auto i = std::find_if(g_server_list.begin(), g_server_list.end(),
-	         [&](const BACK_SVR &s) { return strncmp(prefix, s.prefix.c_str(), s.prefix.size()) == 0; });
-	if (i == g_server_list.end())
-		return fc;
+	BACK_SVR *svr = nullptr;
+	if (g_homeserver_lookup) {
+		bool reject = false;
+		svr = locate_server(prefix, reject);
+		if (reject)
+			return fc;
+	}
+	if (svr == nullptr) {
+		std::unique_lock sv_hold(g_server_lock);
+		auto it = std::find_if(g_server_list.begin(), g_server_list.end(),
+		          [&](const BACK_SVR &s) {
+				return !s.dynamic &&
+				       strncmp(prefix, s.prefix.c_str(), s.prefix.size()) == 0;
+			});
+		if (it == g_server_list.end())
+			return fc;
+		svr = &*it;
+	}
+	auto i = svr;
 
 	{
 	std::unique_lock sv_hold(g_server_lock);

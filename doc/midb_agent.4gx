@@ -26,6 +26,39 @@ returns an error to e.g. IMAP/POP. The default of 256K is good for a result set
 of around 24000 to 32000 messages.
 .br
 Default: \fI256K\fP
+.TP
+\fBmidb_homeserver_lookup\fP
+When enabled, the midb server for a mailbox is determined from the user
+database, like the exmdb client does it: the home directory is looked up in
+\fBusers.maildir\fP (or \fBdomains.homedir\fP), and the hostname of the
+associated \fBhomeserver\fP (\fBservers.hostname\fP) is used as the midb
+target, on port \fBmidb_homeserver_port\fP. Mailboxes without a homeserver
+(homeserver 0), on an unknown server entry, on a server listed in
+\fBmidb_homeserver_local\fP, or not found in the database, use the static map
+from midb_list.txt (see below). Lookups are cached for 60 seconds.
+A homeserver name must be a DNS name or IP address literal (letters, digits,
+".", "-", "_", ":", at most 253 characters); requests for mailboxes on a
+server with any other name are refused and logged.
+.br
+The midb instances on the other servers must listen on a reachable address
+(midb(8gx) \fBmidb_listen\fP) and permit this host (\fBmidb_hosts_allow\fP
+or midb_acl.txt).
+.br
+Default: \fIno\fP
+.TP
+\fBmidb_homeserver_port\fP
+Port number of midb on the homeservers (used with
+\fBmidb_homeserver_lookup\fP).
+.br
+Default: \fI5555\fP
+.TP
+\fBmidb_homeserver_local\fP
+Space-separated list of homeserver names (as in \fBservers.hostname\fP) that
+refer to this host. Mailboxes on these servers use the static map from
+midb_list.txt (normally the local midb) instead of a network connection to
+their hostname. Comparison is case-insensitive.
+.br
+Default: \fIthe system hostname, as returned by gethostname(2)\fP
 .SH Multiserver map
 The SQL column \fBusers.homedir\fP specifies a home directory location in an
 abstract namespace. This abstract namespace is shared between all Gromox

@@ -26,6 +26,10 @@ Fixes:
 Behavior changes:
 
 * istore: Standalone mode is now the default (gromox.cfg:istore_standalone=3).
+* midb_agent: New config directive ``midb_homeserver_lookup``. When enabling
+  this, gromox.cfg:midb_listen and midb.cfg:midb_hosts_allow typically also
+  need to be set to include e.g. ``2001:db8::1`` to allow loopback even through
+  global addresses.
 * exm2mt: a message that cannot be read no longer ends the export. It is
   skipped, and the exit status is non-zero at the end.
 * exm2mt: with -r, the contents of search folders are no longer exported,
