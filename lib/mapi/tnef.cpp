@@ -952,17 +952,15 @@ static BOOL tnef_set_attribute_address(TPROPVAL_ARRAY *pproplist,
 	       pproplist->set(proptag3, ptr) == ecSuccess ? TRUE : false;
 }
 
-static void tnef_convert_from_propname(const PROPERTY_NAME *ppropname,
-    char *tag_string, size_t tag_size)
+static void propname_to_packed(const PROPERTY_NAME &name, std::string &dst)
 {
-	char tmp_guid[GUIDSTR_SIZE];
-	
-	ppropname->guid.to_str(tmp_guid, std::size(tmp_guid));
-	if (ppropname->kind == MNID_ID)
-		snprintf(tag_string, tag_size, "%s:lid:%u", tmp_guid, ppropname->lid);
+	char guid[GUIDSTR_SIZE];
+	name.guid.to_str(guid, std::size(guid));
+	if (name.kind == MNID_ID)
+		dst = guid + ":lid:"s + std::to_string(name.lid);
 	else
-		snprintf(tag_string, tag_size, "%s:name:%s", tmp_guid, ppropname->pname);
-	HX_strlower(tag_string);
+		dst = guid + ":name:"s + name.pname;
+	HX_strlower(dst.data());
 }
 
 static BOOL tnef_convert_to_propname(const std::string &input_tag,
@@ -1111,12 +1109,13 @@ static void tnef_message_to_unicode(cpid_t cpid, MESSAGE_CONTENT *pmsg)
 			tnef_tpropval_array_to_unicode(charset, &at.proplist);
 }
 
-static bool rec_namedprop(propmap_t &map, uint16_t &last_propid, TNEF_PROPVAL *tnef_pv)
+static bool rec_namedprop(propmap_t &map, uint16_t &last_propid,
+    TNEF_PROPVAL *tnef_pv) try
 {
 	if (tnef_pv->ppropname == nullptr)
 		return true;
-	char ts[NP_STRBUF_SIZE];
-	tnef_convert_from_propname(tnef_pv->ppropname, ts, std::size(ts));
+	std::string ts;
+	propname_to_packed(*tnef_pv->ppropname, ts);
 	auto iter = map.find(ts);
 	if (iter != map.end()) {
 		tnef_pv->propid = iter->second;
@@ -1125,14 +1124,12 @@ static bool rec_namedprop(propmap_t &map, uint16_t &last_propid, TNEF_PROPVAL *t
 		mlog(LV_WARN, "W-1544: TNEF namedpropmap full");
 		return false;
 	}
-	try {
-		map.emplace(ts, last_propid);
-	} catch (const std::bad_alloc &) {
-		mlog(LV_WARN, "W-1545: ENOMEM");
-		return false;
-	}
+	map.emplace(std::move(ts), last_propid);
 	tnef_pv->propid = last_propid++;
 	return true;
+} catch (const std::bad_alloc &) {
+	mlog(LV_WARN, "W-1545: ENOMEM");
+	return false;
 }
 
 enum { X_ERROR = -1, X_RUNOFF, X_CONTINUE, };
