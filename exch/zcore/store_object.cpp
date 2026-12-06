@@ -46,28 +46,28 @@ static inline const char *account_to_domain(const char *u)
 	return at != nullptr ? at + 1 : u;
 }
 
-static bool propname_to_packed(const PROPERTY_NAME &n, char *dst, size_t z)
+static bool propname_to_packed(const PROPERTY_NAME &n, std::string &dst)
 {
 	char guid[GUIDSTR_SIZE];
 	n.guid.to_str(guid, std::size(guid));
 	if (n.kind == MNID_ID)
-		snprintf(dst, z, "%s:lid:%u", guid, n.lid);
+		dst = guid + ":lid:"s + std::to_string(n.lid);
 	else if (n.kind == MNID_STRING)
-		snprintf(dst, z, "%s:name:%s", guid, n.pname);
+		dst = guid + ":name:"s + n.pname;
 	else
 		return false;
-	HX_strlower(dst);
+	HX_strlower(dst.data());
 	return true;
 }
 
 static ec_error_t store_object_cache_propname(store_object *pstore,
     propid_t propid, const PROPERTY_NAME *ppropname) try
 {
-	char s[NP_STRBUF_SIZE];
-	if (!propname_to_packed(*ppropname, s, std::size(s)))
+	std::string s;
+	if (!propname_to_packed(*ppropname, s))
 		return ecError;
 	pstore->propid_hash.emplace(propid, *ppropname);
-	pstore->propname_hash.emplace(s, propid);
+	pstore->propname_hash.emplace(std::move(s), propid);
 	return ecSuccess;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
@@ -231,8 +231,8 @@ ec_error_t store_object::get_named_propids(BOOL b_create,
 			pindex_map[i] = i;
 			continue;
 		}
-		char ps[NP_STRBUF_SIZE];
-		if (!propname_to_packed(ppropnames->ppropname[i], ps, std::size(ps))) {
+		std::string ps;
+		if (!propname_to_packed(ppropnames->ppropname[i], ps)) {
 			propids[i] = 0;
 			pindex_map[i] = i;
 			continue;
