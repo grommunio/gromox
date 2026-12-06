@@ -1153,7 +1153,7 @@ bool rtf_reader::astk_find_popx(int attr)
 				pattrstack->tos - i);
 			memmove(pattrstack->attr_params + i,
 				pattrstack->attr_params + i + 1,
-				sizeof(char*)*(pattrstack->tos - i));
+				sizeof(*pattrstack->attr_params) * (pattrstack->tos - i));
 			pattrstack->tos --;
 			break;
 		}

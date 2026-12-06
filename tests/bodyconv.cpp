@@ -66,6 +66,11 @@ static int rp_test(const std::string &complete, const char *expout)
 static int t_rtf_reader()
 {
 	std::string uncomp;
+	std::string attrs = "{\\rtf1\\b";
+	for (size_t i = 0; i < 6000; ++i)
+		attrs += "\\i";
+	attrs += "\\b0 X}";
+	rp_assert(attrs, "X");
 
 	rp_assert(lortf_head + "\\dbch\\'89\\'bd" + lortf_foot, "何");
 	rp_assert(lortf_head + "\\ansicpg932\\dbch \x89\xbd" + lortf_foot, "何");
