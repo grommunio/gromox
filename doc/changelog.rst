@@ -20,6 +20,8 @@ Fixes:
   on import, and a prefix with non-ASCII characters is no longer cut at the
   wrong place.
 * mbop: `emptyfld -R` without `-t` did not clear messages, which is now fixed.
+* oxdisco: GetUserSettings now answers GroupingInformation, which the
+  innovaphone Calendar app requires.
 
 Behavior changes:
 
