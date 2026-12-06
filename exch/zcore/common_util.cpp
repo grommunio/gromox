@@ -314,8 +314,10 @@ BOOL common_util_essdn_to_ids(const char *pessdn,
 	if (strncasecmp(pessdn, tmp_essdn, tmp_len) != 0 ||
 	    pessdn[tmp_len+16] != '-')
 		return FALSE;
-	*pdomain_id = eight_LE_hexchars_to_int(&pessdn[tmp_len]);
-	*puser_id   = eight_LE_hexchars_to_int(&pessdn[tmp_len+8]);
+	if (pdomain_id != nullptr)
+		*pdomain_id = eight_LE_hexchars_to_int(&pessdn[tmp_len]);
+	if (puser_id != nullptr)
+		*puser_id = eight_LE_hexchars_to_int(&pessdn[tmp_len+8]);
 	return TRUE;	
 }
 

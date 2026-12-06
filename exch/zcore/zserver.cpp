@@ -721,7 +721,7 @@ ec_error_t zs_getsendpermissions(GUID hsession, BINARY entryid,
 	if (pinfo == nullptr)
 		return ecError;
 	int user_id = 0;
-	if (!common_util_essdn_to_uid(store_entryid.pmailbox_dn, &user_id))
+	if (!common_util_essdn_to_ids(store_entryid.pmailbox_dn, nullptr, &user_id))
 		return ecNotFound;
 
 	std::string username;
