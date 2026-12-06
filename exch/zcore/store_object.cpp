@@ -1060,7 +1060,7 @@ static ec_error_t store_object_get_folder_permissions(store_object *pstore,
 					sizeof(PERMISSION_ROW)*pperm_set->count);
 			pperm_set->prows = pperm_row;
 		}
-		auto mbid = permission_set.pparray[i]->get<uint32_t>(PR_MEMBER_ID);
+		auto mbid = permission_set.pparray[i]->get<const int64_t>(PR_MEMBER_ID);
 		auto pentryid = permission_set.pparray[i]->get<BINARY>(PR_ENTRYID);
 		size_t j;
 		for (j = 0; j < pperm_set->count; j++)
@@ -1076,8 +1076,7 @@ static ec_error_t store_object_get_folder_permissions(store_object *pstore,
 		auto &cur = pperm_set->prows[pperm_set->count];
 		cur.flags = RIGHT_NORMAL;
 		cur.member_rights = *v;
-		v = permission_set.pparray[i]->get<uint32_t>(PR_MEMBER_ID);
-		cur.member_id = v != nullptr ? *v : 0xdeadbeefU;
+		cur.member_id = mbid != nullptr ? static_cast<uint32_t>(*mbid) : 0xdeadbeefU;
 		cur.entryid = pentryid != nullptr ? *pentryid : BINARY{};
 		++pperm_set->count;
 	}
