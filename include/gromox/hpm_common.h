@@ -38,7 +38,7 @@ struct http_request {
 	void clear() { *this = {}; }
 
 	char method[14]{};
-	bool b_chunked = false, b_end = false;
+	bool b_chunked = false, b_end = false, b_discard = false;
 	enum http_method imethod = http_method::none;
 	char version[8]{};
 	uint64_t content_len = 0, chunk_offset = 0, chunk_size = 0, posted_size = 0;
