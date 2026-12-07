@@ -2566,8 +2566,7 @@ BOOL exmdb_server::set_instance_properties(const char *dir,
 	return set_xns_props_atx(ins, props, prob);
 }
 
-static bool rip_message(MESSAGE_CONTENT *pmsgctnt,
-    proptag_cspan pproptags, PROBLEM_ARRAY *pproblems)
+static bool rip_message(message_content *pmsgctnt, proptag_cspan pproptags)
 {
 	for (const auto tag : pproptags) {
 		switch (tag) {
@@ -2620,8 +2619,7 @@ static bool rip_message(MESSAGE_CONTENT *pmsgctnt,
 	return TRUE;
 }
 
-static bool rip_attachment(ATTACHMENT_CONTENT *pattachment,
-    proptag_cspan pproptags, PROBLEM_ARRAY *pproblems)
+static bool rip_attachment(attachment_content *pattachment, proptag_cspan pproptags)
 {
 	for (const auto tag : pproptags) {
 		switch (tag) {
@@ -2665,8 +2663,8 @@ BOOL exmdb_server::remove_instance_properties(const char *dir,
 		return FALSE;
 	pproblems->count = 0;
 	auto ret = pinstance->type == instance_type::message ?
-	           rip_message(static_cast<MESSAGE_CONTENT *>(pinstance->pcontent), pproptags, pproblems) :
-	           rip_attachment(static_cast<ATTACHMENT_CONTENT *>(pinstance->pcontent), pproptags, pproblems);
+	           rip_message(static_cast<MESSAGE_CONTENT *>(pinstance->pcontent), pproptags) :
+	           rip_attachment(static_cast<ATTACHMENT_CONTENT *>(pinstance->pcontent), pproptags);
 	return ret ? TRUE : false;
 }
 
