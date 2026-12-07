@@ -1303,7 +1303,10 @@ static pack_result ext_buffer_pull_property_problem(EXT_PULL *pext, PROPERTY_PRO
 {
 	TRY(pext->g_uint16(&r->index));
 	TRY(pext->g_uint32(&r->proptag));
-	return pext->g_uint32(&r->err);
+	uint32_t v = 0;
+	TRY(pext->g_uint32(&v));
+	r->err = static_cast<ec_error_t>(v);
+	return pack_result::ok;
 }
 
 pack_result EXT_PULL::g_problem_a(PROBLEM_ARRAY *r) try

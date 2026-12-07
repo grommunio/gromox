@@ -213,7 +213,7 @@ struct GX_EXPORT PROPROW_SET {
 struct GX_EXPORT PROPERTY_PROBLEM {
 	uint16_t index = 0;
 	gromox::proptag_t proptag{};
-	uint32_t err = 0;
+	ec_error_t err{};
 
 	inline auto operator<=>(const PROPERTY_PROBLEM &o) const { return index <=> o.index; }
 };
