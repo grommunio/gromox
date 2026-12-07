@@ -722,8 +722,9 @@ occurrenceDatesInRange(const APPOINTMENT_RECUR_PAT &apr, const TZDEF *tz,
 			occ_start = toUtc(date + apr.starttimeoffset);
 			occ_end   = toUtc(date + apr.endtimeoffset);
 		}
-		/* Overlap, matching the semantics of tCalendarView::datefilter */
-		if (occ_end >= start && occ_start <= end)
+		/* Overlap, same rule as tCalendarView::restriction */
+		if (occ_end >= start &&
+		    (occ_start < end || (start == end && occ_start == end)))
 			out.emplace_back(date);
 		return false;
 	});
@@ -3201,11 +3202,14 @@ sItem EWSContext::loadOccurrence(const std::string& dir, uint64_t fid, uint64_t 
 /**
  * @brief      Expand a recurring master into its occurrences within a window
  *
- * Produces one item per visible occurrence overlapping [start, end], each
+ * Produces one item per visible occurrence overlapping [start, end), each
  * carrying its own occurrence ItemId (resolvable via GetItem) and the
  * occurrence's own Start/End. Deleted occurrences are omitted and modified
  * ones are returned as Exception rather than Occurrence. Both are decided by
  * materializeOccurrence().
+ *
+ * Occurrences ending at start count as overlapping. A zero-length window
+ * also includes occurrences starting at end.
  *
  * @param      dir    Store directory
  * @param      fid    Folder ID

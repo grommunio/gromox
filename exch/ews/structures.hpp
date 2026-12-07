@@ -2385,7 +2385,7 @@ struct tCalendarView final : public tBasePagingType {
 
 	RESTRICTION* restriction(const sGetNameId&) const override;
 
-	static RESTRICTION* datefilter(const sTimePoint&, bool, const sGetNameId&);
+	static RESTRICTION* datefilter(const sTimePoint&, enum relop, const sGetNameId&);
 
 	private:
 	RESTRICTION* recurfilter(const sGetNameId&) const;
