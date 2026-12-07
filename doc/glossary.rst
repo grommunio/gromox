@@ -166,8 +166,15 @@ ESSDN
 	Distinguished Name that is not tied to any real LDAP tree(s). The ESSDN
 	text representation is root-first and uses slash as a hierarchy
 	separator (``/DC=com/DC=example/CN=Users``), whereas MSAD/OpenLDAP DNs
-	are root-last using comma (``CN=Users,DC=example,DC=com``). Different
-	ESSDN have been identified, see below.
+	are root-last using comma (``CN=Users,DC=example,DC=com``). The format
+	is specified in MS-OXOABK v19 §2.2.1.1, with a DN length limit of 256
+	chars, an RDN length limit of 64 chars, and at most 16 RDNs in the
+	string. MSAD reportedly has a `255-char limit for DNs
+	<https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/plan/active-directory-domain-services-maximum-limits>`_.
+	Upon new user creation, Exchange assigns a `legacyExchangeDN` LDAP
+	attribute in MSAD that is cut to 128 chars, therefore PR_EMAIL_ADDRESS
+	values won't be longer than that in practice. Different ESSDN have been
+	identified, see below.
 
 ESSDN.User (Addressbook entry) in Exchange
 	Typical form:

@@ -1458,8 +1458,7 @@ BINARY *cu_to_store_entryid(const store_object &store)
 	if (pbin == nullptr)
 		return NULL;
 	/*
-	 * The anecdotal DN length limit in MSAD & OpenLDAP is 255. MS-OXOAB
-	 * v15 §2.7 says ESSDNs are limited to 256.
+	 * DN length limits are explained in glossary.rst.
 	 *
 	 * 60 bytes leading part (MS-OXCDATA v19 §2.2.4.3), 254 bytes
 	 * servername/FQDN (always ASCII AFAICT), \0, 256 bytes ESSDN (always
