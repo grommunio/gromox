@@ -76,15 +76,11 @@ enum {
 	UDOM_SIZE = 255,
 	UADDR_SIZE = 320,
 
-	/*
-	 * The name of a namedprop can be at most 254 UTF-16 chars as per
-	 * OXCPRPT v17 §4.1.1. Since Gromox operates in UTF-8, that's a few
-	 * more octets. (TNEF uses a 32-bit field to encode the length, but
-	 * that does not really change the limits imposed elsewhere.)
-	 */
 	GUIDSTR_SIZE = 37,
-	NP_NAMEBUF_SIZE = 763,
-	NP_STRBUF_SIZE = 36 + 11 + NP_NAMEBUF_SIZE, /* "GUID=<>,NAME=<>" */
+	/*
+	 * The MNID_STRING name of a namedprop can be at most 254 UTF-16
+	 * characters/codepoints as per OXCPRPT v17 §4.1.1.
+	 */
 };
 
 /*

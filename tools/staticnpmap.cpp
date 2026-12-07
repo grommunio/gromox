@@ -33,13 +33,14 @@ namedprop_bimap::emplace_2(gromox::propid_t desired_propid,
 	 * Purpose of the rmap is to detect previously-added names.
 	 * A text representation is used so we don't have to hash<PROPERTY_XNAME>.
 	 */
-	char guid[GUIDSTR_SIZE], txt[NP_STRBUF_SIZE];
+	char guid[GUIDSTR_SIZE];
+	std::string txt;
 	name.guid.to_str(guid, std::size(guid));
 	if (name.kind == MNID_ID)
-		snprintf(txt, std::size(txt), "GUID=%s,LID=%u", guid, name.lid);
+		txt = std::string("GUID=") + guid + ",LID=" + std::to_string(name.lid);
 	else
-		snprintf(txt, std::size(txt), "GUID=%s,NAME=%s", guid, name.name.c_str());
-	auto [iter, newly_added] = rev.emplace(txt, desired_propid);
+		txt = std::string("GUID=") + guid + ",NAME=" + name.name;
+	auto [iter, newly_added] = rev.emplace(std::move(txt), desired_propid);
 	if (!newly_added)
 		return {iter->second, false};
 	fwd.emplace(PROP_TAG(PT_UNSPECIFIED, desired_propid), std::move(name));
