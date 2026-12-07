@@ -782,7 +782,7 @@ static bool folder_empty_folder(db_conn &db, cpid_t cpid,
 					snprintf(sql_string, std::size(sql_string), "UPDATE messages SET "
 						"is_deleted=1 WHERE message_id=%llu",
 						LLU{message_id});
-					timeindex_delete(db.psqlite, folder_id, message_id);
+					timeindex_delete(db, folder_id, message_id);
 				}
 				if (db.exec(sql_string) != SQLITE_OK)
 					return FALSE;
@@ -807,7 +807,7 @@ static bool folder_empty_folder(db_conn &db, cpid_t cpid,
 				         LLU{folder_id}, s_normal, s_fai);
 				/* only normal messages are indexed */
 				if (b_normal)
-					timeindex_delete(db.psqlite, folder_id, 0);
+					timeindex_delete(db, folder_id, 0);
 			}
 			if (db.exec(sql_string) != SQLITE_OK)
 				return FALSE;
@@ -865,7 +865,7 @@ static bool folder_empty_folder(db_conn &db, cpid_t cpid,
 			snprintf(sql_string, std::size(sql_string), "UPDATE folders SET "
 				"is_deleted=1 WHERE folder_id=%llu",
 				LLU{fid_val});
-			timeindex_delete(db.psqlite, fid_val, 0);
+			timeindex_delete(db, fid_val, 0);
 		}
 		if (db.exec(sql_string) != SQLITE_OK)
 			return FALSE;
@@ -1007,7 +1007,7 @@ BOOL exmdb_server::delete_folder(const char *dir, cpid_t cpid,
 		snprintf(sql_string, std::size(sql_string), "UPDATE folders SET"
 			" is_deleted=1 WHERE folder_id=%llu",
 			LLU{fid_val});
-		timeindex_delete(pdb->psqlite, fid_val, 0);
+		timeindex_delete(*pdb, fid_val, 0);
 	}
 	if (pdb->exec(sql_string) != SQLITE_OK)
 		return FALSE;

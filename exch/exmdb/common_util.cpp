@@ -4802,31 +4802,23 @@ bool timeindex_covers(proptag_t tag)
 	       tag == PR_CLIENT_SUBMIT_TIME;
 }
 
-/* Stores below schema EV-22 do not have the table at all. */
-bool timeindex_present(sqlite3 *db)
-{
-	auto stm = gx_sql_prep(db, "SELECT 1 FROM sqlite_master WHERE "
-	           "type='table' AND name='msgtime_index'");
-	return stm != nullptr && stm.step() == SQLITE_ROW;
-}
-
-bool timeindex_delete(sqlite3 *db, uint64_t fid, uint64_t mid)
+bool timeindex_delete(const db_conn &db, uint64_t fid, uint64_t mid)
 {
 	if (fid == 0)
 		return true;
-	if (!timeindex_present(db))
+	if (!db.timeindex_present())
 		return true;
 	const auto &q = mid == 0 ?
 		fmt::format("DELETE FROM msgtime_index WHERE folder_id={}", fid) :
 		fmt::format("DELETE FROM msgtime_index WHERE folder_id={} AND message_id={}", fid, mid);
-	return gx_sql_exec(db, q) == SQLITE_OK;
+	return db.exec(q) == SQLITE_OK;
 }
 
-bool timeindex_insert(sqlite3 *db, uint64_t fid, uint64_t mid)
+bool timeindex_insert(const db_conn &db, uint64_t fid, uint64_t mid)
 {
 	if (fid == 0)
 		return true; /* embedded message */
-	if (!timeindex_present(db))
+	if (!db.timeindex_present())
 		return true; /* store predates the index */
 	auto q = fmt::format(
 		"INSERT INTO msgtime_index "
@@ -4840,10 +4832,10 @@ bool timeindex_insert(sqlite3 *db, uint64_t fid, uint64_t mid)
 		static_cast<uint32_t>(PR_LAST_MODIFICATION_TIME),
 		static_cast<uint32_t>(PR_MESSAGE_DELIVERY_TIME),
 		static_cast<uint32_t>(PR_CLIENT_SUBMIT_TIME), fid, mid);
-	return gx_sql_exec(db, q) == SQLITE_OK;
+	return db.exec(q) == SQLITE_OK;
 }
 
-bool timeindex_refresh(sqlite3 *db, uint64_t fid, uint64_t mid)
+bool timeindex_refresh(const db_conn &db, uint64_t fid, uint64_t mid)
 {
 	if (!timeindex_delete(db, fid, mid))
 		/* ignore */;
@@ -5068,7 +5060,7 @@ bool cu_copy_message(const db_conn &db, uint64_t message_id, uint64_t folder_id,
 	    &propvals, &tmp_problems))
 		return false;
 	/* Only now are the copy's timestamps final. */
-	return timeindex_insert(psqlite, folder_id, *pdst_mid);
+	return timeindex_insert(db, folder_id, *pdst_mid);
 }
 
 bool common_util_get_named_propids(sqlite3 *psqlite, bool b_create,
