@@ -1536,6 +1536,12 @@ BOOL exmdb_server::flush_instance(const char *dir, uint32_t instance_id,
 		*pe_result = ecSuccess;
 		return TRUE;
 	}
+	if (pinstance->b_new && !ict->proplist.has(PR_MESSAGE_DELIVERY_TIME)) {
+		auto now = rop_util_current_nttime();
+		auto err = ict->proplist.set(PR_MESSAGE_DELIVERY_TIME, &now);
+		if (err != ecSuccess)
+			return FALSE;
+	}
 	auto pmsgctnt = ict->dup();
 	if (pmsgctnt == nullptr)
 		return FALSE;	

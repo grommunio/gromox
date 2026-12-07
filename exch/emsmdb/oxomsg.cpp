@@ -111,6 +111,7 @@ static ec_error_t oxomsg_rectify_message(message_object *pmessage,
 	TAGGED_PROPVAL pv[] = {
 		{PR_READ, &tmp_byte},
 		{PR_CLIENT_SUBMIT_TIME, &nt_time},
+		{PR_MESSAGE_DELIVERY_TIME, &nt_time},
 		{PR_CONTENT_FILTER_SCL, &tmp_level},
 		{PR_MESSAGE_LOCALE_ID, &pinfo->lcid_string},
 		{PR_SENDER_SMTP_ADDRESS, deconst(send_as ? representing_username : account)},
