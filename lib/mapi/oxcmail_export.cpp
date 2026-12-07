@@ -19,12 +19,10 @@
 #include <vmime/headerFieldFactory.hpp>
 #include <vmime/mailboxList.hpp>
 #include <vmime/messageIdSequence.hpp>
-#include <vmime/relay.hpp>
 #include <vmime/stringContentHandler.hpp>
 #include <vmime/text.hpp>
 #include <gromox/ext_buffer.hpp>
 #include <gromox/ical.hpp>
-#include <gromox/mail_func.hpp>
 #include <gromox/mapierr.hpp>
 #include <gromox/oxcmail.hpp>
 #include <gromox/rop_util.hpp>
@@ -493,36 +491,6 @@ class passthrough_value final : public vmime::text {
 	}
 };
 
-/* Received value that is emitted as stored, folds included */
-class verbatim_relay final : public vmime::relay {
-	public:
-	explicit verbatim_relay(std::string &&v) : m_raw(std::move(v)) {}
-	vmime::shared_ptr<vmime::component> clone() const override
-	{
-		return vmime::make_shared<verbatim_relay>(*this);
-	}
-	void copyFrom(const vmime::component &other) override
-	{
-		vmime::relay::copyFrom(other);
-		auto v = dynamic_cast<const verbatim_relay *>(&other);
-		if (v != nullptr)
-			m_raw = v->m_raw;
-	}
-	void generateImpl(const vmime::generationContext &,
-	    vmime::utility::outputStream &os, size_t cur,
-	    size_t *nl) const override
-	{
-		os << m_raw;
-		auto p = m_raw.rfind('\n');
-		if (nl != nullptr)
-			*nl = p == m_raw.npos ? cur + m_raw.size() :
-			      m_raw.size() - p - 1;
-	}
-
-	private:
-	std::string m_raw;
-};
-
 }
 
 /* Canonicalization (RFC 2049 §4, no. (2)) */
@@ -536,45 +504,6 @@ static std::string omv_crlf(std::string_view text)
 		out += text[i];
 	}
 	return out;
-}
-
-/* Like Exchange, copy stored Received lines to the top, in order */
-static void omv_export_received(const message_content &mct,
-    vmime::header &vhead)
-{
-	auto &pl = mct.proplist;
-	auto hdr = pl.get<const char>(PR_TRANSPORT_MESSAGE_HEADERS);
-	if (hdr == nullptr)
-		hdr = pl.get<const char>(PR_TRANSPORT_MESSAGE_HEADERS_A);
-	if (hdr == nullptr)
-		return;
-	auto hff = vmime::headerFieldFactory::getInstance();
-	size_t pos = 0, nfields = 0, len = strlen(hdr);
-	while (pos < len && hdr[pos] != '\r' && hdr[pos] != '\n') {
-		MIME_FIELD mf;
-		auto used = parse_mime_field(&hdr[pos], len - pos, &mf);
-		if (used == 0) {
-			auto eol = strchr(&hdr[pos], '\n');
-			if (eol == nullptr)
-				break;
-			pos = eol - hdr + 1;
-			continue;
-		}
-		auto start = pos + mf.name.size() + 1;
-		pos += used;
-		if (strcasecmp(mf.name.c_str(), "Received") != 0)
-			continue;
-		auto raw = omv_crlf({&hdr[start], pos - start});
-		while (!raw.empty() && HX_isspace(raw.back()))
-			raw.pop_back();
-		auto lead = raw.find_first_not_of(" \t");
-		if (lead == raw.npos)
-			continue;
-		auto f = hff->create("Received");
-		raw.erase(0, lead);
-		f->setValue(vmime::make_shared<verbatim_relay>(std::move(raw)));
-		vhead.insertFieldBefore(nfields++, std::move(f));
-	}
 }
 
 static std::string omv_export_content_class_1(const char *cls)
@@ -1334,8 +1263,6 @@ ec_error_t oxcmail_converter::do_export(const message_content &mct,
 	           get_propname, *vhead, imcea_domain);
 	if (err != ecSuccess)
 		return err;
-	if (mail_depth > 0)
-		omv_export_received(mct, *vhead);
 
 	if (skel.mail_type == oxcmail_type::encrypted ||
 	    skel.mail_type == oxcmail_type::xsigned) {
