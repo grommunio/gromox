@@ -704,12 +704,12 @@ static std::unordered_map<std::string, mlist_detail> g_mlist_cache;
 time_duration g_obj_cache_lifetime = std::chrono::seconds(60);
 
 static constexpr cfg_directive mysql_gromox_cfg_defaults[] = {
+	{"istore_standalone", "3"},
 	{"mysql_object_cache_lifetime", "1min", CFG_TIME},
 	CFG_TABLE_END,
 };
 
 static constexpr cfg_directive mysql_adaptor_cfg_defaults[] = {
-	{"connection_num", "8", CFG_SIZE},
 	{"enable_firsttime_password", "no", CFG_BOOL},
 	{"mysql_dbname", "email"},
 	{"mysql_host", "localhost"},
@@ -742,8 +742,18 @@ bool mysql_plugin::reload_config(std::shared_ptr<config_file> &&gxcfg,
 		       strerror(errno));
 		return false;
 	}
+	auto prog_id = service_get_prog_id();
+	bool is_director = prog_id != nullptr && strcmp(prog_id, "istore-director") == 0;
+	/*
+	 * With split workers, every store gets its own process (and SQL
+	 * pool), so keep the per-process default small.
+	 */
+	bool split_workers = prog_id != nullptr && strncmp(prog_id, "istore-", 7) == 0 &&
+	                     gxcfg->get_ll("istore_standalone") & ISTORE_SPLIT_WORKERS;
 	mysql_adaptor_init_param par;
-	par.conn_num = cfg->get_ll("connection_num");
+	auto s = cfg->get_value("connection_num");
+	par.conn_num = s != nullptr ? HX_strtoull_unit(s, nullptr, 1024) :
+	               split_workers ? 2 : 8;
 	par.host = cfg->get_value("mysql_host");
 	par.port = cfg->get_ll("mysql_port");
 	par.user = cfg->get_value("mysql_username");
@@ -766,12 +776,11 @@ bool mysql_plugin::reload_config(std::shared_ptr<config_file> &&gxcfg,
 	if (v == nullptr)
 		v = cfg->get_value("schema_upgrades");
 	par.schema_upgrade = SSU_NOT_ENABLED;
-	auto prog_id = service_get_prog_id();
 	auto host_id = get_host_ID();
-	if (prog_id == nullptr || strcmp(prog_id, "istore-director") != 0)
+	if (!is_director)
 		par.schema_upgrade = SSU_NOT_ME;
 	else if (v != nullptr && strncmp(v, "host:", 5) == 0 &&
-	    prog_id != nullptr && strcmp(&v[5], host_id) == 0)
+	    strcmp(&v[5], host_id) == 0)
 		par.schema_upgrade = SSU_AUTOUPGRADE;
 
 	par.enable_firsttimepw = cfg->get_ll("enable_firsttime_password");

@@ -25,7 +25,8 @@ limits in place, such as "max_connections" and "wait_timeout" (cf. `SHOW GLOBAL
 VARIABLES LIKE "wait_timeout"`). Automatic reconnection happens by Gromox when
 a query is about to be executed.
 .br
-Default: \fI8\fP
+Default: \fI2\fP when running as part of istore with split workers
+(gromox.cfg:istore_standalone flag 0x2), \fI8\fP otherwise
 .TP
 \fBenable_firsttimepw\fP
 This flag determines whether non-LDAP users with no recorded password
