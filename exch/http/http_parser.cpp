@@ -1530,18 +1530,43 @@ static tproc_status htp_delegate_fcgi(http_context *pcontext)
 	return tproc_status::loop;
 }
 
+/**
+ * Drop the body bytes in stream_in of a request that is answered without a
+ * handler. Return whether the body is complete.
+ */
+static bool htp_drop_body(http_context &ctx)
+{
+	auto &rq = ctx.request;
+	auto avail = ctx.stream_in.get_total_length();
+	auto left = rq.content_len - rq.posted_size;
+	if (avail < left) {
+		rq.posted_size += avail;
+		ctx.stream_in.clear();
+		return false;
+	}
+	ctx.stream_in.fwd_read_ptr(left);
+	rq.posted_size = rq.content_len;
+	rq.b_end = true;
+	return true;
+}
+
 static tproc_status htp_delegate_cache(http_context *pcontext)
 {
 	pcontext->bytes_rw = 0;
 	pcontext->total_length = 0;
 
-	auto ret = http_write_request(pcontext);
-	if (ret != http_status::ok)
-		return http_done(pcontext, ret);
-	if (!pcontext->request.b_end)
-		return tproc_status::loop;
-	if (!mod_cache_discard_content(pcontext))
-		return http_done(pcontext, http_status::bad_gateway);
+	if (pcontext->request.b_discard && !pcontext->request.b_chunked) {
+		if (!htp_drop_body(*pcontext))
+			return tproc_status::loop;
+	} else {
+		auto ret = http_write_request(pcontext);
+		if (ret != http_status::ok)
+			return http_done(pcontext, ret);
+		if (!pcontext->request.b_end)
+			return tproc_status::loop;
+		if (!mod_cache_discard_content(pcontext))
+			return http_done(pcontext, http_status::bad_gateway);
+	}
 	pcontext->sched_stat = hsched_stat::wrrep;
 	if (http_parser_reconstruct_stream(pcontext->stream_in) < 0) {
 		mlog(LV_ERR, "E-1182: ENOMEM");
@@ -1555,7 +1580,7 @@ static tproc_status http_done_soft(http_context &ctx, enum http_status status) t
 	auto rsp = http_make_err_response(ctx, status);
 	ctx.stream_out.clear();
 	ctx.stream_out.write(rsp.c_str(), rsp.size());
-	/* Force-feed to mod_cache, which will discard rqbody */
+	ctx.request.b_discard = true;
 	return htp_delegate_cache(&ctx);
 } catch (const std::bad_alloc &) {
 	ctx.b_close = TRUE;
@@ -2107,19 +2132,23 @@ tproc_status http_parser::rdbody_nochan2(http_context *pcontext)
 	} else if (actual_read > 0) {
 		pcontext->connection.last_timestamp = current_time;
 		pcontext->stream_in.fwd_write_ptr(actual_read);
-		auto ret = http_write_request(pcontext);
-		if (ret != http_status::ok)
-			return http_done(pcontext, ret);
-		if (!pcontext->request.b_end)
-			return tproc_status::cont;
+		if (pcontext->request.b_discard && !pcontext->request.b_chunked) {
+			if (!htp_drop_body(*pcontext))
+				return tproc_status::cont;
+		} else {
+			auto ret = http_write_request(pcontext);
+			if (ret != http_status::ok)
+				return http_done(pcontext, ret);
+			if (!pcontext->request.b_end)
+				return tproc_status::cont;
+		}
 		if (hpm_processor_is_in_charge(pcontext)) {
 			if (!hpm_processor_proc(pcontext))
 				return http_done(pcontext, http_status::bad_request);
 		} else if (mod_fastcgi_is_in_charge(pcontext)) {
 			if (!mod_fastcgi_relay_content(pcontext))
 				return http_done(pcontext, http_status::bad_gateway);
-		} else if (mod_cache_is_in_charge(pcontext) ||
-		    pcontext->auth_status >= http_status::bad_request /*unwinder_in_charge*/) {
+		} else if (mod_cache_is_in_charge(pcontext)) {
 			if (!mod_cache_discard_content(pcontext))
 				return http_done(pcontext, http_status::bad_gateway);
 		}
@@ -2139,7 +2168,7 @@ tproc_status http_parser::rdbody_nochan2(http_context *pcontext)
 			return tproc_status::cont;
 		} else if (mod_cache_is_in_charge(pcontext)) {
 			return tproc_status::cont;
-		} else if (pcontext->auth_status >= http_status::bad_request /*unwinder_in_charge*/) {
+		} else if (pcontext->request.b_discard) {
 			return tproc_status::cont;
 		}
 		/* rpc_is_in_charge */
