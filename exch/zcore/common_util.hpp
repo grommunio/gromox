@@ -61,8 +61,6 @@ extern void cu_flush_delegates(const char *dir, const BINARY_ARRAY *);
 extern ec_error_t cu_set_propval(TPROPVAL_ARRAY *parray, gromox::proptag_t, const void *);
 extern void common_util_remove_propvals(TPROPVAL_ARRAY *, gromox::proptag_t);
 extern void cu_reduce_proptags(PROPTAG_ARRAY *, proptag_cspan);
-BOOL common_util_essdn_to_ids(const char *pessdn,
-	int *pdomain_id, int *puser_id);
 BINARY* common_util_username_to_addressbook_entryid(
 	const char *username);
 extern BINARY *cu_username_to_oneoff(const char *username, const char *dispname);

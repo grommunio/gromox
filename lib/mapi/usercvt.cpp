@@ -52,6 +52,20 @@ ec_error_t cvt_essdn_to_username(const char *idn, const char *org,
 	return ecServerOOM;
 }
 
+ec_error_t cvt_essdn_to_ids(const char *idn, const char *org,
+    cvt_id2user id2user, int *uid, int *domid)
+{
+	auto prefix = "/o="s + org + "/" + EAG_RCPTS "/cn=";
+	auto len = prefix.size();
+	if (strncasecmp(idn, prefix.c_str(), len) != 0 || idn[len+16] != '-')
+		return ecNotFound;
+	if (domid != nullptr)
+		*domid = eight_LE_hexchars_to_int(&idn[len]);
+	if (uid != nullptr)
+		*uid = eight_LE_hexchars_to_int(&idn[len+8]);
+	return ecSuccess;
+}
+
 /**
  * ecNullObject is returned to signify that a situation was encountered that is
  * equivalent to addrtype not having been present in the first place.

@@ -721,11 +721,12 @@ ec_error_t zs_getsendpermissions(GUID hsession, BINARY entryid,
 	if (pinfo == nullptr)
 		return ecError;
 	int user_id = 0;
-	if (!common_util_essdn_to_ids(store_entryid.pmailbox_dn, nullptr, &user_id))
-		return ecNotFound;
-
+	auto err = cvt_essdn_to_ids(store_entryid.pmailbox_dn, g_org_name,
+	           mysql_adaptor_userid_to_name, &user_id, nullptr);
+	if (err != ecSuccess)
+		return err;
 	std::string username;
-	auto err = mysql_adaptor_userid_to_name(user_id, username);
+	err = mysql_adaptor_userid_to_name(user_id, username);
 	if (err != ecSuccess)
 		return err;
 	auto grant = cu_get_delegate_perm_AA(pinfo->get_username(),
@@ -1077,7 +1078,7 @@ ec_error_t zs_openabentry(GUID hsession,
 static ec_error_t zs_openab_emsab(USER_INFO_REF &&pinfo, BINARY entryid,
     int base_id, zs_objtype *pmapi_type, uint32_t *phobject)
 {
-	int user_id, domain_id;
+	int user_id = 0, domain_id = 0;
 	std::string essdn_s;
 	uint32_t address_type;
 
@@ -1152,8 +1153,12 @@ static ec_error_t zs_openab_emsab(USER_INFO_REF &&pinfo, BINARY entryid,
 		*pmapi_type = zs_objtype::abcont;
 		*phobject = pinfo->ptree->add_object_handle(ROOT_HANDLE, {*pmapi_type, std::move(contobj)});
 	} else if (address_type == DT_DISTLIST || address_type == DT_MAILUSER || address_type == DT_REMOTE_MAILUSER) {
-		if (!common_util_essdn_to_ids(essdn, &domain_id, &user_id))
+		auto err = cvt_essdn_to_ids(essdn, g_org_name,
+		           mysql_adaptor_userid_to_name, &user_id, &domain_id);
+		if (err == ecUnknownUser)
 			return ecNotFound;
+		else if (err != ecSuccess)
+			return err;
 		if (domain_id != pinfo->domain_id &&
 		    !mysql_adaptor_check_same_org(domain_id, pinfo->domain_id))
 			base_id = -domain_id;
@@ -1404,11 +1409,15 @@ ec_error_t zs_openstore(GUID hsession, BINARY entryid, uint32_t *phobject)
 		*phobject = pinfo->ptree->get_store_handle(false, pinfo->domain_id);
 		return zh_error(*phobject);
 	}
-	if (!common_util_essdn_to_ids(store_entryid.pmailbox_dn, nullptr, &user_id))
+	auto err = cvt_essdn_to_ids(store_entryid.pmailbox_dn, g_org_name,
+	           mysql_adaptor_userid_to_name, &user_id, nullptr);
+	if (err == ecUnknownUser)
 		return ecNotFound;
+	else if (err != ecSuccess)
+		return err;
 	if (pinfo->user_id == user_id) {
 		*phobject = pinfo->ptree->get_store_handle(TRUE, user_id);
-		auto err = zh_error(*phobject);
+		err = zh_error(*phobject);
 		if (zh_is_error(err))
 			mlog(LV_DEBUG, "zs_openstore: get_store_handle.1 %u: %s",
 				user_id, mapi_strerror(err));
@@ -1418,7 +1427,7 @@ ec_error_t zs_openstore(GUID hsession, BINARY entryid, uint32_t *phobject)
 		return err;
 	}
 	std::string username;
-	auto err = mysql_adaptor_userid_to_name(user_id, username);
+	err = mysql_adaptor_userid_to_name(user_id, username);
 	if (err != ecSuccess) {
 		mlog(LV_DEBUG, "zs_openstore: resolving user id %d: %s",
 			user_id, mapi_strerror(err));

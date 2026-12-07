@@ -293,22 +293,6 @@ void cu_reduce_proptags(PROPTAG_ARRAY *pproptags_minuend,
 	}
 }
 
-BOOL common_util_essdn_to_ids(const char *pessdn,
-	int *pdomain_id, int *puser_id)
-{
-	char tmp_essdn[1024];
-	auto tmp_len = gx_snprintf(tmp_essdn, std::size(tmp_essdn),
-	               "/o=%s/" EAG_RCPTS "/cn=", g_org_name);
-	if (strncasecmp(pessdn, tmp_essdn, tmp_len) != 0 ||
-	    pessdn[tmp_len+16] != '-')
-		return FALSE;
-	if (pdomain_id != nullptr)
-		*pdomain_id = eight_LE_hexchars_to_int(&pessdn[tmp_len]);
-	if (puser_id != nullptr)
-		*puser_id = eight_LE_hexchars_to_int(&pessdn[tmp_len+8]);
-	return TRUE;	
-}
-
 void common_util_init(const char *org_name,
     unsigned int max_rcpt, size_t max_mail_len,
     unsigned int max_rule_len, std::string &&smtp_url)
@@ -1380,7 +1364,9 @@ static MOVECOPY_ACTION *cu_cvt_from_zmovecopy(const store_object &store,
 		dst->pfolder_eid = deconst(&src.folder_eid);
 		return dst;
 	}
-	if (!common_util_essdn_to_ids(pstore_entryid->pmailbox_dn, nullptr, &user_id))
+	auto err = cvt_essdn_to_ids(pstore_entryid->pmailbox_dn, g_org_name,
+	           mysql_adaptor_userid_to_name, &user_id, nullptr);
+	if (err != ecSuccess)
 		return NULL;	
 	if (!store.b_private || user_id != store.account_id) {
 		dst->same_store = 0;
