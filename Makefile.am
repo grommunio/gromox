@@ -13,7 +13,7 @@ lib_LTLIBRARIES = libgromox_common.la libgromox_dbop.la libgromox_mapi.la libgxs
 
 pkglibexec_PROGRAMS = delivery delivery-queue event gromox-snapshot http imap istore lda midb oab oxdisco pop3 zcore tools/authtry tools/ddbg tools/shmget
 if WITH_GNU_LD
-version_sc_SYFLAGS = -Wl,--version-script=${srcdir}/default.sym
+version_sc_SYFLAGS = -Wl,--version-script=${top_builddir}/default.sym
 endif
 default_SYFLAGS = ${version_sc_SYFLAGS${NO_VSYM}}
 plugin_LDFLAGS = -avoid-version -module
@@ -361,7 +361,7 @@ list_files = data/cpid.txt data/folder_names.txt data/lcid.txt data/meeting_pref
 pkgdata_DATA = data/abkt.pak data/timezone.pak
 dist_pkgdata_DATA = ${list_files} data/Services.wsdl data/Messages.xsd data/Types.xsd data/gdbinit data/fpm-gromox.conf.sample data/gromox.ldif data/sqliterc data/logrotate-gromox.conf.sample
 EXTRA_DIST += \
-	.editorconfig .gitignore LICENSE.txt README.rst default.sym qconf \
+	.editorconfig .gitignore LICENSE.txt README.rst qconf \
 	${abkt_files} ${tzd_files} \
 	data/bounces/auto_response.en data/bounces/auto_response.zh data/bounces/auto_response.zh_CN data/bounces/cannot_display.en data/bounces/cannot_display.zh data/bounces/cannot_display.zh_CN data/bounces/generic_error.en data/bounces/generic_error.zh data/bounces/generic_error.zh_CN data/bounces/mail_delivered.en data/bounces/mail_delivered.ja data/bounces/mail_delivered.zh data/bounces/mail_delivered.zh_CN data/bounces/mail_too_large.en data/bounces/mail_too_large.zh data/bounces/mail_too_large.zh_CN data/bounces/mailbox_full.en data/bounces/mailbox_full.ja data/bounces/mailbox_full.zh data/bounces/mailbox_full.zh_CN data/bounces/mlist_domain.en data/bounces/mlist_domain.ja data/bounces/mlist_domain.zh data/bounces/mlist_domain.zh_CN data/bounces/mlist_internal.en data/bounces/mlist_internal.ja data/bounces/mlist_internal.zh data/bounces/mlist_internal.zh_CN data/bounces/mlist_specified.en data/bounces/mlist_specified.ja data/bounces/mlist_specified.zh data/bounces/mlist_specified.zh_CN data/bounces/no_user.en data/bounces/no_user.ja data/bounces/no_user.zh data/bounces/no_user.zh_CN data/bounces/notify_non_read.en data/bounces/notify_non_read.zh data/bounces/notify_non_read.zh_CN data/bounces/notify_read.en data/bounces/notify_read.zh data/bounces/notify_read.zh_CN data/bounces/operation_error.en data/bounces/operation_error.ja data/bounces/operation_error.zh data/bounces/operation_error.zh_CN \
 	doc/changelog.rst doc/charset.rst doc/commchan.svg doc/downgrade.rst doc/error_codes.rst doc/exmdb.html doc/ews_spec.rst doc/faq.rst doc/folderrefs.txt doc/glossary.rst doc/install.rst doc/known_bugs.rst doc/mascot.svg doc/mtformat.rst doc/oidc-bridge.json doc/oidc-eas.rst doc/oidc-interop.rst doc/oidc-keycloak.rst doc/outlook_oof_spec.rst doc/outlook_rule_spec.rst doc/oxoabkt.rst doc/oxocal_notes.rst doc/protocols.rst doc/string_props.rst doc/user_properties.rst \
