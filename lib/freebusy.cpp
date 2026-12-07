@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2023–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <algorithm>
+#include <climits>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -536,8 +537,7 @@ ec_error_t get_freebusy(const char *username, const char *dir, const char *org,
 	if (!ptag.init_ok)
 		return ecRpcFailed;
 	auto start_nttime = rop_util_unix_to_nttime(start_time < 0 ? 0 : start_time);
-	auto end_nttime   = end_time < 0 ?
-	                    SYSTEMTIME::maxyear * 31557600ULL * 10000000 :
+	auto end_nttime   = end_time < 0 ? INT64_MAX :
 	                    rop_util_unix_to_nttime(end_time);
 	bool detailed     = permission & (frightsFreeBusyDetailed | frightsReadAny);
 	/*
