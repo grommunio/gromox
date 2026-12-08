@@ -8,8 +8,26 @@ istore \(em Gromox Information Store launcher
 .SH Description
 The Gromox Information Store, exmdb_provider(4gx), is built as a shared object,
 and can be either be loaded by gromox\-http(8) or run in a separate process
-which is gromox\-istore. The benefit of a separate process is improved
-debuggability.
+which is gromox\-istore. The expected benefits are improved debuggability,
+and better scalability.
+.PP
+When there are many busy threads in one process, threads may get scheduled on a
+different socket which, when they happen to access some memory that is shared
+between all of them, performance can be impacted due to cross-socket latency.
+Mutexes are another item that place limits on scalability.
+.PP
+SQLite for example has a global Unix VFS mutex, which impacts every "open" and
+"close" operation of a sqlite file. This was significant enough that, in a
+trivial test in 2024-10, parallel shutdown was found to only scale up to about
+8 threads in a monolithic process.
+.PP
+Isolating workers from another with istore_standalone flag 0x2 (e.g. mode 3)
+addresses these concerns.
+.PP
+In terms of debuggability, halting a process as a result of attaching a
+debugger like gdb only halts the one mailbox under istore_standalone=3. Tracing
+such a process also has less traffic going through it than one process serving
+thousands of mailboxes at the same time.
 .SH Options
 .TP
 \fB\-c\fP \fIconfig\fP
