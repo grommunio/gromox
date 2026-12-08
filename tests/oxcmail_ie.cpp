@@ -3228,15 +3228,16 @@ static int openpgp_roundtrip3(message_content &mc, oxcmail_converter &cvt,
 	auto wire = output->generate();
 	assert(wire.find(ct_info.payload) != std::string::npos);
 
-	MAIL reparsed;
-	assert(reparsed.refonly_parse(wire.data(), wire.size()));
-	auto first = reparsed.get_head()->get_child();
-	assert(first != nullptr);
-	auto second = first->get_sibling();
-	assert(second != nullptr && second->get_sibling() == nullptr);
+	vmime::message reparsed;
+	auto vpctx = vmail_default_parsectx();
+	reparsed.parse(vpctx, wire);
+	auto body = reparsed.getBody();
+	assert(body->getPartCount() == 2);
 	/* RFC 3156 §4 and §5 */
-	auto control = strcmp(ct_info.ct_type, "multipart/signed") == 0 ? second : first;
-	assert(strcasecmp(control->content_type, ct_info.ct_protocol) == 0);
+	auto control = body->getPartAt(strcmp(ct_info.ct_type,
+	               "multipart/signed") == 0);
+	assert(control->getBody()->getContentType() ==
+	       vmime::mediaType(ct_info.ct_protocol));
 	return EXIT_SUCCESS;
 }
 

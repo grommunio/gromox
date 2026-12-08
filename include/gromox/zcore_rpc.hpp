@@ -256,19 +256,6 @@ struct zcreq_queryrows final : public zcreq {
 	uint32_t htable = 0, start = 0, count = 0;
 	RESTRICTION *prestriction = nullptr;
 	std::optional<proptag_vector> pproptags;
-	operator view_t() const {
-		view_t v;
-		v.hsession = hsession;
-		v.htable = htable;
-		v.start = start;
-		v.count = count;
-		v.prestriction = prestriction;
-		if (pproptags.has_value()) {
-			auto &x = *pproptags;
-			v.pproptags.emplace(x);
-		}
-		return v;
-	}
 };
 
 struct zcreq_setcolumns_v final : public zcreq {
@@ -282,14 +269,6 @@ struct zcreq_setcolumns final : public zcreq {
 	GUID hsession{};
 	uint32_t htable = 0, flags = 0;
 	proptag_vector pproptags;
-	operator view_t() const {
-		view_t v;
-		v.hsession = hsession;
-		v.htable = htable;
-		v.flags = flags;
-		v.pproptags = pproptags;
-		return v;
-	}
 };
 
 struct zcreq_seekrow final : public zcreq {
@@ -400,16 +379,6 @@ struct zcreq_getpropvals final : public zcreq {
 	GUID hsession{};
 	uint32_t hobject = 0;
 	std::optional<proptag_vector> pproptags;
-	operator view_t() const {
-		view_t v;
-		v.hsession = hsession;
-		v.hobject = hobject;
-		if (pproptags.has_value()) {
-			proptag_cspan cs(*pproptags);
-			v.pproptags.emplace(cs);
-		}
-		return v;
-	}
 };
 
 struct zcreq_deletepropvals_v final : public zcreq {
@@ -423,13 +392,6 @@ struct zcreq_deletepropvals final : public zcreq {
 	GUID hsession{};
 	uint32_t hobject = 0;
 	proptag_vector pproptags;
-	operator view_t() const {
-		view_t v;
-		v.hsession = hsession;
-		v.hobject = hobject;
-		v.pproptags = pproptags;
-		return v;
-	}
 };
 
 struct zcreq_setmessagereadflag final : public zcreq {
@@ -469,15 +431,6 @@ struct zcreq_copyto final : public zcreq {
 	GUID hsession{};
 	uint32_t hsrcobject = 0, hdstobject = 0, flags = 0;
 	proptag_vector pexclude_proptags;
-	operator view_t() const {
-		view_t v;
-		v.hsession = hsession;
-		v.hsrcobject = hsrcobject;
-		v.hdstobject = hdstobject;
-		v.flags = flags;
-		v.pexclude_proptags = pexclude_proptags;
-		return v;
-	}
 };
 
 struct zcreq_savechanges final : public zcreq {

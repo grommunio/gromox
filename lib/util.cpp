@@ -227,9 +227,9 @@ void utf8_filter(char *string)
 	}
 }
 
-static bool have_jpms()
+static bool have_iconv_cset(const char *cs)
 {
-	auto cd = iconv_open("UTF-8", "iso-2022-jp-ms");
+	auto cd = iconv_open("UTF-8", cs);
 	if (cd == iconv_t(-1))
 		return false;
 	iconv_close(cd);
@@ -254,7 +254,8 @@ const char* replace_iconv_charset(const char *charset)
 	    strcasecmp(charset, "ks_c_5601-1987") == 0 ||
 	    strcasecmp(charset, "csksc56011987") == 0)
 		return "cp949";
-	else if (strcasecmp(charset, "iso-2022-jp") == 0 && have_jpms())
+	else if (strcasecmp(charset, "iso-2022-jp") == 0 &&
+	    have_iconv_cset("iso-2022-jp-ms"))
 		return "iso-2022-jp-ms";
 	else if (strcasecmp(charset, "unicode-1-1-utf-7") == 0)
 		return "utf-7";

@@ -91,7 +91,6 @@ struct exreq_get_store_properties_v final : public exreq {
 
 struct exreq_get_store_properties final : public exreq {
 	using view_t = exreq_get_store_properties_v;
-	operator view_t() const { view_t v; v.cpid = cpid; v.pproptags = pproptags; return v; }
 	cpid_t cpid{};
 	proptag_vector pproptags;
 };
@@ -113,7 +112,6 @@ struct exreq_remove_store_properties_v final : public exreq {
 struct exreq_remove_store_properties final : public exreq {
 	using view_t = exreq_remove_store_properties_v;
 	proptag_vector pproptags;
-	operator view_t() const { view_t v; v.pproptags = pproptags; return v; }
 };
 
 struct exreq_get_mbox_perm final : public exreq {
@@ -183,13 +181,6 @@ struct exreq_get_folder_properties final : public exreq {
 	cpid_t cpid{};
 	eid_t folder_id{};
 	proptag_vector pproptags;
-	operator view_t() const {
-		view_t v;
-		v.cpid = cpid;
-		v.folder_id = folder_id;
-		v.pproptags = pproptags;
-		return v;
-	}
 };
 
 struct exreq_set_folder_properties final : public exreq {
@@ -208,7 +199,6 @@ struct exreq_remove_folder_properties final : public exreq {
 	using view_t = exreq_remove_folder_properties_v;
 	eid_t folder_id{};
 	proptag_vector pproptags;
-	operator view_t() const { view_t v; v.folder_id = folder_id; v.pproptags = pproptags; return v; }
 };
 
 struct exreq_empty_folder final : public exreq {
@@ -386,16 +376,6 @@ struct exreq_query_table final : public exreq {
 	proptag_vector pproptags;
 	uint32_t table_id = 0, start_pos = 0;
 	int32_t row_needed = 0;
-	operator view_t() const {
-		view_t v;
-		v.username = username;
-		v.cpid = cpid;
-		v.table_id = table_id;
-		v.pproptags = pproptags;
-		v.start_pos = start_pos;
-		v.row_needed = row_needed;
-		return v;
-	}
 };
 
 struct exreq_match_table_v final : public exreq {
@@ -415,17 +395,6 @@ struct exreq_match_table final : public exreq {
 	BOOL b_forward = false;
 	RESTRICTION *pres = nullptr;
 	proptag_vector pproptags;
-	operator view_t() const {
-		view_t v;
-		v.username = username;
-		v.cpid = cpid;
-		v.table_id = table_id;
-		v.b_forward = b_forward;
-		v.start_pos = start_pos;
-		v.pres = pres;
-		v.pproptags = pproptags;
-		return v;
-	}
 };
 
 struct exreq_locate_table final : public exreq {
@@ -449,16 +418,6 @@ struct exreq_read_table_row final : public exreq {
 	cpid_t cpid{};
 	uint32_t table_id = 0, inst_num = 0;
 	uint64_t inst_id = 0;
-	operator view_t() const {
-		view_t v;
-		v.username = username;
-		v.cpid = cpid;
-		v.table_id = table_id;
-		v.pproptags = pproptags;
-		v.inst_id = inst_id;
-		v.inst_num = inst_num;
-		return v;
-	}
 };
 
 struct exreq_mark_table final : public exreq {
@@ -596,13 +555,6 @@ struct exreq_get_instance_properties final : public exreq {
 	using view_t = exreq_get_instance_properties_v;
 	uint32_t size_limit = 0, instance_id = 0;
 	proptag_vector pproptags;
-	operator view_t() const {
-		view_t v;
-		v.size_limit = size_limit;
-		v.instance_id = instance_id;
-		v.pproptags = pproptags;
-		return v;
-	}
 };
 
 struct exreq_set_instance_properties final : public exreq {
@@ -620,7 +572,6 @@ struct exreq_remove_instance_properties final : public exreq {
 	using view_t = exreq_remove_instance_properties_v;
 	uint32_t instance_id = 0;
 	proptag_vector pproptags;
-	operator view_t() const { view_t v; v.instance_id = instance_id; v.pproptags = pproptags; return v; }
 };
 
 struct exreq_is_descendant_instance final : public exreq {
@@ -687,14 +638,6 @@ struct exreq_query_message_instance_attachment_table final : public exreq {
 	proptag_vector pproptags;
 	uint32_t instance_id = 0, start_pos = 0;
 	int32_t row_needed = 0;
-	operator view_t() const {
-		view_t v;
-		v.instance_id = instance_id;
-		v.pproptags = pproptags;
-		v.start_pos = start_pos;
-		v.row_needed = row_needed;
-		return v;
-	}
 };
 
 struct exreq_copy_instance_attachments final : public exreq {
@@ -727,14 +670,6 @@ struct exreq_get_message_properties final : public exreq {
 	cpid_t cpid{};
 	eid_t message_id{};
 	proptag_vector pproptags;
-	operator view_t() const {
-		view_t v;
-		v.username = username;
-		v.cpid = cpid;
-		v.message_id = message_id;
-		v.pproptags = pproptags;
-		return v;
-	}
 };
 
 struct exreq_set_message_properties final : public exreq {
@@ -763,13 +698,6 @@ struct exreq_remove_message_properties final : public exreq {
 	cpid_t cpid{};
 	eid_t message_id{};
 	proptag_vector pproptags;
-	operator view_t() const {
-		view_t v;
-		v.cpid = cpid;
-		v.message_id = message_id;
-		v.pproptags = pproptags;
-		return v;
-	}
 };
 
 struct exreq_allocate_message_id final : public exreq {
@@ -967,8 +895,13 @@ struct exreq_set_maintenance final : public exreq {
 	uint32_t mode = 0;
 };
 
+struct exreq_write_delegates_v final : public exreq {
+	uint32_t mode = 0;
+	std::span<const std::string> userlist;
+};
+
 struct exreq_write_delegates final : public exreq {
-	using view_t = exreq_write_delegates;
+	using view_t = exreq_write_delegates_v;
 	uint32_t mode = 0;
 	std::vector<std::string> userlist;
 };
