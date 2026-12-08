@@ -317,6 +317,7 @@ const std::unordered_map<std::string, EWSPlugin::Handler> EWSPlugin::requestMap 
 ///////////////////////////////////////////////////////////////////////////////
 
 static void ews_event_proc(const char*, BOOL table, uint32_t, const DB_NOTIFY*);
+static void ews_rearm_proc(const char *);
 
 /**
  * @brief      Preprocess request
@@ -472,11 +473,24 @@ EWSPlugin::EWSPlugin()
 	cache.run(cache_interval);
 	contexts.resize(get_context_num());
 	exmdb.register_proc(reinterpret_cast<void*>(ews_event_proc));
+	rearm_thread = std::thread([this]() {
+		pthread_setname_np(pthread_self(), "ews/rearm");
+		rearm_work();
+	});
+	if (exmdb.register_rearm != nullptr)
+		exmdb.register_rearm(reinterpret_cast<void *>(ews_rearm_proc));
 }
 
 EWSPlugin::~EWSPlugin()
 {
 	teardown = true;
+	{
+		std::lock_guard lock(subscriptionLock);
+		rearm_stop = true;
+	}
+	rearm_cv.notify_one();
+	if (rearm_thread.joinable())
+		rearm_thread.join();
 }
 
 EWSPlugin::_exmdb::_exmdb()
@@ -496,6 +510,8 @@ EWSPlugin::_exmdb::_exmdb()
 	query_service2("exmdb_client_register_proc", register_proc);
 	 if (register_proc == nullptr)
 		throw std::runtime_error("[ews]: failed to get the \"exmdb_client_register_proc\" service\n");
+	/* Optional: without it, subscriptions are not renewed after a notify channel drop */
+	query_service2("exmdb_client_register_rearm", register_rearm);
 }
 
 static constexpr cfg_directive x500_defaults[] = {
@@ -810,6 +826,12 @@ static void ews_event_proc(const char* dir, BOOL table, uint32_t ID, const DB_NO
 		g_ews_plugin->event(dir, table, ID, notification);
 }
 
+static void ews_rearm_proc(const char *dir)
+{
+	if (g_ews_plugin)
+		g_ews_plugin->rearm(dir);
+}
+
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 //Cache
 
@@ -832,8 +854,9 @@ EWSPlugin::ExmdbInstance::~ExmdbInstance()
  * @param      uname   Name of creating user
  * @param      plugin  Parent plugin
  */
-EWSPlugin::SubManager::SubManager(const char *uname, const EWSPlugin &plugin) :
-	ews(plugin), username(uname)
+EWSPlugin::SubManager::SubManager(const char *uname, const EWSPlugin &plugin,
+    detail::SubscriptionKey k) :
+	ews(plugin), key(k), username(uname)
 {}
 
 /**
@@ -842,7 +865,7 @@ EWSPlugin::SubManager::SubManager(const char *uname, const EWSPlugin &plugin) :
 EWSPlugin::SubManager::~SubManager()
 {
 	for (const auto &subKey : inner_subs)
-		ews.unsubscribe(subKey);
+		ews.unsubscribe(subKey, key);
 	if (waitingContext >= 0)
 		ews.unlinkSubscription(waitingContext);
 }
@@ -892,7 +915,7 @@ void EWSPlugin::event(const char* dir, BOOL, uint32_t ID, const DB_NOTIFY* notif
 		auto it = subscriptions.find(key);
 		if (it == subscriptions.end())
 			return;
-		subKey = it->second;
+		subKey = it->second.parent;
 	}
 
 	sptr<SubManager> mgr;
@@ -1270,33 +1293,170 @@ std::shared_ptr<EWSPlugin::SubManager>
 EWSPlugin::make_submgr(const Structures::tSubscriptionId &ID,
     const char *username) const
 {
-	auto mgr = std::make_shared<SubManager>(username, *this);
+	auto mgr = std::make_shared<SubManager>(username, *this, ID.tsub_rawkey);
 	cache.emplace(ID.timeout, ID.tsub_rawkey, mgr);
 	return mgr;
 }
 
 /**
- * @brief     Create subscription
+ * @brief     Create exmdb subscription and attach it to a subscription manager
  *
- * @param     username    Name of the creating user
  * @param     maildir     Home directory of subscription target
  * @param     flags       Subscribed events
  * @param     all         Whether to subscribe to all
  * @param     folderId    Folder to subscribe to
- * @param     timeout     Timeout (minutes) of the subscription
- *
- * @return    Subscription key
+ * @param     mgr         Subscription manager to attach to
  */
-detail::ExmdbSubscriptionKey EWSPlugin::subscribe(const std::string& maildir, uint16_t flags,
-                                                  bool all, uint64_t folderId, gromox::EWS::detail::SubscriptionKey parent) const
+void EWSPlugin::subscribe(const std::string &maildir, uint16_t flags,
+    bool all, uint64_t folderId, SubManager &mgr) const
 {
 	detail::ExmdbSubscriptionKey key{maildir, 0};
 	if (!exmdb.subscribe_notification(maildir.c_str(), flags,
 	    all ? TRUE : false, folderId, 0, &key.second))
 		throw DispatchError(Exceptions::E3204);
 	std::lock_guard lock(subscriptionLock);
-	subscriptions.emplace(key, parent);
-	return key;
+	register_sub_locked(key, {mgr.key, flags, all, folderId});
+	mgr.inner_subs.emplace_back(std::move(key));
+}
+
+/**
+ * @brief     Record an exmdb subscription
+ *
+ * The ID was just issued by the server, so an older entry with the same key
+ * cannot be valid anymore: the store's subscription list was lost (e.g. the
+ * istore restarted) before the rearm notice for it was processed. Queue that
+ * entry for renewal instead of dropping it.
+ *
+ * Must be called with subscriptionLock held.
+ */
+void EWSPlugin::register_sub_locked(const detail::ExmdbSubscriptionKey &key,
+    const ExmdbSub &sub) const
+{
+	auto [it, added] = subscriptions.try_emplace(key, sub);
+	if (added)
+		return;
+	rearm_pending.emplace_back(it->first, it->second);
+	it->second = sub;
+	rearm_cv.notify_one();
+}
+
+/**
+ * @brief     Notify channel for a store was re-established
+ *
+ * The peer may have restarted and lost all subscriptions of @dir. Move them
+ * to the renewal queue. This runs in the exmdb listener thread, which must
+ * not issue EXRPCs, so the actual work happens in rearm_work.
+ *
+ * @param     dir    Home directory of the store
+ */
+void EWSPlugin::rearm(const char *dir) const try
+{
+	std::lock_guard lock(subscriptionLock);
+	for (auto it = subscriptions.begin(); it != subscriptions.end(); ) {
+		if (it->first.first != dir) {
+			++it;
+			continue;
+		}
+		rearm_pending.emplace_back(it->first, it->second);
+		it = subscriptions.erase(it);
+	}
+	rearm_cv.notify_one();
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "[ews] ENOMEM while queueing the subscriptions of %s for renewal", dir);
+}
+
+/**
+ * @brief     Replace one exmdb subscription by a fresh one
+ *
+ * @return    false if the server could not be reached and the attempt should
+ *            be repeated later, true otherwise
+ */
+bool EWSPlugin::resubscribe(const detail::ExmdbSubscriptionKey &old_key,
+    const ExmdbSub &sub) const
+{
+	sptr<SubManager> mgr;
+	try {
+		mgr = std::get<sptr<SubManager>>(cache.get(sub.parent));
+	} catch (...) { // Key not found or type error
+	}
+	if (mgr == nullptr)
+		/* Subscription ended in the meantime, nothing to renew */
+		return true;
+	const auto &dir = old_key.first;
+	bool reissued;
+	{
+		std::lock_guard lock(subscriptionLock);
+		reissued = subscriptions.contains(old_key);
+	}
+	/*
+	 * If the old ID still exists on the server (the channel dropped but the
+	 * server kept running), remove it. If the server reissued it to a
+	 * subscription of ours in the meantime, leave it alone.
+	 */
+	if (!reissued)
+		(void)exmdb.unsubscribe_notification(dir.c_str(), old_key.second);
+	detail::ExmdbSubscriptionKey new_key{dir, 0};
+	if (!exmdb.subscribe_notification(dir.c_str(), sub.flags,
+	    sub.all ? TRUE : false, sub.folder, 0, &new_key.second))
+		return false;
+	std::unique_lock lock(subscriptionLock);
+	auto &v = mgr->inner_subs;
+	auto it = std::find(v.begin(), v.end(), old_key);
+	if (it == v.end()) {
+		/* Not ours anymore (cannot normally happen), drop the new one */
+		lock.unlock();
+		(void)exmdb.unsubscribe_notification(dir.c_str(), new_key.second);
+		return true;
+	}
+	register_sub_locked(new_key, sub);
+	/* Only the ID changes; the directory part may be read without the lock */
+	it->second = new_key.second;
+	return true;
+}
+
+/**
+ * @brief     Renew queued exmdb subscriptions
+ *
+ * Runs in its own thread. Failed renewals (store not reachable yet) are
+ * retried every few seconds until they succeed or the subscription ends.
+ */
+void EWSPlugin::rearm_work() const
+{
+	static constexpr auto retry_interval = std::chrono::seconds(5);
+	std::unique_lock lock(subscriptionLock);
+	while (!rearm_stop) {
+		if (rearm_pending.empty()) {
+			rearm_cv.wait(lock);
+			continue;
+		}
+		ExmdbSubList batch;
+		batch.swap(rearm_pending);
+		lock.unlock();
+		ExmdbSubList failed;
+		size_t renewed = 0;
+		for (auto &[key, sub] : batch) {
+			bool ok = false;
+			try {
+				ok = resubscribe(key, sub);
+			} catch (const std::bad_alloc &) {
+			}
+			if (!ok)
+				failed.emplace_back(std::move(key), sub);
+			else
+				++renewed;
+		}
+		if (renewed > 0)
+			mlog(LV_DEBUG, "[ews] renewed %zu notification subscription(s) after a notify channel drop", renewed);
+		if (!failed.empty())
+			mlog(LV_DEBUG, "[ews] %zu notification subscription(s) could not be renewed yet, retrying", failed.size());
+		lock.lock();
+		if (failed.empty())
+			continue;
+		rearm_pending.insert(rearm_pending.end(),
+			std::make_move_iterator(failed.begin()),
+			std::make_move_iterator(failed.end()));
+		rearm_cv.wait_for(lock, retry_interval, [this]() { return rearm_stop; });
+	}
 }
 
 /**
@@ -1398,14 +1558,23 @@ bool EWSPlugin::unsubscribe(detail::SubscriptionKey subscriptionKey,
 /**
  * @brief      Terminate exmdb subscription
  *
- * @param      key    Subscription key
+ * The key is only released if it still belongs to @parent; after a renewal,
+ * a stale key may have been reissued by the server to another subscription.
+ *
+ * @param      key     Subscription key
+ * @param      parent  Owning subscription manager
  */
-void EWSPlugin::unsubscribe(const detail::ExmdbSubscriptionKey& key) const
+void EWSPlugin::unsubscribe(const detail::ExmdbSubscriptionKey &key,
+    detail::SubscriptionKey parent) const
 {
 	bool del = false;
 	{
 		std::unique_lock lk(subscriptionLock);
-		del = subscriptions.erase(key) > 0;
+		auto it = subscriptions.find(key);
+		if (it != subscriptions.end() && it->second.parent == parent) {
+			subscriptions.erase(it);
+			del = true;
+		}
 	}
 	if (del)
 		exmdb.unsubscribe_notification(key.first.c_str(), key.second);
