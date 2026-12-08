@@ -42,15 +42,15 @@ static bool propname_to_packed(const PROPERTY_NAME &n, std::string &dst)
 	return true;
 }
 
-static BOOL logon_object_cache_propname(logon_object *plogon,
-    propid_t propid, const PROPERTY_NAME *ppropname) try
+static bool logon_object_cache_propname(logon_object *plogon,
+    propid_t propid, const property_name &name) try
 {
 	std::string s;
-	if (!propname_to_packed(*ppropname, s))
+	if (!propname_to_packed(name, s))
 		return false;
-	plogon->propid_hash.emplace(propid, *ppropname);
+	plogon->propid_hash.emplace(propid, name);
 	plogon->propname_hash.emplace(std::move(s), propid);
-	return TRUE;
+	return true;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
 	return false;
@@ -110,7 +110,7 @@ ec_error_t logon_object::get_named_propname(propid_t propid,
 	if (!exmdb_client->get_named_propname(plogon->dir, propid, ppropname))
 		return ecRpcFailed;
 	if (ppropname->kind == MNID_ID || ppropname->kind == MNID_STRING)
-		logon_object_cache_propname(plogon, propid, ppropname);
+		logon_object_cache_propname(plogon, propid, *ppropname);
 	return ecSuccess;
 }
 
@@ -162,7 +162,7 @@ ec_error_t logon_object::get_named_propnames(std::span<const propid_t> propids,
 		if (ppropnames->ppropname[i].kind == MNID_ID ||
 		    ppropnames->ppropname[i].kind == MNID_STRING)
 			logon_object_cache_propname(plogon,
-				propids[i], ppropnames->ppropname + i);
+				propids[i], ppropnames->ppropname[i]);
 	}
 	return ecSuccess;
 } catch (const std::bad_alloc &) {
@@ -171,8 +171,9 @@ ec_error_t logon_object::get_named_propnames(std::span<const propid_t> propids,
 }
 
 ec_error_t logon_object::get_named_propid(BOOL b_create,
-    const PROPERTY_NAME *ppropname, propid_t *ppropid)
+    const property_name &name, propid_t *ppropid)
 {
+	auto ppropname = &name;
 	if (ppropname->guid == PS_MAPI) {
 		*ppropid = ppropname->kind == MNID_ID ? ppropname->lid : 0;
 		return ecSuccess;
@@ -189,11 +190,11 @@ ec_error_t logon_object::get_named_propid(BOOL b_create,
 		return ecSuccess;
 	}
 	if (!exmdb_client->get_named_propid(plogon->dir, b_create,
-	    ppropname, ppropid))
+	    name, ppropid))
 		return ecRpcFailed;
 	if (*ppropid == 0)
 		return ecSuccess;
-	logon_object_cache_propname(plogon, *ppropid, ppropname);
+	logon_object_cache_propname(plogon, *ppropid, *ppropname);
 	return ecSuccess;
 }
 
@@ -251,7 +252,7 @@ ec_error_t logon_object::get_named_propids(BOOL b_create,
 		propids[i] = tmp_propids[-pindex_map[i]-1];
 		if (propids[i] != 0)
 			logon_object_cache_propname(plogon,
-				propids[i], ppropnames->ppropname + i);
+				propids[i], ppropnames->ppropname[i]);
 	}
 	return ecSuccess;
 } catch (const std::bad_alloc &) {

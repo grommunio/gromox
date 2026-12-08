@@ -1336,7 +1336,7 @@ void common_util_notify_receipt(logon_object &logon, unsigned int type,
 	auto bounce_type = type == NOTIFY_RECEIPT_READ ?
 	                   "notify_read" : "notify_non_read";
 
-	const PROPERTY_NAME acpt_lang[] = {{MNID_STRING, PS_INTERNET_HEADERS, 0, deconst("Accept-Language")}};
+	const property_name acpt_lang = {MNID_STRING, PS_INTERNET_HEADERS, 0, deconst("Accept-Language")};
 	propid_t lang_tgid = 0;
 	if (logon.get_named_propid(false, acpt_lang, &lang_tgid) != ecSuccess)
 		/* do without */;
