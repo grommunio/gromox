@@ -53,7 +53,7 @@ struct mysql_plugin final {
 	int run();
 	bool reload_config(std::shared_ptr<config_file> &&, std::shared_ptr<config_file> &&);
 	bool db_upgrade_check_2(MYSQL *);
-	bool db_upgrade_check();
+	int db_upgrade_check();
 	MYSQL *sql_make_conn();
 
 	gromox::errno_t meta(const char *username, unsigned int wantpriv, sql_meta_result &out);

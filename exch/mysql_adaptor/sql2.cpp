@@ -147,12 +147,17 @@ bool mysql_plugin::db_upgrade_check_2(MYSQL *conn)
 	return dbop_mysql_upgrade(conn) == EXIT_SUCCESS;
 }
 
-bool mysql_plugin::db_upgrade_check()
+/**
+ * Returns 0 if the SQL server was unavailable.
+ * Returns -1 if there was an actual failure.
+ * Returns >0 on success.
+ */
+int mysql_plugin::db_upgrade_check()
 {
 	auto conn = g_sqlconn_pool.get_wait();
 	if (!conn)
-		return false;
-	return db_upgrade_check_2(conn->get());
+		return 0;
+	return db_upgrade_check_2(conn->get()) ? 1 : -1;
 }
 
 MYSQL *mysql_plugin::sql_make_conn()
@@ -657,8 +662,12 @@ int mysql_plugin::run()
 	}
 	if (g_parm.schema_upgrade == SSU_NOT_ME)
 		return 0;
-	if (!db_upgrade_check())
+	auto st = db_upgrade_check();
+	if (st < 0)
 		return -1;
+	if (st == 0)
+		mlog(LV_WARN, "mysql_adaptor: SQL server unavailable; "
+		        "skipping schema version check/upgrade for now.");
 	return 0;
 }
 
