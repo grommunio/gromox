@@ -32,8 +32,11 @@
 #include <libHX/defs.h>
 #include <libHX/endian.h>
 #include <libHX/io.h>
+#include <libHX/libxml_helper.h>
 #include <libHX/scope.hpp>
 #include <libHX/string.h>
+#include <libxml/HTMLparser.h>
+#include <libxml/HTMLtree.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -530,31 +533,50 @@ pid_t popenfd(const char *prog, const char *const *argv, int *fdinp,
 
 static constexpr std::chrono::seconds convert_deadline{60};
 
-/* soffice trusts the charset declaration over the bytes it is given */
+static void html_meta_utf8(xmlNode *node)
+{
+	for (; node != nullptr; node = node->next) {
+		if (node->type != XML_ELEMENT_NODE)
+			continue;
+		html_meta_utf8(node->children);
+		if (xml_strcasecmp(node->name, "meta") != 0)
+			continue;
+		if (xmlHasProp(node, reinterpret_cast<const xmlChar *>("charset")) != nullptr)
+			xml_setprop(node, "charset", "utf-8");
+		auto heq = xml_getprop(node, "http-equiv");
+		if (heq == nullptr)
+			continue;
+		bool is_ctype = strcasecmp(heq, "Content-Type") == 0;
+		xmlFree(heq);
+		if (is_ctype)
+			xml_setprop(node, "content", "text/html; charset=utf-8");
+	}
+}
+
+/**
+ * soffice trusts the charset declaration over the bytes it is given, so
+ * rewrite all <meta charset=...> and <meta http-equiv=Content-Type ...>
+ * declarations to say UTF-8. @doc must already be UTF-8. If the document
+ * cannot be parsed, it is left unchanged.
+ */
 static void html_meta_utf8(std::string &doc)
 {
-	size_t pos = 0;
-	while (pos < doc.size()) {
-		auto p = strcasestr(&doc[pos], "charset");
-		if (p == nullptr)
-			break;
-		size_t i = p - doc.data() + 7;
-		while (i < doc.size() && HX_isspace(doc[i]))
-			++i;
-		if (i >= doc.size() || doc[i] != '=') {
-			pos = i;
-			continue;
-		}
-		for (++i; i < doc.size() && (HX_isspace(doc[i]) ||
-		     doc[i] == '"' || doc[i] == '\''); ++i)
-			;
-		auto start = i;
-		while (i < doc.size() && (HX_isalnum(doc[i]) || doc[i] == '-' ||
-		       doc[i] == '_' || doc[i] == '.' || doc[i] == ':'))
-			++i;
-		doc.replace(start, i - start, "utf-8");
-		pos = start + 5;
-	}
+	auto hdoc = htmlReadMemory(doc.data(), doc.size(), nullptr, "utf-8",
+	            HTML_PARSE_NOERROR | HTML_PARSE_NOWARNING | HTML_PARSE_NONET);
+	if (hdoc == nullptr)
+		return;
+	auto cl_0 = HX::make_scope_exit([&]() { xmlFreeDoc(hdoc); });
+	auto root = xmlDocGetRootElement(hdoc);
+	if (root == nullptr)
+		return;
+	html_meta_utf8(root);
+	xmlChar *raw = nullptr;
+	int rawsize = 0;
+	htmlDocDumpMemoryFormat(hdoc, &raw, &rawsize, 0);
+	if (raw == nullptr)
+		return;
+	auto cl_1 = HX::make_scope_exit([&]() { xmlFree(raw); });
+	doc.assign(reinterpret_cast<const char *>(raw), rawsize);
 }
 
 static void wrap_lines(std::string &text, size_t width)
