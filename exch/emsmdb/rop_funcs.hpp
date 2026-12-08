@@ -81,7 +81,7 @@ extern ec_error_t rop_transportsend(TPROPVAL_ARRAY **, LOGMAP *, uint8_t logon_i
 extern ec_error_t rop_transportnewmail(uint64_t msg_id, uint64_t folder_id, const char *str_class, uint32_t message_flags, LOGMAP *, uint8_t logon_id, uint32_t hin);
 extern ec_error_t rop_gettransportfolder(uint64_t *folder_id, LOGMAP *, uint8_t logon_id, uint32_t hin);
 extern ec_error_t rop_optionsdata(const char *addr_type, uint8_t want_win32, uint8_t *reserved, BINARY *options_info, BINARY *help_file, char **file_name, LOGMAP *, uint8_t logon_id, uint32_t hin);
-extern ec_error_t rop_getpropertyidsfromnames(uint8_t flags, const PROPNAME_ARRAY *, PROPID_ARRAY *, LOGMAP *, uint8_t logon_id, uint32_t hin);
+extern ec_error_t rop_getpropertyidsfromnames(uint8_t flags, std::span<const property_name>, PROPID_ARRAY *, LOGMAP *, uint8_t logon_id, uint32_t hin);
 extern ec_error_t rop_getnamesfrompropertyids(std::span<const gromox::propid_t>, PROPNAME_ARRAY *, LOGMAP *, uint8_t logon_id, uint32_t hin);
 extern ec_error_t rop_getpropertiesspecific(uint16_t size_limit, uint16_t want_unicode, proptag_cspan, PROPERTY_ROW *, LOGMAP *, uint8_t logon_id, uint32_t hin);
 extern ec_error_t rop_getpropertiesall(uint16_t size_limit, uint16_t want_unicode, TPROPVAL_ARRAY *, LOGMAP *, uint8_t logon_id, uint32_t hin);

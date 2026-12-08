@@ -28,8 +28,8 @@ class GX_EXPORT exmdb_client_shm final {
 	/*
 	 * Due to https://gcc.gnu.org/bugzilla/show_bug.cgi?id=122630, you will
 	 * see some explicit constructor invocations, e.g.
-	 * `proptag_cspan{expr}` when exmdb_client_shm's function pointers are
-	 * invoked.
+	 * `proptag_cspan{expr}` or `std::span{expr}` when exmdb_client_shm's
+	 * function pointers are invoked.
 	 */
 #define EXMIDL(n, p) GX_WUR EXMIDL_RETTYPE (*n) p;
 #define EXMIDU(n, p) EXMIDL_RETTYPE (*n) p;

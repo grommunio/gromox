@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
-// SPDX-FileCopyrightText: 2021–2024 grommunio GmbH
+// SPDX-FileCopyrightText: 2021–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <cstdint>
 #include <cstdio>
@@ -879,7 +879,7 @@ ec_error_t rop_dispatch(const rop_request &request, std::unique_ptr<rop_response
 		auto rq = CAST_TO(GETPROPERTYIDSFROMNAMES);
 		rsp->hindex = prequest->hindex;
 		rsp->result = rop_getpropertyidsfromnames(
-			rq->flags, &rq->propnames, &rsp->propids,
+			rq->flags, rq->propnames, &rsp->propids,
 			&pemsmdb_info->logmap, prequest->logon_id, phandles[prequest->hindex]);
 		rshead = std::move(rsp);
 		break;

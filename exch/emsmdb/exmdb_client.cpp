@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
-// SPDX-FileCopyrightText: 2022–2025 grommunio GmbH
+// SPDX-FileCopyrightText: 2022–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <cstdint>
 #include <cstdio>
@@ -63,11 +63,9 @@ int exmdb_client_shm::run()
 BOOL exmdb_client_shm::get_named_propid(const char *dir, BOOL b_create,
     const property_name &name, uint16_t *ppropid)
 {
-	auto ppropname = &name;
 	PROPID_ARRAY tmp_propids;
-	const PROPNAME_ARRAY tmp_propnames = {1, deconst(ppropname)};
 	if (!exmdb_client->get_named_propids(dir, b_create,
-	    tmp_propnames, &tmp_propids) || tmp_propids.size() != 1)
+	    {&name, 1}, &tmp_propids) || tmp_propids.size() != 1)
 		return FALSE;	
 	*ppropid = tmp_propids[0];
 	return TRUE;

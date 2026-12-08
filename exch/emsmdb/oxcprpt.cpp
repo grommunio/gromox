@@ -27,8 +27,8 @@
 using namespace gromox;
 
 ec_error_t rop_getpropertyidsfromnames(uint8_t flags,
-    const PROPNAME_ARRAY *ppropnames, PROPID_ARRAY *ppropids, LOGMAP *plogmap,
-    uint8_t logon_id, uint32_t hin)
+    std::span<const property_name> ppropnames, PROPID_ARRAY *ppropids,
+    LOGMAP *plogmap, uint8_t logon_id, uint32_t hin)
 {
 	BOOL b_create;
 	ems_objtype object_type;
@@ -56,7 +56,7 @@ ec_error_t rop_getpropertyidsfromnames(uint8_t flags,
 	else
 		return ecInvalidParam;
 
-	if (ppropnames->count == 0 && object_type == ems_objtype::logon) {
+	if (ppropnames.empty() && object_type == ems_objtype::logon) {
 		if (!exmdb_client->get_all_named_propids(plogon->get_dir(), ppropids))
 			return ecError;
 		return ecSuccess;
