@@ -235,7 +235,7 @@ static void* exmdb_local_alloc(size_t size)
 	return g_alloc_ctx.alloc(size);
 }
 
-static bool exmdb_local_get_propids(const PROPNAME_ARRAY &names,
+static bool exmdb_local_get_propids(std::span<const property_name> names,
     PROPID_ARRAY *ppropids)
 {
 	return exmdb_client_remote::get_named_propids(g_storedir, true,

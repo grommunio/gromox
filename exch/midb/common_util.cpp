@@ -237,13 +237,13 @@ BOOL cu_create_folder(const char *dir, int user_id,
 	return *pfolder_id != 0 ? TRUE : false;
 }
 
-bool cu_get_propids(const PROPNAME_ARRAY &names, PROPID_ARRAY *ppropids)
+bool cu_get_propids(std::span<const property_name> names, PROPID_ARRAY *ppropids)
 {
 	return exmdb_client->get_named_propids(cu_get_maildir(), false,
 	       names, ppropids);
 }
 
-bool cu_get_propids_create(const PROPNAME_ARRAY &names, PROPID_ARRAY *ids)
+bool cu_get_propids_create(std::span<const property_name> names, PROPID_ARRAY *ids)
 {
 	return exmdb_client->get_named_propids(cu_get_maildir(),
 	       TRUE, names, ids);

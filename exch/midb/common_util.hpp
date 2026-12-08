@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <cstdlib>
+#include <span>
 #include <type_traits>
 #include <gromox/common_types.hpp>
 #include <gromox/defs.h>
@@ -27,6 +28,6 @@ extern char *cu_dup(const char *pstr);
 extern BINARY *cu_xid_to_bin(const XID &);
 extern BINARY *cu_pcl_append(const BINARY *pcl, const BINARY *change_key);
 extern BOOL cu_create_folder(const char *dir, int user_id, uint64_t parent_id, const char *folder_name, uint64_t *folder_id);
-extern bool cu_get_propids(const PROPNAME_ARRAY &, PROPID_ARRAY *);
-extern bool cu_get_propids_create(const PROPNAME_ARRAY &, PROPID_ARRAY *);
+extern bool cu_get_propids(std::span<const property_name>, PROPID_ARRAY *);
+extern bool cu_get_propids_create(std::span<const property_name>, PROPID_ARRAY *);
 extern BOOL cu_get_propname(gromox::propid_t, PROPERTY_NAME **);

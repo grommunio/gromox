@@ -754,7 +754,7 @@ enum {
 static_assert(static_cast<unsigned int>(ALLOCATED_EID_RANGE) > static_cast<unsigned int>(CUSTOM_EID_BEGIN),
 	"mkprivate/mkpublic picks EIDs such that it expects to find a hole between CUSTOM_EID_BEGIN and ALLOCATED_EID_RANGE.");
 
-using GET_PROPIDS = std::function<bool(const PROPNAME_ARRAY &, PROPID_ARRAY *)>;
+using GET_PROPIDS = std::function<bool(std::span<const property_name>, PROPID_ARRAY *)>;
 /* if it returns TRUE, PROPERTY_NAME must be available */
 using GET_PROPNAME = std::function<BOOL(gromox::propid_t, PROPERTY_NAME **)>;
 using GET_USER_IDS = bool (*)(const char *, unsigned int *, unsigned int *, enum display_type *);

@@ -70,7 +70,7 @@ static constexpr HXoption g_options_table[] = {
 	HXOPT_TABLEEND,
 };
 
-static bool cu_get_propids(const PROPNAME_ARRAY &names, PROPID_ARRAY *ids)
+static bool cu_get_propids(std::span<const property_name> names, PROPID_ARRAY *ids)
 {
 	return exmdb_client_remote::get_named_propids(g_storedir,
 	       false, names, ids);

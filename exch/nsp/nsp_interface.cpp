@@ -89,11 +89,10 @@ static const BINARY *nsp_photo_rpc(const char *dir)
 {
 	if (*dir == '\0')
 		return nullptr;
-	const PROPERTY_NAME xn = {MNID_STRING, PSETID_Gromox, 0, deconst("photo")};
-	const PROPNAME_ARRAY name_req = {1, deconst(&xn)};
+	const property_name name_req = {MNID_STRING, PSETID_Gromox, 0, deconst("photo")};
 	PROPID_ARRAY name_rsp{};
-	if (!get_named_propids(dir, false, &name_req, &name_rsp) ||
-	    name_rsp.size() != name_req.size() || name_rsp[0] == 0)
+	if (!get_named_propids(dir, false, {&name_req, 1}, &name_rsp) ||
+	    name_rsp.size() != 1 || name_rsp[0] == 0)
 		return nullptr;
 	auto proptag = PROP_TAG(PT_BINARY, name_rsp[0]);
 	TPROPVAL_ARRAY values{};

@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <gromox/common_types.hpp>
@@ -64,7 +65,7 @@ extern std::string cu_cvt_str(std::string_view sv, cpid_t cpid, bool to_utf8);
 BOOL common_util_load_file(const char *path, BINARY *pbin);
 extern int common_util_run();
 
-extern BOOL (*get_named_propids)(const char *dir, BOOL create, const PROPNAME_ARRAY *, PROPID_ARRAY *);
+extern BOOL (*get_named_propids)(const char *dir, BOOL create, std::span<const property_name>, PROPID_ARRAY *);
 extern BOOL (*get_store_properties)(const char *dir, cpid_t, proptag_cspan, TPROPVAL_ARRAY *);
 extern BOOL (*read_delegates)(const char *dir, uint32_t mode, std::vector<std::string> *);
 extern BOOL (*write_delegates)(const char *dir, uint32_t mode, const std::vector<std::string> &);

@@ -167,7 +167,7 @@ static char data_5[] =
 	"--0--\r\n";
 
 static bool ie_get_propids(const ie_name_entry *map, size_t mapsize,
-    const PROPNAME_ARRAY &pna, PROPID_ARRAY *idp)
+    std::span<const property_name> pna, PROPID_ARRAY *idp)
 {
 	auto &id = *idp;
 	id.resize(pna.size());
@@ -649,7 +649,7 @@ static int ical_export_1()
 		{0x80b8, {MNID_ID, PSETID_Appointment, PidLidTimeZoneStruct}},
 		{0x80b9, {MNID_ID, PSETID_Appointment, PidLidTimeZoneDescription}},
 	};
-	auto get_propids = [&](const PROPNAME_ARRAY &a, PROPID_ARRAY *i) {
+	auto get_propids = [&](std::span<const property_name> a, PROPID_ARRAY *i) {
 		return ie_get_propids(ie_map, std::size(ie_map), a, i);
 	};
 	static constexpr uint64_t v_time = 0x1dabd02f773da00;
@@ -700,7 +700,7 @@ static int ical_export_2()
 		{0x80d2, {MNID_ID, PSETID_Appointment, PidLidAppointmentTimeZoneDefinitionStartDisplay}},
 		{0x80d3, {MNID_ID, PSETID_Appointment, PidLidAppointmentTimeZoneDefinitionEndDisplay}},
 	};
-	auto get_propids = [&](const PROPNAME_ARRAY &a, PROPID_ARRAY *i) {
+	auto get_propids = [&](std::span<const property_name> a, PROPID_ARRAY *i) {
 		return ie_get_propids(ie_map, std::size(ie_map), a, i);
 	};
 	static constexpr uint64_t v_start = 0x1db0f96441fb000, v_end = 0x1db105f6e897000;
@@ -1824,7 +1824,7 @@ static int ical_export_exception()
 		{0x809e, {MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole}},
 		{0x8228, {MNID_ID, PSETID_Appointment, PidLidExceptionReplaceTime}},
 	};
-	auto get_propids = [&](const PROPNAME_ARRAY &a, PROPID_ARRAY *i) {
+	auto get_propids = [&](std::span<const property_name> a, PROPID_ARRAY *i) {
 		return ie_get_propids(ie_map, std::size(ie_map), a, i);
 	};
 	static constexpr uint64_t v_start = 0x1db0f96441fb000,
@@ -1864,7 +1864,7 @@ static int ical_export_allday_exception()
 		{0x8228, {MNID_ID, PSETID_Appointment, PidLidExceptionReplaceTime}},
 		{0x8215, {MNID_ID, PSETID_Appointment, PidLidAppointmentSubType}},
 	};
-	auto get_propids = [&](const PROPNAME_ARRAY &a, PROPID_ARRAY *i) {
+	auto get_propids = [&](std::span<const property_name> a, PROPID_ARRAY *i) {
 		return ie_get_propids(ie_map, std::size(ie_map), a, i);
 	};
 	static constexpr uint64_t v_xrt = 0x1dd77b089c01800,

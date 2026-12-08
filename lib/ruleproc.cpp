@@ -204,7 +204,7 @@ template<typename T> T *cu_alloc_t(size_t elem)
         return static_cast<T *>(cu_alloc(sizeof(T) * elem));
 }
 
-static bool cu_get_propids(const PROPNAME_ARRAY &names, PROPID_ARRAY *ids)
+static bool cu_get_propids(std::span<const property_name> names, PROPID_ARRAY *ids)
 {
 	return exmdb_client->get_named_propids(rp_storedir, false, names, ids);
 }
