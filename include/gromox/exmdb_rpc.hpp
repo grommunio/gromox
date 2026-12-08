@@ -63,8 +63,13 @@ struct exreq_listen_notification final : public exreq {
 	char *remote_id = nullptr;
 };
 
+struct exreq_get_named_propids_v final : public exreq {
+	BOOL b_create = false;
+	std::span<const property_name> ppropnames;
+};
+
 struct exreq_get_named_propids final : public exreq {
-	using view_t = exreq_get_named_propids;
+	using view_t = exreq_get_named_propids_v;
 	BOOL b_create = false;
 	PROPNAME_ARRAY *ppropnames = nullptr;
 };

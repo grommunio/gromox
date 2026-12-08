@@ -154,7 +154,7 @@ ec_error_t npid_remap(const sent_copy_ctx &ctx, MESSAGE_CONTENT &ctnt,
 		return ecError;
 	}
 	PROPID_ARRAY dst_ids;
-	if (!ctx.get_named_propids(dstdir, TRUE, &names, &dst_ids)) {
+	if (!ctx.get_named_propids(dstdir, TRUE, names, &dst_ids)) {
 		mlog(LV_DEBUG, "sent_copy: get_named_propids(%s) failed", dstdir);
 		return ecRpcFailed;
 	}

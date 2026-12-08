@@ -249,7 +249,7 @@ ec_error_t store_object::get_named_propids(BOOL b_create,
 	if (tmp_propnames.count == 0)
 		return ecSuccess;
 	if (!exmdb_client->get_named_propids(pstore->dir,
-	    b_create, &tmp_propnames, &tmp_propids))
+	    b_create, tmp_propnames, &tmp_propids))
 		return ecRpcFailed;
 	if (tmp_propids.size() != tmp_propnames.size())
 		return ecError;

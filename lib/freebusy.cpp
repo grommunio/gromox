@@ -65,7 +65,7 @@ freebusy_tags::freebusy_tags(const char *dir)
 
 	const PROPNAME_ARRAY propnames = {std::size(propname_buff), deconst(propname_buff)};
 	PROPID_ARRAY ids;
-	if (exmdb_client->get_named_propids(dir, false, &propnames, &ids) &&
+	if (exmdb_client->get_named_propids(dir, false, propnames, &ids) &&
 	    ids.size() == propnames.size()) {
 		apptstartwhole = PROP_TAG(PT_SYSTIME, ids[0]);
 		apptendwhole   = PROP_TAG(PT_SYSTIME, ids[1]);

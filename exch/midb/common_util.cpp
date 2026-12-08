@@ -240,13 +240,13 @@ BOOL cu_create_folder(const char *dir, int user_id,
 bool cu_get_propids(const PROPNAME_ARRAY &names, PROPID_ARRAY *ppropids)
 {
 	return exmdb_client->get_named_propids(cu_get_maildir(), false,
-	       &names, ppropids);
+	       names, ppropids);
 }
 
 bool cu_get_propids_create(const PROPNAME_ARRAY &names, PROPID_ARRAY *ids)
 {
 	return exmdb_client->get_named_propids(cu_get_maildir(),
-	       TRUE, &names, ids);
+	       TRUE, names, ids);
 }
 
 BOOL cu_get_propname(propid_t propid, PROPERTY_NAME **pppropname) try

@@ -77,7 +77,7 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_get_named_propids &d)
 static pack_result exmdb_push(EXT_PUSH &x, const exreq_get_named_propids::view_t &d)
 {
 	TRY(x.p_bool(d.b_create));
-	return x.p_propname_a(*d.ppropnames);
+	return x.p_propname_a(d.ppropnames);
 }
 
 static pack_result exmdb_pull(EXT_PULL &x, exreq_get_named_propnames &d)

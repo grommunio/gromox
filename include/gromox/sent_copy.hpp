@@ -38,8 +38,7 @@ static constexpr char msgcopy_np_exclusive[] = "msgcopy_exclusive";
  */
 struct GX_EXPORT sent_copy_ctx {
 	BOOL (*get_named_propnames)(const char *dir, std::span<const gromox::propid_t>, PROPNAME_ARRAY *) = nullptr;
-	BOOL (*get_named_propids)(const char *dir, BOOL b_create,
-		const PROPNAME_ARRAY *, PROPID_ARRAY *) = nullptr;
+	BOOL (*get_named_propids)(const char *dir, BOOL b_create, std::span<const property_name>, PROPID_ARRAY *) = nullptr;
 	const char *log_id = "";
 };
 

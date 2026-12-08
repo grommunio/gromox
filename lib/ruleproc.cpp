@@ -206,7 +206,7 @@ template<typename T> T *cu_alloc_t(size_t elem)
 
 static bool cu_get_propids(const PROPNAME_ARRAY &names, PROPID_ARRAY *ids)
 {
-	return exmdb_client->get_named_propids(rp_storedir, false, &names, ids);
+	return exmdb_client->get_named_propids(rp_storedir, false, names, ids);
 }
 
 static BOOL cu_get_propname(propid_t propid, PROPERTY_NAME **name) try
@@ -392,7 +392,7 @@ static ec_error_t rx_npid_replace(rxparam &par, MESSAGE_CONTENT &ctnt,
 		return ecError;
 	}
 	if (!exmdb_client->get_named_propids(newdir, TRUE,
-	    &src_name_arr, &dst_id_arr)) {
+	    src_name_arr, &dst_id_arr)) {
 		mlog(LV_DEBUG, "ruleproc: get_named_propids(%s) failed", newdir);
 		return ecRpcFailed;
 	}
@@ -492,7 +492,7 @@ static bool rx_xrule_npmap(const char *dir, const NAMEDPROPERTY_INFO &info,
 		return true;
 	const PROPNAME_ARRAY names = {info.count, info.ppropname};
 	PROPID_ARRAY ids;
-	if (!exmdb_client->get_named_propids(dir, TRUE, &names, &ids) ||
+	if (!exmdb_client->get_named_propids(dir, TRUE, names, &ids) ||
 	    ids.size() != info.count)
 		return false;
 	for (unsigned int i = 0; i < info.count; ++i)
@@ -3098,7 +3098,7 @@ static ec_error_t mr_keep_attendee_props(rxparam &par,
 	const PROPNAME_ARRAY xna = {std::size(xnames), deconst(xnames)};
 	PROPID_ARRAY xid;
 	if (!exmdb_client->get_named_propids(par.cur.dirc(), true,
-	    &xna, &xid) || xid.size() != xna.size())
+	    xna, &xid) || xid.size() != xna.size())
 		return ecRpcFailed;
 	for (auto id : xid)
 		if (id == 0)
@@ -3235,7 +3235,7 @@ static ec_error_t mr_info_update(rxparam &par, std::span<const propid_t> propids
 	const PROPNAME_ARRAY chnames = {1, deconst(&chname)};
 	PROPID_ARRAY chid;
 	if (!exmdb_client->get_named_propids(par.cur.dirc(), true,
-	    &chnames, &chid) || chid.size() != 1 || chid[0] == 0)
+	    chnames, &chid) || chid.size() != 1 || chid[0] == 0)
 		return ecRpcFailed;
 	std::vector<TAGGED_PROPVAL> rqvals{{PROP_TAG(PT_LONG, chid[0]), &ch}};
 	auto &cprop = cal->proplist;
@@ -3961,7 +3961,7 @@ static ec_error_t mr_cancel_occurrence(rxparam &par, std::span<const propid_t> p
 	};
 	const PROPNAME_ARRAY xna = {std::size(xnames), deconst(xnames)};
 	PROPID_ARRAY xids;
-	if (!exmdb_client->get_named_propids(par.cur.dirc(), TRUE, &xna, &xids) ||
+	if (!exmdb_client->get_named_propids(par.cur.dirc(), TRUE, xna, &xids) ||
 	    xids.size() != xna.size())
 		return ecRpcFailed;
 	for (auto id : xids)
@@ -4221,7 +4221,7 @@ static ec_error_t mr_update_occurrence(rxparam &par, std::span<const propid_t> p
 	};
 	const PROPNAME_ARRAY xna = {std::size(xnames), deconst(xnames)};
 	PROPID_ARRAY xids;
-	if (!exmdb_client->get_named_propids(par.cur.dirc(), TRUE, &xna, &xids) ||
+	if (!exmdb_client->get_named_propids(par.cur.dirc(), TRUE, xna, &xids) ||
 	    xids.size() != xna.size())
 		return ecRpcFailed;
 	for (auto id : xids)
@@ -4664,7 +4664,7 @@ static ec_error_t mr_start(rxparam &par, const mr_policy &policy)
 	const PROPNAME_ARRAY rq_propname = {std::size(rq_propname1), deconst(rq_propname1)};
 	PROPID_ARRAY propids;
 	if (!exmdb_client->get_named_propids(par.cur.dir.c_str(), false,
-	    &rq_propname, &propids) || propids.size() != rq_propname.size())
+	    rq_propname, &propids) || propids.size() != rq_propname.size())
 		return ecError;
 
 	auto &rq_prop = par.ctnt->proplist;
@@ -4811,7 +4811,7 @@ void rxparam::stamp_dlg_copies() const try
 	const PROPNAME_ARRAY pna = {std::size(names), deconst(names)};
 	for (const auto &c : dlg_copies) {
 		PROPID_ARRAY ids;
-		if (!exmdb_client->get_named_propids(c.dirc(), TRUE, &pna, &ids) ||
+		if (!exmdb_client->get_named_propids(c.dirc(), TRUE, pna, &ids) ||
 		    ids.size() != pna.size() || ids[0] == 0 || ids[1] == 0) {
 			mlog(LV_ERR, "ruleproc: %s: cannot map named properties", c.dirc());
 			continue;

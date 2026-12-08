@@ -67,9 +67,8 @@ BOOL exmdb_server::get_all_named_propids(const char *dir,
 	return false;
 }
 
-BOOL exmdb_server::get_named_propids(const char *dir,
-	BOOL b_create, const PROPNAME_ARRAY *ppropnames,
-	PROPID_ARRAY *ppropids)
+BOOL exmdb_server::get_named_propids(const char *dir, BOOL b_create,
+    std::span<const property_name> propnames, PROPID_ARRAY *ppropids)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -78,7 +77,7 @@ BOOL exmdb_server::get_named_propids(const char *dir,
 	if (!transact)
 		return false;
 	if (!common_util_get_named_propids(pdb->psqlite,
-	    b_create, *ppropnames, ppropids))
+	    b_create, propnames, ppropids))
 		return FALSE;
 	return transact.commit() == SQLITE_OK ? TRUE : false;
 }

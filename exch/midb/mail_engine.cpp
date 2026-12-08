@@ -1331,7 +1331,7 @@ static bool me_get_kw_propid(IDB_ITEM *pidb, const char *dir, propid_t &out)
 	const PROPERTY_NAME name = {MNID_STRING, PS_PUBLIC_STRINGS, 0, deconst("Keywords")};
 	const PROPNAME_ARRAY req = {1, deconst(&name)};
 	PROPID_ARRAY rsp{};
-	if (!exmdb_client->get_named_propids(dir, false, &req, &rsp) ||
+	if (!exmdb_client->get_named_propids(dir, false, req, &rsp) ||
 	    rsp.size() != 1)
 		return false;
 	out = pidb->kw_propid = rsp[0];
@@ -3844,7 +3844,7 @@ static int me_set_categories(const char *dir, uint64_t msg_id,
 	const PROPERTY_NAME kw_name = {MNID_STRING, PS_PUBLIC_STRINGS, 0, deconst("Keywords")};
 	const PROPNAME_ARRAY kw_req = {1, deconst(&kw_name)};
 	PROPID_ARRAY kw_rsp{};
-	if (!exmdb_client->get_named_propids(dir, TRUE, &kw_req, &kw_rsp) ||
+	if (!exmdb_client->get_named_propids(dir, TRUE, kw_req, &kw_rsp) ||
 	    kw_rsp.size() != 1 || kw_rsp[0] == 0)
 		return MIDB_E_MDB_SETMSGPROPS;
 	const proptag_t tags[] = {PROP_TAG(PT_MV_UNICODE, kw_rsp[0])};

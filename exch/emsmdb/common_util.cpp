@@ -1366,7 +1366,7 @@ static bool common_util_get_propids(const PROPNAME_ARRAY &names,
 	PROPID_ARRAY *ppropids)
 {
 	return exmdb_client->get_named_propids(common_util_get_dir(), false,
-	       &names, ppropids);
+	       names, ppropids);
 }
 
 static BOOL common_util_get_propname(propid_t propid, PROPERTY_NAME **pppropname) try
@@ -1435,7 +1435,7 @@ static bool cu_deposit_repr_copy(logon_object &logon,
 	PROPID_ARRAY name_rsp;
 	/* Avoid autocreation of the NP in the delegate if it is absent. */
 	if (!exmdb_client->get_named_propids(mres.maildir.c_str(), FALSE,
-	    &name_req, &name_rsp) || name_rsp.size() != name_req.size()) {
+	    name_req, &name_rsp) || name_rsp.size() != name_req.size()) {
 		mlog(LV_WARN, "W-1285: cannot resolve the copy settings of <%s>, "
 			"so no copy of %s was deposited", delegator, log_id);
 		return false;
@@ -1622,7 +1622,7 @@ static ec_error_t cu_set_mfn_props(const char *dir, const MESSAGE_CONTENT &rq,
 		names.emplace_back(x.name);
 	const PROPNAME_ARRAY pna = {static_cast<uint16_t>(names.size()), names.data()};
 	PROPID_ARRAY ids;
-	if (!exmdb_client->get_named_propids(dir, true, &pna, &ids) ||
+	if (!exmdb_client->get_named_propids(dir, true, pna, &ids) ||
 	    ids.size() != names.size() ||
 	    std::find(ids.cbegin(), ids.cend(), 0) != ids.cend())
 		return ecRpcFailed;

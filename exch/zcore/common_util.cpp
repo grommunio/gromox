@@ -1002,14 +1002,14 @@ static bool common_util_get_propids(const PROPNAME_ARRAY &names,
 	PROPID_ARRAY *ppropids)
 {
 	return exmdb_client->get_named_propids(common_util_get_dir(),
-	       false, &names, ppropids);
+	       false, names, ppropids);
 }
 
 static bool common_util_get_propids_create(const PROPNAME_ARRAY &names,
     PROPID_ARRAY *ids)
 {
 	return exmdb_client->get_named_propids(common_util_get_dir(),
-	       TRUE, &names, ids);
+	       TRUE, names, ids);
 }
 
 static BOOL common_util_get_propname(propid_t propid, PROPERTY_NAME **pppropname) try
@@ -1069,7 +1069,7 @@ static bool cu_deposit_repr_copy(store_object &store,
 	const PROPNAME_ARRAY name_req = {np_count, deconst(xn)};
 	PROPID_ARRAY name_rsp;
 	if (!exmdb_client->get_named_propids(mres.maildir.c_str(), false,
-	    &name_req, &name_rsp) || name_rsp.size() != name_req.size()) {
+	    name_req, &name_rsp) || name_rsp.size() != name_req.size()) {
 		mlog(LV_WARN, "W-1197: cannot resolve the copy settings of <%s>, "
 			"so no copy of %s was deposited", delegator, log_id);
 		return false;
@@ -2062,7 +2062,7 @@ void *cu_read_storenamedprop(const char *dir, const GUID &guid,
 	const PROPERTY_NAME xn = {MNID_STRING, guid, 0, deconst(name)};
 	const PROPNAME_ARRAY name_req = {1, deconst(&xn)};
 	PROPID_ARRAY name_rsp{};
-	if (!exmdb_client->get_named_propids(dir, false, &name_req, &name_rsp) ||
+	if (!exmdb_client->get_named_propids(dir, false, name_req, &name_rsp) ||
 	    name_rsp.size() != name_req.size() || name_rsp[0] == 0)
 		return nullptr;
 	auto proptag = PROP_TAG(proptype, name_rsp[0]);
@@ -2081,7 +2081,7 @@ errno_t cu_write_storenamedprop(const char *dir, const GUID &guid,
 	const PROPERTY_NAME xn = {MNID_STRING, guid, 0, deconst(name)};
 	const PROPNAME_ARRAY name_req = {1, deconst(&xn)};
 	PROPID_ARRAY name_rsp{};
-	if (!exmdb_client->get_named_propids(dir, true, &name_req, &name_rsp) ||
+	if (!exmdb_client->get_named_propids(dir, true, name_req, &name_rsp) ||
 	    name_rsp.size() != name_req.size() || name_rsp[0] == 0)
 		return EINVAL;
 	TAGGED_PROPVAL pv = {PROP_TAG(proptype, name_rsp[0])};

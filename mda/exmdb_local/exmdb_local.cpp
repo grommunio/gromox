@@ -239,7 +239,7 @@ static bool exmdb_local_get_propids(const PROPNAME_ARRAY &names,
     PROPID_ARRAY *ppropids)
 {
 	return exmdb_client_remote::get_named_propids(g_storedir, true,
-	       &names, ppropids);
+	       names, ppropids);
 }
 
 static void lq_report(unsigned int qid, unsigned long long mid, const char *txt,

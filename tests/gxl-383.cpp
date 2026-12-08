@@ -18,7 +18,7 @@ static uint32_t propid_elist(const char *dir)
 	const PROPNAME_ARRAY pna = {1, deconst(&pn)};
 	PROPID_ARRAY pia{};
 
-	if (!exmdb_client->get_named_propids(dir, false, &pna, &pia))
+	if (!exmdb_client->get_named_propids(dir, false, pna, &pia))
 		return 0;
 	if (pia.size() != 1)
 		return 0;

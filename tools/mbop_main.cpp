@@ -285,7 +285,7 @@ errno_t resolvename(const GUID &guid, const char *name, bool create,
 	const PROPERTY_NAME xn = {MNID_STRING, guid, 0, deconst(name)};
 	const PROPNAME_ARRAY name_req = {1, deconst(&xn)};
 	PROPID_ARRAY name_rsp{};
-	if (!exmdb_client->get_named_propids(g_storedir, create, &name_req, &name_rsp))
+	if (!exmdb_client->get_named_propids(g_storedir, create, name_req, &name_rsp))
 		return EINVAL;
 	if (name_rsp.size() != name_req.size())
 		return EINVAL;

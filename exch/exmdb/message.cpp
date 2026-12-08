@@ -1327,7 +1327,7 @@ BOOL exmdb_server::clear_submit(const char *dir,
 }
 
 static bool message_read_message(const db_conn &, cpid_t, uint64_t, MESSAGE_CONTENT **);
-static bool message_get_propids(const PROPNAME_ARRAY &, PROPID_ARRAY *);
+static bool message_get_propids(std::span<const property_name>, PROPID_ARRAY *);
 static BOOL message_get_propname(propid_t, PROPERTY_NAME **);
 
 /**
@@ -2380,7 +2380,7 @@ static bool message_write_message(bool b_internal, const db_conn &db,
 	       PR_LOCAL_COMMIT_TIME_MAX, &nt_time, &b_result);
 }
 
-static bool message_get_propids(const PROPNAME_ARRAY &names,
+static bool message_get_propids(std::span<const property_name> names,
 	PROPID_ARRAY *ppropids)
 {
 	auto psqlite = g_sqlite_for_oxcmail;

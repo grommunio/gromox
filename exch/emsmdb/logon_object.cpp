@@ -242,7 +242,7 @@ ec_error_t logon_object::get_named_propids(BOOL b_create,
 		return ecSuccess;
 
 	if (!exmdb_client->get_named_propids(plogon->dir, b_create,
-	    &tmp_propnames, &tmp_propids))
+	    tmp_propnames, &tmp_propids))
 		return ecRpcFailed;
 	if (tmp_propids.size() != tmp_propnames.size())
 		return ecError;
