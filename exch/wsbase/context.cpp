@@ -8367,9 +8367,8 @@ tSubscriptionId context::subscribe(const std::vector<sFolderId> &folderIds,
 	auto mgr = m_be.make_submgr(subscriptionId, m_auth_info.username);
 	if (folderIds.empty()) {
 		mgr->mailboxInfo = getMailboxInfo(m_auth_info.maildir, false);
-		mgr->inner_subs.emplace_back(m_be.subscribe(m_auth_info.maildir,
-			eventMask, true, eid_t(1, PRIVATE_FID_IPMSUBTREE),
-			subscriptionId.tsub_rawkey));
+		m_be.subscribe(m_auth_info.maildir, eventMask, true,
+			eid_t(1, PRIVATE_FID_IPMSUBTREE), *mgr);
 		return subscriptionId;
 	}
 	std::string target;
@@ -8391,8 +8390,7 @@ tSubscriptionId context::subscribe(const std::vector<sFolderId> &folderIds,
 	}
 	/* Filtered in backend::event */
 	if (!mgr->folders.empty())
-		mgr->inner_subs.emplace_back(m_be.subscribe(maildir,
-			eventMask, true, 0, subscriptionId.tsub_rawkey));
+		m_be.subscribe(maildir, eventMask, true, 0, *mgr);
 	return subscriptionId;
 }
 

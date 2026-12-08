@@ -256,6 +256,7 @@ const std::unordered_map<std::string, EWSPlugin::Handler> EWSPlugin::requestMap 
 ///////////////////////////////////////////////////////////////////////////////
 
 static void ews_event_proc(const char*, BOOL table, uint32_t, const DB_NOTIFY*);
+static void ews_rearm_proc(const char *);
 
 /**
  * @brief      Preprocess request
@@ -409,7 +410,8 @@ EWSPlugin::EWSPlugin() : backend("ews")
 {
 	loadConfig();
 	contexts.resize(get_context_num());
-	start(ews_event_proc);
+	start(reinterpret_cast<void *>(ews_event_proc),
+	      reinterpret_cast<void *>(ews_rearm_proc));
 }
 
 /**
@@ -719,4 +721,10 @@ static void ews_event_proc(const char* dir, BOOL table, uint32_t ID, const DB_NO
 {
 	if (g_ews_plugin)
 		g_ews_plugin->event(dir, table, ID, notification);
+}
+
+static void ews_rearm_proc(const char *dir)
+{
+	if (g_ews_plugin)
+		g_ews_plugin->rearm(dir);
 }
