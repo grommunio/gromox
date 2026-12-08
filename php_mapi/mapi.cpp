@@ -2468,7 +2468,7 @@ static ZEND_FUNCTION(mapi_getidsfromnames)
 	if (err != ecSuccess)
 		pthrow(err);
 	auto result = zclient_getnamedpropids(pstore->hsession,
-	              pstore->hobject, &propnames, &propids);
+	              pstore->hobject, propnames, &propids);
 	if (result != ecSuccess)
 		pthrow(result);
 	zarray_init(return_value);

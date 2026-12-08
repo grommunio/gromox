@@ -112,15 +112,12 @@ static BOOL container_object_get_pidlids(PROPTAG_ARRAY *pproptags)
 	zs_objtype mapi_type;
 	PROPID_ARRAY propids;
 	PROPERTY_NAME propname_buff[9];
-	PROPNAME_ARRAY propnames;
 	
 	auto pinfo = zs_get_info();
 	auto handle = pinfo->ptree->get_store_handle(TRUE, pinfo->user_id);
 	auto pstore = pinfo->ptree->get_object<store_object>(handle, &mapi_type);
 	if (pstore == nullptr || mapi_type != zs_objtype::store)
 		return FALSE;
-	propnames.count = 9;
-	propnames.ppropname = propname_buff;
 	for (size_t i = 0; i < std::size(propname_buff); ++i) {
 		propname_buff[i].guid = PSETID_Address;
 		propname_buff[i].kind = MNID_ID;
@@ -134,14 +131,14 @@ static BOOL container_object_get_pidlids(PROPTAG_ARRAY *pproptags)
 	propname_buff[6].lid = PidLidEmail3DisplayName;
 	propname_buff[7].lid = PidLidEmail3AddressType;
 	propname_buff[8].lid = PidLidEmail3EmailAddress;
-	auto err = pstore->get_named_propids(false, &propnames, &propids);
+	auto err = pstore->get_named_propids(false, propname_buff, &propids);
 	if (err != ecSuccess)
 		return false;
-	if (propids.size() != propnames.size() || propids.size() != 9)
+	if (propids.size() != std::size(propname_buff) || propids.size() != 9)
 		return FALSE;
-	for (size_t i = 0; i < 9; ++i)
+	for (size_t i = 0; i < std::size(propname_buff); ++i)
 		pproptags->pproptag[i] = PROP_TAG(PT_UNICODE, propids[i]);
-	pproptags->count = 9;
+	pproptags->count = std::size(propname_buff);
 	return TRUE;
 }
 

@@ -3879,7 +3879,7 @@ ec_error_t zs_openembedded(GUID hsession,
 }
 
 ec_error_t zs_getnamedpropids(GUID hsession, uint32_t hstore,
-	const PROPNAME_ARRAY *ppropnames, PROPID_ARRAY *ppropids)
+    std::span<const property_name> ppropnames, PROPID_ARRAY *ppropids)
 {
 	zs_objtype mapi_type;
 	auto pinfo = zs_query_session(hsession);

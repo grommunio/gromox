@@ -719,7 +719,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_getnamedpropids::view_t &d
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_uint32(d.hstore));
-	TRY(x.p_propname_a(*d.ppropnames));
+	TRY(x.p_propname_a(d.ppropnames));
 	return pack_result::ok;
 }
 

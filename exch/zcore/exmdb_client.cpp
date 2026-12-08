@@ -28,11 +28,9 @@ int exmdb_client_run_front(const char *dir)
 bool exmdb_client_get_named_propid(const char *dir, bool b_create,
     const property_name &name, propid_t *ppropid)
 {
-	auto ppropname = &name;
 	PROPID_ARRAY tmp_propids;
-	const PROPNAME_ARRAY tmp_propnames = {1, deconst(ppropname)};
 	if (!exmdb_client->get_named_propids(dir,
-	    b_create, tmp_propnames, &tmp_propids) || tmp_propids.size() != 1)
+	    b_create, {&name, 1}, &tmp_propids) || tmp_propids.size() != 1)
 		return FALSE;	
 	*ppropid = tmp_propids[0];
 	return TRUE;

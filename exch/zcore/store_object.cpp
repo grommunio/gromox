@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
-// SPDX-FileCopyrightText: 2021–2025 grommunio GmbH
+// SPDX-FileCopyrightText: 2021–2026 grommunio GmbH
 // This file is part of Gromox.
 #ifdef HAVE_CONFIG_H
 #	include "config.h"
@@ -205,34 +205,33 @@ ec_error_t store_object::get_named_propnames(std::span<const propid_t> propids,
 }
 
 ec_error_t store_object::get_named_propids(BOOL b_create,
-    const PROPNAME_ARRAY *ppropnames, PROPID_ARRAY *ppropids) try
+    std::span<const property_name> names, PROPID_ARRAY *ppropids) try
 {
 	auto &propids = *ppropids;
 	PROPID_ARRAY tmp_propids;
 	PROPNAME_ARRAY tmp_propnames;
 	
-	if (0 == ppropnames->count) {
+	if (names.empty()) {
 		ppropids->clear();
 		return ecSuccess;
 	}
-	auto pindex_map = cu_alloc<int>(ppropnames->count);
+	auto pindex_map = cu_alloc<int>(names.size());
 	if (pindex_map == nullptr)
 		return ecServerOOM;
-	propids.resize(ppropnames->count);
+	propids.resize(names.size());
 	tmp_propnames.count = 0;
-	tmp_propnames.ppropname = cu_alloc<PROPERTY_NAME>(ppropnames->count);
+	tmp_propnames.ppropname = cu_alloc<PROPERTY_NAME>(names.size());
 	if (tmp_propnames.ppropname == nullptr)
 		return ecServerOOM;
 	auto pstore = this;
-	for (size_t i = 0; i < ppropnames->count; ++i) {
-		if (ppropnames->ppropname[i].guid == PS_MAPI) {
-			propids[i] = ppropnames->ppropname[i].kind == MNID_ID ?
-			                       ppropnames->ppropname[i].lid : 0;
+	for (size_t i = 0; i < names.size(); ++i) {
+		if (names[i].guid == PS_MAPI) {
+			propids[i] = names[i].kind == MNID_ID ? names[i].lid : 0;
 			pindex_map[i] = i;
 			continue;
 		}
 		std::string ps;
-		if (!propname_to_packed(ppropnames->ppropname[i], ps)) {
+		if (!propname_to_packed(names[i], ps)) {
 			propids[i] = 0;
 			pindex_map[i] = i;
 			continue;
@@ -242,7 +241,7 @@ ec_error_t store_object::get_named_propids(BOOL b_create,
 			pindex_map[i] = i;
 			propids[i] = iter->second;
 		} else {
-			tmp_propnames.ppropname[tmp_propnames.count++] = ppropnames->ppropname[i];
+			tmp_propnames.ppropname[tmp_propnames.count++] = names[i];
 			pindex_map[i] = -tmp_propnames.count;
 		}
 	}
@@ -253,13 +252,12 @@ ec_error_t store_object::get_named_propids(BOOL b_create,
 		return ecRpcFailed;
 	if (tmp_propids.size() != tmp_propnames.size())
 		return ecError;
-	for (size_t i = 0; i < ppropnames->count; ++i) {
+	for (size_t i = 0; i < names.size(); ++i) {
 		if (pindex_map[i] >= 0)
 			continue;
 		propids[i] = tmp_propids[-pindex_map[i]-1];
 		if (propids[i] != 0)
-			store_object_cache_propname(pstore,
-				propids[i], ppropnames->ppropname[i]);
+			store_object_cache_propname(pstore, propids[i], names[i]);
 	}
 	return ecSuccess;
 } catch (const std::bad_alloc &) {

@@ -406,8 +406,14 @@ struct zcreq_openembedded final : public zcreq {
 	uint32_t hattachment = 0, flags = 0;
 };
 
+struct zcreq_getnamedpropids_v final : public zcreq {
+	GUID hsession{};
+	uint32_t hstore = 0;
+	std::span<const property_name> ppropnames;
+};
+
 struct zcreq_getnamedpropids final : public zcreq {
-	using view_t = zcreq_getnamedpropids;
+	using view_t = zcreq_getnamedpropids_v;
 	GUID hsession{};
 	uint32_t hstore = 0;
 	PROPNAME_ARRAY *ppropnames = nullptr;

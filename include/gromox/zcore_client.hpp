@@ -70,7 +70,7 @@ ZCIDL(getpropvals, (GUID hsession, uint32_t hobject, const std::optional<proptag
 ZCIDL(deletepropvals, (GUID hsession, uint32_t hobject, proptag_cspan pproptags))
 ZCIDL(setmessagereadflag, (GUID hsession, uint32_t hmessage, uint32_t flags))
 ZCIDL(openembedded, (GUID hsession, uint32_t hattachment, uint32_t flags, IDLOUT uint32_t *hobject))
-ZCIDL(getnamedpropids, (GUID hsession, uint32_t hstore, const PROPNAME_ARRAY *ppropnames, IDLOUT PROPID_ARRAY *propids))
+ZCIDL(getnamedpropids, (GUID hsession, uint32_t hstore, std::span<const property_name> ppropnames, IDLOUT PROPID_ARRAY *propids))
 ZCIDL(getpropnames, (GUID hsession, uint32_t hstore, std::span<const gromox::propid_t> ppropids, IDLOUT PROPNAME_ARRAY *propnames))
 ZCIDL(copyto, (GUID hsession, uint32_t hsrcobject, proptag_cspan pexclude_proptags, uint32_t hdstobject, uint32_t flags))
 ZCIDL(savechanges, (GUID hsession, uint32_t hobject))

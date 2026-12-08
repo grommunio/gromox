@@ -1,6 +1,6 @@
 #!/usr/bin/perl
 # SPDX-License-Identifier: MIT
-# SPDX-FileCopyrightText: 2021–2025 grommunio GmbH
+# SPDX-FileCopyrightText: 2021–2026 grommunio GmbH
 # This file is part of Gromox.
 use Getopt::Long;
 use strict;
@@ -42,8 +42,11 @@ while (<STDIN>) {
 		if (scalar(@$oargs) > 0) {
 			print "\tauto &r = *r1;\n";
 		}
+		sub sderef {
+			return $_[0] eq "std::span<const property_name>" ? "*" : "";
+		}
 		print "\tr1->result = zs_$func(", join(", ",
-			(map { my($type, $field) = @$_; $type =~ m{::optional<} ? "optional_ptr(q.$field)" : "q.$field"; } @$iargs),
+			(map { my($type, $field) = @$_; $type =~ m{::optional<} ? "optional_ptr(q.$field)" : &sderef($type)."q.$field"; } @$iargs),
 			(map { my($type, $field) = @$_; (substr($type, -1, 1) eq "&" ? "" : "&")."r.$field"; } @$oargs),
 		), ");\n";
 		print "\tr0 = std::move(r1);\n";
