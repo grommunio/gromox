@@ -317,10 +317,10 @@ size_t PROBLEM_ARRAY::indexof(proptag_t tag) const
 	return npos;
 }
 
-bool PROBLEM_ARRAY::have_index(unsigned int i) const
+bool PROBLEM_ARRAY::have_index(unsigned int sought_idx) const
 {
 	for (size_t j = 0; j < count; ++j)
-		if (pproblem[i].index == i)
+		if (pproblem[j].index == sought_idx)
 			return true;
 	return false;
 }
