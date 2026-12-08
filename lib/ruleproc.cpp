@@ -490,10 +490,9 @@ static bool rx_xrule_npmap(const char *dir, const NAMEDPROPERTY_INFO &info,
 {
 	if (info.count == 0)
 		return true;
-	const PROPNAME_ARRAY names = {info.count, info.ppropname};
 	PROPID_ARRAY ids;
-	if (!exmdb_client->get_named_propids(dir, TRUE, names, &ids) ||
-	    ids.size() != info.count)
+	if (!exmdb_client->get_named_propids(dir, TRUE,
+	    {info.ppropname, info.count}, &ids) || ids.size() != info.count)
 		return false;
 	for (unsigned int i = 0; i < info.count; ++i)
 		if (ids[i] != 0)
@@ -3095,10 +3094,9 @@ static ec_error_t mr_keep_attendee_props(rxparam &par,
 		{MNID_ID, PSETID_Common, PidLidReminderTime},
 		{MNID_ID, PSETID_Common, PidLidReminderSignalTime},
 	};
-	const PROPNAME_ARRAY xna = {std::size(xnames), deconst(xnames)};
 	PROPID_ARRAY xid;
 	if (!exmdb_client->get_named_propids(par.cur.dirc(), true,
-	    xna, &xid) || xid.size() != xna.size())
+	    xnames, &xid) || xid.size() != std::size(xnames))
 		return ecRpcFailed;
 	for (auto id : xid)
 		if (id == 0)
@@ -3231,11 +3229,10 @@ static ec_error_t mr_info_update(rxparam &par, std::span<const propid_t> propids
 	    it->mid, &cal) || cal == nullptr)
 		return ecSuccess;
 	auto ch = mr_change_highlight(*par.ctnt, *cal, propids);
-	const PROPERTY_NAME chname = {MNID_ID, PSETID_Appointment, PidLidChangeHighlight};
-	const PROPNAME_ARRAY chnames = {1, deconst(&chname)};
+	const property_name chnames[] = {{MNID_ID, PSETID_Appointment, PidLidChangeHighlight}};
 	PROPID_ARRAY chid;
 	if (!exmdb_client->get_named_propids(par.cur.dirc(), true,
-	    chnames, &chid) || chid.size() != 1 || chid[0] == 0)
+	    chnames, &chid) || chid.size() != std::size(chnames) || chid[0] == 0)
 		return ecRpcFailed;
 	std::vector<TAGGED_PROPVAL> rqvals{{PROP_TAG(PT_LONG, chid[0]), &ch}};
 	auto &cprop = cal->proplist;
@@ -3959,10 +3956,9 @@ static ec_error_t mr_cancel_occurrence(rxparam &par, std::span<const propid_t> p
 		{MNID_ID, PSETID_Common, PidLidCommonStart},
 		{MNID_ID, PSETID_Common, PidLidCommonEnd},
 	};
-	const PROPNAME_ARRAY xna = {std::size(xnames), deconst(xnames)};
 	PROPID_ARRAY xids;
-	if (!exmdb_client->get_named_propids(par.cur.dirc(), TRUE, xna, &xids) ||
-	    xids.size() != xna.size())
+	if (!exmdb_client->get_named_propids(par.cur.dirc(), TRUE, xnames, &xids) ||
+	    xids.size() != std::size(xnames))
 		return ecRpcFailed;
 	for (auto id : xids)
 		if (id == 0)
@@ -4219,10 +4215,9 @@ static ec_error_t mr_update_occurrence(rxparam &par, std::span<const propid_t> p
 		{MNID_ID, PSETID_Common, PidLidCommonEnd},
 		{MNID_ID, PSETID_Appointment, PidLidIntendedBusyStatus},
 	};
-	const PROPNAME_ARRAY xna = {std::size(xnames), deconst(xnames)};
 	PROPID_ARRAY xids;
-	if (!exmdb_client->get_named_propids(par.cur.dirc(), TRUE, xna, &xids) ||
-	    xids.size() != xna.size())
+	if (!exmdb_client->get_named_propids(par.cur.dirc(), TRUE, xnames, &xids) ||
+	    xids.size() != std::size(xnames))
 		return ecRpcFailed;
 	for (auto id : xids)
 		if (id == 0)
@@ -4630,7 +4625,7 @@ static ec_error_t mr_start(rxparam &par, const mr_policy &policy)
 		return ecSuccess;
 
 	/* Obtain namedprop mappings to supplant @rq_prop */
-	const PROPERTY_NAME rq_propname1[] = {
+	const property_name rq_propname[] = {
 		/* Order as per enum */
 		{MNID_ID, PSETID_Appointment, PidLidRecurring},
 		{MNID_ID, PSETID_Appointment, PidLidResponseStatus},
@@ -4660,11 +4655,10 @@ static ec_error_t mr_start(rxparam &par, const mr_policy &policy)
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentReplyTime},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentReplyName},
 	};
-	static_assert(std::size(rq_propname1) == l_reply_name + 1);
-	const PROPNAME_ARRAY rq_propname = {std::size(rq_propname1), deconst(rq_propname1)};
+	static_assert(std::size(rq_propname) == l_reply_name + 1);
 	PROPID_ARRAY propids;
 	if (!exmdb_client->get_named_propids(par.cur.dir.c_str(), false,
-	    rq_propname, &propids) || propids.size() != rq_propname.size())
+	    rq_propname, &propids) || propids.size() != std::size(rq_propname))
 		return ecError;
 
 	auto &rq_prop = par.ctnt->proplist;
@@ -4808,11 +4802,10 @@ void rxparam::stamp_dlg_copies() const try
 		{MNID_ID, PSETID_CalendarAssistant, PidLidServerProcessed},
 		{MNID_ID, PSETID_CalendarAssistant, PidLidServerProcessingActions},
 	};
-	const PROPNAME_ARRAY pna = {std::size(names), deconst(names)};
 	for (const auto &c : dlg_copies) {
 		PROPID_ARRAY ids;
-		if (!exmdb_client->get_named_propids(c.dirc(), TRUE, pna, &ids) ||
-		    ids.size() != pna.size() || ids[0] == 0 || ids[1] == 0) {
+		if (!exmdb_client->get_named_propids(c.dirc(), TRUE, names, &ids) ||
+		    ids.size() != std::size(names) || ids[0] == 0 || ids[1] == 0) {
 			mlog(LV_ERR, "ruleproc: %s: cannot map named properties", c.dirc());
 			continue;
 		}

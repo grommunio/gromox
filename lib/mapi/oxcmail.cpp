@@ -1697,10 +1697,10 @@ static void oxcmail_remove_flag_properties(
 	};
 	enum { l_duedate = 0, l_startdate, l_datecompl };
 	static_assert(l_datecompl + 1 == std::size(propname_buff));
-	const PROPNAME_ARRAY propnames = {std::size(propname_buff), deconst(propname_buff)};
 	
 	pmsg->proplist.erase(PR_FLAG_COMPLETE_TIME);
-	if (!get_propids(propnames, &propids) || propids.size() != 3)
+	if (!get_propids(propname_buff, &propids) ||
+	    propids.size() != std::size(propname_buff))
 		return;
 	pmsg->proplist.erase(PROP_TAG(PT_SYSTIME, propids[l_duedate]));
 	pmsg->proplist.erase(PROP_TAG(PT_SYSTIME, propids[l_startdate]));
@@ -2799,10 +2799,9 @@ std::unique_ptr<message_content, mc_delete> oxcmail_converter::inet_to_mapi(cons
 		 * all-hidden in O(1) without creating redundant information
 		 * like this property.
 		 */
-		const PROPERTY_NAME namequeries[] = {{MNID_ID, PSETID_Common, PidLidSmartNoAttach}};
-		const PROPNAME_ARRAY propnames = {std::size(namequeries), deconst(namequeries)};
+		const property_name nq = {MNID_ID, PSETID_Common, PidLidSmartNoAttach};
 		PROPID_ARRAY propids;
-		if (!get_propids(propnames, &propids) || propids.size() != 1)
+		if (!get_propids({&nq, 1}, &propids) || propids.size() != 1)
 			return imp_null;
 		uint8_t tmp_byte = 1;
 		if (pmsg->proplist.set(PROP_TAG(PT_BOOLEAN, propids[0]), &tmp_byte) != ecSuccess)

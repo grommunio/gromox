@@ -158,8 +158,7 @@ static bool oxvcard_get_propids(PROPID_ARRAY *ppropids, GET_PROPIDS get_propids)
 	/* 0x18 */
 		{MNID_ID, PSETID_Address, PidLidFileUnderId},
 	};
-	const PROPNAME_ARRAY propnames = {std::size(bf), deconst(bf)};
-	return get_propids(propnames, ppropids);
+	return get_propids(bf, ppropids);
 }
 
 static bool is_photo(const char *t)

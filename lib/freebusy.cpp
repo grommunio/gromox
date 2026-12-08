@@ -45,7 +45,7 @@ struct freebusy_tags {
 
 freebusy_tags::freebusy_tags(const char *dir)
 {
-	static const PROPERTY_NAME propname_buff[] = {
+	static const property_name propnames[] = {
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole},
 		{MNID_ID, PSETID_Appointment, PidLidBusyStatus},
@@ -62,11 +62,9 @@ freebusy_tags::freebusy_tags(const char *dir)
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentTimeZoneDefinitionRecur},
 		{MNID_ID, PSETID_Appointment, PidLidExceptionReplaceTime},
 	};
-
-	const PROPNAME_ARRAY propnames = {std::size(propname_buff), deconst(propname_buff)};
 	PROPID_ARRAY ids;
 	if (exmdb_client->get_named_propids(dir, false, propnames, &ids) &&
-	    ids.size() == propnames.size()) {
+	    ids.size() == std::size(propnames)) {
 		apptstartwhole = PROP_TAG(PT_SYSTIME, ids[0]);
 		apptendwhole   = PROP_TAG(PT_SYSTIME, ids[1]);
 		busystatus     = PROP_TAG(PT_LONG,    ids[2]);
