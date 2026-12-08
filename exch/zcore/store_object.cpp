@@ -61,12 +61,12 @@ static bool propname_to_packed(const PROPERTY_NAME &n, std::string &dst)
 }
 
 static ec_error_t store_object_cache_propname(store_object *pstore,
-    propid_t propid, const PROPERTY_NAME *ppropname) try
+    propid_t propid, const property_name &name) try
 {
 	std::string s;
-	if (!propname_to_packed(*ppropname, s))
+	if (!propname_to_packed(name, s))
 		return ecError;
-	pstore->propid_hash.emplace(propid, *ppropname);
+	pstore->propid_hash.emplace(propid, name);
 	pstore->propname_hash.emplace(std::move(s), propid);
 	return ecSuccess;
 } catch (const std::bad_alloc &) {
@@ -196,7 +196,7 @@ ec_error_t store_object::get_named_propnames(std::span<const propid_t> propids,
 		if (ppropnames->ppropname[i].kind == MNID_ID ||
 		    ppropnames->ppropname[i].kind == MNID_STRING)
 			store_object_cache_propname(pstore,
-				propids[i], ppropnames->ppropname + i);
+				propids[i], ppropnames->ppropname[i]);
 	}
 	return ecSuccess;
 } catch (const std::bad_alloc &) {
@@ -259,7 +259,7 @@ ec_error_t store_object::get_named_propids(BOOL b_create,
 		propids[i] = tmp_propids[-pindex_map[i]-1];
 		if (propids[i] != 0)
 			store_object_cache_propname(pstore,
-				propids[i], ppropnames->ppropname + i);
+				propids[i], ppropnames->ppropname[i]);
 	}
 	return ecSuccess;
 } catch (const std::bad_alloc &) {

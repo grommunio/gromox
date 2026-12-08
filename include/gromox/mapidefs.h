@@ -1103,15 +1103,16 @@ struct GX_EXPORT PERMISSION_SET {
 	PERMISSION_ROW *prows = nullptr;
 };
 
-struct GX_EXPORT PROPERTY_NAME {
+struct GX_EXPORT property_name {
 	uint8_t kind = 0;
 	GUID guid{};
 	uint32_t lid = 0;
 	char *pname = nullptr;
 
-	inline bool operator==(const PROPERTY_NAME& o) const
+	inline bool operator==(const property_name &o) const
 	{return kind == o.kind && guid == o.guid && (kind == MNID_STRING? !strcmp(pname, o.pname) : lid == o.lid);}
 };
+using PROPERTY_NAME = property_name;
 
 struct GX_EXPORT PROPERTY_XNAME {
 	PROPERTY_XNAME() = default;
