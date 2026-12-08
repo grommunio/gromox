@@ -254,7 +254,7 @@ BOOL cu_get_propname(propid_t propid, PROPERTY_NAME **pppropname) try
 	PROPNAME_ARRAY propnames;
 	
 	if (!exmdb_client->get_named_propnames(cu_get_maildir(),
-	    {propid}, &propnames) || propnames.size() != 1)
+	    {&propid, 1}, &propnames) || propnames.size() != 1)
 		return FALSE;	
 	*pppropname = propnames.ppropname;
 	return TRUE;

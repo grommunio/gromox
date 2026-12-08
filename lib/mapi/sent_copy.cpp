@@ -83,7 +83,7 @@ void npid_collect(const MESSAGE_CONTENT &ctnt, std::set<propid_t> &out)
  * on three of its recipients counts as four.
  */
 size_t npid_apply(TPROPVAL_ARRAY &props, const std::vector<propid_t> &src,
-    const PROPID_ARRAY &dst)
+    std::span<const propid_t> dst)
 {
 	/*
 	 * A target store which has reached MAXIMUM_PROPNAME_NUMBER makes
@@ -108,7 +108,7 @@ size_t npid_apply(TPROPVAL_ARRAY &props, const std::vector<propid_t> &src,
 }
 
 size_t npid_apply(MESSAGE_CONTENT &ctnt, const std::vector<propid_t> &src,
-    const PROPID_ARRAY &dst)
+    std::span<const propid_t> dst)
 {
 	auto dropped = npid_apply(ctnt.proplist, src, dst);
 	if (ctnt.children.prcpts != nullptr)

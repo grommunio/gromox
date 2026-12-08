@@ -5105,7 +5105,7 @@ BOOL common_util_get_named_propids(sqlite3 *psqlite, BOOL b_create,
 }
 
 BOOL common_util_get_named_propnames(sqlite3 *psqlite,
-    const PROPID_ARRAY &propids, PROPNAME_ARRAY *ppropnames)
+    std::span<const propid_t> propids, PROPNAME_ARRAY *ppropnames)
 {
 	char *ptoken;
 	char temp_name[1024];

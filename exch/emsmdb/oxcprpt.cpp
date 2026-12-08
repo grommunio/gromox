@@ -64,7 +64,7 @@ ec_error_t rop_getpropertyidsfromnames(uint8_t flags,
 	return plogon->get_named_propids(b_create, ppropnames, ppropids);
 }
 
-ec_error_t rop_getnamesfrompropertyids(const PROPID_ARRAY &ppropids,
+ec_error_t rop_getnamesfrompropertyids(std::span<const propid_t> ppropids,
     PROPNAME_ARRAY *ppropnames, LOGMAP *plogmap, uint8_t logon_id, uint32_t hin)
 {
 	ems_objtype object_type;

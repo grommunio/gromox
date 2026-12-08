@@ -147,7 +147,7 @@ bool store_object::primary_mode() const
 	return pinfo->user_id == account_id;
 }
 
-ec_error_t store_object::get_named_propnames(const PROPID_ARRAY &propids,
+ec_error_t store_object::get_named_propnames(std::span<const propid_t> propids,
     PROPNAME_ARRAY *ppropnames) try
 {
 	PROPID_ARRAY tmp_propids;

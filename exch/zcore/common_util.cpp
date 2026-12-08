@@ -1019,7 +1019,7 @@ static BOOL common_util_get_propname(propid_t propid, PROPERTY_NAME **pppropname
 	PROPNAME_ARRAY propnames;
 	
 	if (!exmdb_client->get_named_propnames(common_util_get_dir(),
-	    {propid}, &propnames) || propnames.size() != 1)
+	    {&propid, 1}, &propnames) || propnames.size() != 1)
 		return FALSE;
 	*pppropname = propnames.ppropname;
 	return TRUE;

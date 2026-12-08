@@ -69,8 +69,12 @@ struct exreq_get_named_propids final : public exreq {
 	PROPNAME_ARRAY *ppropnames = nullptr;
 };
 
+struct exreq_get_named_propnames_v final : public exreq {
+	std::span<const gromox::propid_t> ppropids;
+};
+
 struct exreq_get_named_propnames final : public exreq {
-	using view_t = exreq_get_named_propnames;
+	using view_t = exreq_get_named_propnames_v;
 	PROPID_ARRAY ppropids{};
 };
 

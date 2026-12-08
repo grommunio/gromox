@@ -213,7 +213,7 @@ static BOOL cu_get_propname(propid_t propid, PROPERTY_NAME **name) try
 {
 	PROPNAME_ARRAY names = {};
 	if (!exmdb_client_remote::get_named_propnames(rp_storedir,
-	    {propid}, &names) || names.size() != 1)
+	    {&propid, 1}, &names) || names.size() != 1)
 		return false;
 	*name = &names.ppropname[0];
 	return TRUE;
@@ -324,7 +324,7 @@ static void rx_npid_collect(const MESSAGE_CONTENT &ctnt, std::set<uint16_t> &m)
  * removal.
  */
 static size_t rx_npid_transform(TPROPVAL_ARRAY &props,
-    const std::vector<uint16_t> &src, const PROPID_ARRAY &dst)
+    const std::vector<uint16_t> &src, std::span<const propid_t> dst)
 {
 	std::vector<proptag_t> drop;
 	for (const auto &pv : props) {
@@ -352,7 +352,7 @@ static size_t rx_npid_transform(TPROPVAL_ARRAY &props,
 }
 
 static size_t rx_npid_transform(MESSAGE_CONTENT &ctnt,
-    const std::vector<uint16_t> &src, const PROPID_ARRAY &dst)
+    const std::vector<uint16_t> &src, std::span<const propid_t> dst)
 {
 	size_t dropped = rx_npid_transform(ctnt.proplist, src, dst);
 	if (ctnt.children.prcpts != nullptr)
@@ -2532,7 +2532,7 @@ static ec_error_t mr_mark_done(rxparam &par, bool set_read = true)
 }
 
 /* Turn the meeting request into the calendar item of the attendee */
-static ec_error_t mr_make_cal_item(rxparam &par, const PROPID_ARRAY &propids,
+static ec_error_t mr_make_cal_item(rxparam &par, std::span<const propid_t> propids,
     uint32_t accept_type, uint32_t v_busy, message_content_ptr &msg)
 {
 	msg.reset(par.ctnt->dup());
@@ -2573,7 +2573,7 @@ static ec_error_t mr_make_cal_item(rxparam &par, const PROPID_ARRAY &propids,
 	return ecSuccess;
 }
 
-static ec_error_t mr_insert_to_cal(rxparam &par, const PROPID_ARRAY &propids,
+static ec_error_t mr_insert_to_cal(rxparam &par, std::span<const propid_t> propids,
     eid_t cal_fid, uint32_t accept_type)
 {
 	message_content_ptr msg;
@@ -2604,7 +2604,7 @@ static std::string mr_owner_lang(const rxparam &par)
 }
 
 static ec_error_t mr_send_response(rxparam &par, bool recurring_flg,
-    const PROPID_ARRAY &propids, uint32_t rsp_status) try
+    std::span<const propid_t> propids, uint32_t rsp_status) try
 {
 	auto &rq_prop = par.ctnt->proplist;
 	auto want_response = rq_prop.get<const uint8_t>(PR_RESPONSE_REQUESTED);
@@ -2862,7 +2862,7 @@ static ec_error_t mr_find_cal_items(rxparam &par, proptag_t match_tag,
  * not replace the item.
  */
 static ec_error_t mr_have_organizer_item(rxparam &par,
-    const PROPID_ARRAY &propids, bool &found)
+    std::span<const propid_t> propids, bool &found)
 {
 	found = false;
 	if (propids[l_appt_state_flags] == 0)
@@ -3038,7 +3038,7 @@ static bool mr_same_recurrence(const BINARY *a, const BINARY *b)
  * iCalendar property to it, so the receiver works it out.
  */
 static uint32_t mr_change_highlight(const message_content &rq,
-    const message_content &cal, const PROPID_ARRAY &propids)
+    const message_content &cal, std::span<const propid_t> propids)
 {
 	auto &r = rq.proplist, &c = cal.proplist;
 	auto when = [](const TPROPVAL_ARRAY &p, proptag_t tag, proptag_t alt) {
@@ -3085,7 +3085,7 @@ static uint32_t mr_change_highlight(const message_content &rq,
  * §3.1.5.1, and in the recurrence blob by their original start.
  */
 static ec_error_t mr_keep_attendee_props(rxparam &par,
-    const PROPID_ARRAY &propids, const message_content &cal,
+    std::span<const propid_t> propids, const message_content &cal,
     message_content &msg) try
 {
 	const PROPERTY_NAME xnames[] = {
@@ -3218,7 +3218,7 @@ static ec_error_t mr_keep_attendee_props(rxparam &par,
  * Sets @done if the update was applied, else the caller replaces the
  * item.
  */
-static ec_error_t mr_info_update(rxparam &par, const PROPID_ARRAY &propids,
+static ec_error_t mr_info_update(rxparam &par, std::span<const propid_t> propids,
     const std::vector<mr_calitem> &items, bool &done)
 {
 	done = false;
@@ -3299,12 +3299,12 @@ static ec_error_t mr_info_update(rxparam &par, const PROPID_ARRAY &propids,
 	return ecSuccess;
 }
 
-static ec_error_t mr_remove_occurrence(rxparam &, const PROPID_ARRAY &,
+static ec_error_t mr_remove_occurrence(rxparam &, std::span<const propid_t> ,
 	eid_t cal_fid, eid_t cal_mid, uint32_t basedate);
-static ec_error_t mr_do_request_occ(rxparam &, const PROPID_ARRAY &,
+static ec_error_t mr_do_request_occ(rxparam &, std::span<const propid_t> ,
 	uint32_t basedate);
 
-static ec_error_t mr_do_request(rxparam &par, const PROPID_ARRAY &propids,
+static ec_error_t mr_do_request(rxparam &par, std::span<const propid_t> propids,
     const mr_policy &policy)
 {
 	auto &rq_prop = par.ctnt->proplist;
@@ -3509,7 +3509,7 @@ static ec_error_t mr_do_request(rxparam &par, const PROPID_ARRAY &propids,
  * Process an incoming meeting response (Resp.Pos/Tent/Neg) by updating the
  * matching recipient's track status on the organizer's calendar item.
  */
-static ec_error_t mr_do_response(rxparam &par, const PROPID_ARRAY &propids)
+static ec_error_t mr_do_response(rxparam &par, std::span<const propid_t> propids)
 {
 	auto &rsp_prop = par.ctnt->proplist;
 	auto rsp_class = mr_get_class(rsp_prop);
@@ -3610,7 +3610,7 @@ static ec_error_t mr_do_response(rxparam &par, const PROPID_ARRAY &propids)
 }
 
 static std::string mr_cancel_subject(const char *pfx, const char *subj);
-static ec_error_t mr_cancel_embedded(message_content &, const PROPID_ARRAY &,
+static ec_error_t mr_cancel_embedded(message_content &, std::span<const propid_t> ,
 	const char *norm_subj, const char *pfx);
 
 /**
@@ -3618,7 +3618,7 @@ static ec_error_t mr_cancel_embedded(message_content &, const PROPID_ARRAY &,
  * Calendar Attendant does for non-resource mailboxes: the item stays visible,
  * but the slot no longer counts as busy.
  */
-static ec_error_t mr_cancel_cal_item(rxparam &par, const PROPID_ARRAY &propids,
+static ec_error_t mr_cancel_cal_item(rxparam &par, std::span<const propid_t> propids,
     eid_t cal_fid, eid_t cal_mid) try
 {
 	message_content *cal_raw = nullptr;
@@ -3718,7 +3718,7 @@ static ec_error_t mr_cancel_cal_item(rxparam &par, const PROPID_ARRAY &propids,
  * blob as well. A leftover exception attachment is tolerated; clients render
  * occurrences from the blob.
  */
-static ec_error_t mr_remove_occurrence(rxparam &par, const PROPID_ARRAY &propids,
+static ec_error_t mr_remove_occurrence(rxparam &par, std::span<const propid_t> propids,
     eid_t cal_fid, eid_t cal_mid, uint32_t basedate) try
 {
 	message_content *cal_raw = nullptr;
@@ -3777,7 +3777,7 @@ static std::string mr_cancel_subject(const char *pfx, const char *subj)
  * mr_cancel_cal_item does for a whole item.
  */
 static ec_error_t mr_cancel_embedded(message_content &emb,
-    const PROPID_ARRAY &propids, const char *norm_subj, const char *pfx)
+    std::span<const propid_t> propids, const char *norm_subj, const char *pfx)
 {
 	auto &props = emb.proplist;
 	auto flags_tag = PROP_TAG(PT_LONG, propids[l_appt_state_flags]);
@@ -3803,7 +3803,7 @@ static ec_error_t mr_cancel_embedded(message_content &emb,
  * @lstart/@lend and its UTC equivalents @ustart/@uend.
  */
 static ec_error_t mr_make_exception(const message_content &master,
-    const PROPID_ARRAY &propids, const PROPID_ARRAY &xids,
+    std::span<const propid_t> propids, std::span<const propid_t> xids,
     uint32_t lstart, uint32_t lend, uint64_t ustart, uint64_t uend,
     const char *pfx, attachment_content *&out) try
 {
@@ -3879,7 +3879,7 @@ static ec_error_t mr_make_exception(const message_content &master,
  * Without one, take it from the series start.
  */
 static int64_t mr_series_offset(const TPROPVAL_ARRAY &props,
-    const PROPID_ARRAY &propids, const APPOINTMENT_RECUR_PAT &apr, int64_t lt)
+    std::span<const propid_t> propids, const APPOINTMENT_RECUR_PAT &apr, int64_t lt)
 {
 	int32_t bias = 0;
 	auto tzbin = props.get<const BINARY>(PROP_TAG(PT_BINARY, propids[l_tzdefrecur]));
@@ -3903,7 +3903,7 @@ static int64_t mr_series_offset(const TPROPVAL_ARRAY &props,
  * when it is the start of an instance there.
  */
 static uint32_t mr_occ_basedate(const TPROPVAL_ARRAY &rq, proptag_t xrt_tag,
-    const TPROPVAL_ARRAY &props, const PROPID_ARRAY &propids,
+    const TPROPVAL_ARRAY &props, std::span<const propid_t> propids,
     const APPOINTMENT_RECUR_PAT &apr, uint32_t basedate)
 {
 	auto xrt = rq.get<const uint64_t>(xrt_tag);
@@ -3929,7 +3929,7 @@ static uint32_t mr_occ_basedate(const TPROPVAL_ARRAY &rq, proptag_t xrt_tag,
  *
  * @cn_start/@cn_end: the cancellation's start and end in UTC, or nullptr
  */
-static ec_error_t mr_cancel_occurrence(rxparam &par, const PROPID_ARRAY &propids,
+static ec_error_t mr_cancel_occurrence(rxparam &par, std::span<const propid_t> propids,
     eid_t cal_fid, eid_t cal_mid, uint32_t basedate,
     const uint64_t *cn_start, const uint64_t *cn_end) try
 {
@@ -4119,7 +4119,7 @@ static ec_error_t mr_cancel_occurrence(rxparam &par, const PROPID_ARRAY &propids
  * not yet answered, see MS-OXOCAL v22.1 §3.1.4.7.4.2.
  */
 static ec_error_t mr_occ_embedded(const message_content &rq,
-    const PROPID_ARRAY &propids, const PROPID_ARRAY &xids, uint64_t ustart,
+    std::span<const propid_t> propids, std::span<const propid_t> xids, uint64_t ustart,
     uint64_t uend, uint64_t uorig, message_content_ptr &emb)
 {
 	emb.reset(rq.dup());
@@ -4173,7 +4173,7 @@ static ec_error_t mr_occ_embedded(const message_content &rq,
  * see MS-OXOCAL v22.1 §3.1.4.7.4.2. A deleted occurrence comes back. The
  * client finds the exception by its original start, §3.1.5.1.
  */
-static ec_error_t mr_update_occurrence(rxparam &par, const PROPID_ARRAY &propids,
+static ec_error_t mr_update_occurrence(rxparam &par, std::span<const propid_t> propids,
     eid_t cal_fid, eid_t cal_mid, uint32_t basedate) try
 {
 	auto &rq_prop = par.ctnt->proplist;
@@ -4390,7 +4390,7 @@ static ec_error_t mr_update_occurrence(rxparam &par, const PROPID_ARRAY &propids
  * attendee gets the exception. A standalone item that earlier versions
  * entered for the instance, or a missing series, is left to the client.
  */
-static ec_error_t mr_do_request_occ(rxparam &par, const PROPID_ARRAY &propids,
+static ec_error_t mr_do_request_occ(rxparam &par, std::span<const propid_t> propids,
     uint32_t basedate)
 {
 	auto &rq_prop  = par.ctnt->proplist;
@@ -4431,7 +4431,7 @@ static ec_error_t mr_do_request_occ(rxparam &par, const PROPID_ARRAY &propids,
  * for the instance is flagged like a cancelled meeting, and in the recurring
  * master the instance becomes a cancelled exception.
  */
-static ec_error_t mr_do_cancel_occ(rxparam &par, const PROPID_ARRAY &propids,
+static ec_error_t mr_do_cancel_occ(rxparam &par, std::span<const propid_t> propids,
     uint32_t basedate)
 {
 	auto &cn_prop  = par.ctnt->proplist;
@@ -4496,7 +4496,7 @@ static ec_error_t mr_do_cancel_occ(rxparam &par, const PROPID_ARRAY &propids,
  * other mailboxes keep the calendar item, but it is flagged cancelled and
  * its slot freed.
  */
-static ec_error_t mr_do_cancel(rxparam &par, const PROPID_ARRAY &propids,
+static ec_error_t mr_do_cancel(rxparam &par, std::span<const propid_t> propids,
     const mr_policy &policy) try
 {
 	auto &cn_prop  = par.ctnt->proplist;

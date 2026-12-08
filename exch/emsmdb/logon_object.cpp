@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
-// SPDX-FileCopyrightText: 2021–2025 grommunio GmbH
+// SPDX-FileCopyrightText: 2021–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <algorithm>
 #include <cctype>
@@ -114,7 +114,7 @@ ec_error_t logon_object::get_named_propname(propid_t propid,
 	return ecSuccess;
 }
 
-ec_error_t logon_object::get_named_propnames(const PROPID_ARRAY &propids,
+ec_error_t logon_object::get_named_propnames(std::span<const propid_t> propids,
     PROPNAME_ARRAY *ppropnames) try
 {
 	PROPID_ARRAY tmp_propids;

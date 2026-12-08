@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,7 +24,7 @@ struct logon_object {
 	const char *get_account() const { return account; }
 	const char *get_dir() const { return dir; }
 	ec_error_t get_named_propname(gromox::propid_t, PROPERTY_NAME *);
-	ec_error_t get_named_propnames(const PROPID_ARRAY &, PROPNAME_ARRAY *);
+	ec_error_t get_named_propnames(std::span<const gromox::propid_t>, PROPNAME_ARRAY *);
 	ec_error_t get_named_propid(BOOL create, const PROPERTY_NAME *, gromox::propid_t *);
 	ec_error_t get_named_propids(BOOL create, const PROPNAME_ARRAY *, PROPID_ARRAY *);
 	ec_error_t get_all_proptags(PROPTAG_ARRAY *) const;

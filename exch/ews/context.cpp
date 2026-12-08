@@ -1879,7 +1879,7 @@ void EWSContext::getNamedTags(const std::string& dir, sShape& shape, bool create
 PROPERTY_NAME *EWSContext::getPropertyName(const std::string &dir, propid_t id) const
 {
 	PROPNAME_ARRAY propnames{};
-	if (!m_plugin.exmdb.get_named_propnames(dir.c_str(), {id}, &propnames) ||
+	if (!m_plugin.exmdb.get_named_propnames(dir.c_str(), {&id, 1}, &propnames) ||
 	    propnames.size() != 1)
 		throw DispatchError(E3070);
 	return propnames.ppropname;

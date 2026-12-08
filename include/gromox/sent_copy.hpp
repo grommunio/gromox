@@ -37,8 +37,7 @@ static constexpr char msgcopy_np_exclusive[] = "msgcopy_exclusive";
  * @log_id:	free-form string used to identify the message in log messages
  */
 struct GX_EXPORT sent_copy_ctx {
-	BOOL (*get_named_propnames)(const char *dir, const PROPID_ARRAY &,
-		PROPNAME_ARRAY *) = nullptr;
+	BOOL (*get_named_propnames)(const char *dir, std::span<const gromox::propid_t>, PROPNAME_ARRAY *) = nullptr;
 	BOOL (*get_named_propids)(const char *dir, BOOL b_create,
 		const PROPNAME_ARRAY *, PROPID_ARRAY *) = nullptr;
 	const char *log_id = "";

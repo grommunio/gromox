@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -19,7 +20,7 @@ struct store_object {
 	bool primary_mode() const;
 	const char *get_account() const { return account; }
 	const char *get_dir() const { return dir; }
-	ec_error_t get_named_propnames(const PROPID_ARRAY &, PROPNAME_ARRAY *);
+	ec_error_t get_named_propnames(std::span<const gromox::propid_t>, PROPNAME_ARRAY *);
 	ec_error_t get_named_propids(BOOL create, const PROPNAME_ARRAY *, PROPID_ARRAY *);
 	ec_error_t get_all_proptags(PROPTAG_ARRAY *);
 	ec_error_t get_props(proptag_cspan, TPROPVAL_ARRAY *);

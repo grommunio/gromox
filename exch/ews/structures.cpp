@@ -1832,7 +1832,7 @@ PROPNAME_ARRAY sShape::namedProperties() const
  *
  * @return     true if successful, false otherwise.
  */
-bool sShape::namedProperties(const PROPID_ARRAY& ids)
+bool sShape::namedProperties(std::span<const propid_t> ids)
 {
 	if (ids.size() != names.size()) // Abort if sizes do not match
 		return false;
@@ -1970,7 +1970,7 @@ const PROPNAME_ARRAY sShape::fbNames = {std::size(fbNameList), deconst(fbNameLis
  * @param      ids           IDs of fbNames in the store of the folder
  * @param      seesPrivate   Reader sees private items in full
  */
-void sShape::restrict(uint32_t folderRights, const PROPID_ARRAY &ids,
+void sShape::restrict(uint32_t folderRights, std::span<const propid_t> ids,
     bool seesPrivate)
 {
 	/* Not after named tags, namedProperties() drops those from the end */

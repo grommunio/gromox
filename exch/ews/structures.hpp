@@ -7,6 +7,7 @@
 #include <climits>
 #include <list>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <variant>
@@ -440,7 +441,7 @@ class sShape {
 	sShape& operator=(sShape&&) = delete;
 
 	void clean(bool = false);
-	bool namedProperties(const PROPID_ARRAY&);
+	bool namedProperties(std::span<const gromox::propid_t>);
 	PROPNAME_ARRAY namedProperties() const;
 	void properties(const TPROPVAL_ARRAY&);
 	PROPTAG_ARRAY proptags() const;
@@ -473,7 +474,7 @@ class sShape {
 	 */
 	enum class Query : uint8_t { none, publicOnly, all };
 
-	void restrict(uint32_t, const PROPID_ARRAY &, bool);
+	void restrict(uint32_t, std::span<const gromox::propid_t>, bool);
 	bool allReadable() const;
 	Query queryable(proptag_t) const;
 	void applySeriesAccess();

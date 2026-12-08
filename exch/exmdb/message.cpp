@@ -2397,7 +2397,7 @@ static BOOL message_get_propname(propid_t propid,
 	auto psqlite = g_sqlite_for_oxcmail;
 	if (psqlite == nullptr)
 		return FALSE;
-	if (!common_util_get_named_propnames(psqlite, {propid}, &propnames) ||
+	if (!common_util_get_named_propnames(psqlite, {&propid, 1}, &propnames) ||
 	    propnames.size() != 1)
 		return FALSE;
 	*pppropname = propnames.ppropname;

@@ -84,7 +84,7 @@ BOOL exmdb_server::get_named_propids(const char *dir,
 }
 
 BOOL exmdb_server::get_named_propnames(const char *dir,
-    const PROPID_ARRAY &ppropids, PROPNAME_ARRAY *ppropnames)
+    std::span<const propid_t> ppropids, PROPNAME_ARRAY *ppropnames)
 {
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)

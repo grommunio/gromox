@@ -413,8 +413,14 @@ struct zcreq_getnamedpropids final : public zcreq {
 	PROPNAME_ARRAY *ppropnames = nullptr;
 };
 
+struct zcreq_getpropnames_v final : public zcreq {
+	GUID hsession{};
+	uint32_t hstore = 0;
+	std::span<const gromox::propid_t> ppropids;
+};
+
 struct zcreq_getpropnames final : public zcreq {
-	using view_t = zcreq_getpropnames;
+	using view_t = zcreq_getpropnames_v;
 	GUID hsession{};
 	uint32_t hstore = 0;
 	PROPID_ARRAY ppropids{};
