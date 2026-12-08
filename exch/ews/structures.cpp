@@ -5059,6 +5059,9 @@ tItemAttachment::tItemAttachment(const sAttachmentId &aid, sShape &&shape) :
 
 tFileAttachment::tFileAttachment(const sAttachmentId& aid, const sShape& shape) : tAttachment(aid, shape)
 {
+	auto photo = shape.get<const uint8_t>(PR_ATTACHMENT_CONTACTPHOTO);
+	if (photo != nullptr && *photo)
+		IsContactPhoto = true;
 	const TAGGED_PROPVAL *tp = shape.get(PR_ATTACH_DATA_BIN);
 	if (tp) {
 		Content.emplace(*tp);

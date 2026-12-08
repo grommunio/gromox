@@ -2336,6 +2336,7 @@ sAttachment EWSContext::loadAttachment(const std::string& dir, const sAttachment
 		PR_ATTACH_METHOD, PR_DISPLAY_NAME, PR_ATTACH_MIME_TAG,
 		PR_ATTACH_DATA_BIN, PR_ATTACH_CONTENT_ID,
 		PR_ATTACH_LONG_FILENAME, PR_ATTACH_FLAGS,
+		PR_ATTACHMENT_CONTACTPHOTO,
 	};
 	TPROPVAL_ARRAY props;
 	if (!m_plugin.exmdb.get_instance_properties(dir.c_str(), 0,
@@ -2497,7 +2498,7 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid,
 			PR_ATTACH_METHOD, PR_DISPLAY_NAME, PR_ATTACH_MIME_TAG,
 			PR_ATTACH_CONTENT_ID, PR_ATTACH_LONG_FILENAME,
 			PR_ATTACH_FLAGS, PR_ATTACH_SIZE,
-			PR_ATTACHMENT_HIDDEN,
+			PR_ATTACHMENT_HIDDEN, PR_ATTACHMENT_CONTACTPHOTO,
 		};
 		auto mInst = m_plugin.loadCurrentMessageInstance(dir, fid, mid);
 		std::vector<uint32_t> nums;
@@ -2511,8 +2512,10 @@ void EWSContext::loadSpecial(const std::string& dir, uint64_t fid, uint64_t mid,
 			if (!exmdb.get_instance_properties(dir.c_str(), 0,
 			    aInst->instanceId, proptag_cspan{tagIDs}, &props))
 				throw DispatchError(E3080);
+			/* Contact photos are hidden, but clients must see them. */
 			auto hidden = props.get<const uint8_t>(PR_ATTACHMENT_HIDDEN);
-			if (hidden && *hidden)
+			auto photo = props.get<const uint8_t>(PR_ATTACHMENT_CONTACTPHOTO);
+			if (hidden && *hidden && !(photo && *photo))
 				continue;
 			sShape shape(props);
 			auto method = props.get<const uint32_t>(PR_ATTACH_METHOD);
