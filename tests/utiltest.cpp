@@ -1259,10 +1259,9 @@ static int t_yearly_export()
 	}
 
 	/* Move FirstDateTime to 1602-06, as a start in an even year has it */
-	PROPERTY_NAME name = {MNID_ID, PSETID_Appointment, PidLidAppointmentRecur};
-	const PROPNAME_ARRAY names = {1, &name};
+	const property_name name = {MNID_ID, PSETID_Appointment, PidLidAppointmentRecur};
 	PROPID_ARRAY ids;
-	if (!ee_get_propids(names, &ids) || ids.size() != 1)
+	if (!ee_get_propids({&name, 1}, &ids) || ids.size() != 1)
 		return EXIT_FAILURE;
 	auto tag = PROP_TAG(PT_BINARY, ids[0]);
 	auto bin = mc->proplist.get<const BINARY>(tag);

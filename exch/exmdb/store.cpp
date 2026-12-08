@@ -472,8 +472,6 @@ BOOL exmdb_server::check_contact_address(const char *dir,
 {
 	char sql_string[198];
 	PROPID_ARRAY propids;
-	PROPNAME_ARRAY propnames;
-	PROPERTY_NAME propname_buff[3];
 	
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
@@ -481,17 +479,14 @@ BOOL exmdb_server::check_contact_address(const char *dir,
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::read);
 	if (!sql_transact)
 		return false;
-	propnames.count = 3;
-	propnames.ppropname = propname_buff;
-	for (size_t i = 0; i < std::size(propname_buff); ++i) {
-		propname_buff[i].guid = PSETID_Address;
-		propname_buff[i].kind = MNID_ID;
-	}
-	propname_buff[0].lid = PidLidEmail1EmailAddress;
-	propname_buff[1].lid = PidLidEmail2EmailAddress;
-	propname_buff[2].lid = PidLidEmail3EmailAddress;
+
+	const PROPERTY_NAME propnames[] = {
+		{MNID_ID, PSETID_Address, PidLidEmail1EmailAddress},
+		{MNID_ID, PSETID_Address, PidLidEmail2EmailAddress},
+		{MNID_ID, PSETID_Address, PidLidEmail3EmailAddress},
+	};
 	if (!common_util_get_named_propids(pdb->psqlite,
-	    false, propnames, &propids) || propids.size() != 3)
+	    false, propnames, &propids) || propids.size() != std::size(propnames))
 		return FALSE;	
 	const proptag_t proptags[] = {
 		PROP_TAG(PT_UNICODE, propids[0]),

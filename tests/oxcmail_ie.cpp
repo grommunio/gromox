@@ -756,9 +756,8 @@ static bool ical_recur(const message_content &msg, APPOINTMENT_RECUR_PAT &apr)
 	static const PROPERTY_NAME namelist[] = {
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentRecur},
 	};
-	PROPNAME_ARRAY na = {1, deconst(namelist)};
 	PROPID_ARRAY pids;
-	if (!ee_get_propids(na, &pids))
+	if (!ee_get_propids(namelist, &pids))
 		return false;
 	auto bin = msg.proplist.get<const BINARY>(PROP_TAG(PT_BINARY, pids[0]));
 	if (bin == nullptr)
@@ -1015,9 +1014,8 @@ static int ical_moved_exception_dates()
 	static const PROPERTY_NAME namelist[] = {
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentRecur},
 	};
-	PROPNAME_ARRAY na = {1, deconst(namelist)};
 	PROPID_ARRAY pids;
-	assert(ee_get_propids(na, &pids));
+	assert(ee_get_propids(namelist, &pids));
 	fprintf(stderr, "=== ical_moved_exception_dates\n");
 	for (bool legacy : {false, true}) {
 		auto msg1 = ical_load(data);
@@ -1092,9 +1090,8 @@ static unsigned int goid_day(const message_content &msg)
 	static const PROPERTY_NAME namelist[] = {
 		{MNID_ID, PSETID_Meeting, PidLidGlobalObjectId},
 	};
-	PROPNAME_ARRAY na = {1, deconst(namelist)};
 	PROPID_ARRAY pids;
-	if (!ee_get_propids(na, &pids))
+	if (!ee_get_propids(namelist, &pids))
 		return 0;
 	auto bin = msg.proplist.get<const BINARY>(PROP_TAG(PT_BINARY, pids[0]));
 	if (bin == nullptr || bin->cb < 20)
@@ -1174,9 +1171,8 @@ static int ical_rid_other_zone()
 	static const PROPERTY_NAME rtname[] = {
 		{MNID_ID, PSETID_Appointment, PidLidExceptionReplaceTime},
 	};
-	PROPNAME_ARRAY na = {1, deconst(rtname)};
 	PROPID_ARRAY pids;
-	assert(ee_get_propids(na, &pids));
+	assert(ee_get_propids(rtname, &pids));
 	auto rt = msg->proplist.get<const uint64_t>(PROP_TAG(PT_SYSTIME, pids[0]));
 	if (goid_day(*msg) != 20261208 || rt == nullptr ||
 	    *rt != rop_util_unix_to_nttime(1796778000)) {
@@ -1210,9 +1206,8 @@ static bool appt_end(const message_content &msg, time_t &end, int32_t &dur)
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentDuration},
 	};
-	PROPNAME_ARRAY na = {2, deconst(namelist)};
 	PROPID_ARRAY pids;
-	if (!ee_get_propids(na, &pids))
+	if (!ee_get_propids(namelist, &pids))
 		return false;
 	auto e = msg.proplist.get<const uint64_t>(PROP_TAG(PT_SYSTIME, pids[0]));
 	auto d = msg.proplist.get<const int32_t>(PROP_TAG(PT_LONG, pids[1]));
@@ -1314,9 +1309,8 @@ static int ical_reply_identity()
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole},
 	};
-	PROPNAME_ARRAY na = {static_cast<uint16_t>(std::size(namelist)), deconst(namelist)};
 	PROPID_ARRAY pids;
-	assert(ee_get_propids(na, &pids));
+	assert(ee_get_propids(namelist, &pids));
 	static constexpr uint64_t v_time = 0x1dabd02f773da00;
 	static constexpr uint32_t v_rcpttype = MAPI_TO;
 	fprintf(stderr, "=== ical_reply_identity\n");
@@ -1627,9 +1621,8 @@ static bool counter_proposal(const message_content &msg)
 	static const PROPERTY_NAME namelist[] = {
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentCounterProposal},
 	};
-	PROPNAME_ARRAY na = {1, deconst(namelist)};
 	PROPID_ARRAY pids;
-	if (!ee_get_propids(na, &pids))
+	if (!ee_get_propids(namelist, &pids))
 		return false;
 	auto v = msg.proplist.get<const uint8_t>(PROP_TAG(PT_BOOLEAN, pids[0]));
 	return v != nullptr && *v != 0;
@@ -1922,9 +1915,8 @@ static int ical_allday_hint()
 	static const PROPERTY_NAME namelist[] = {
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentSubType},
 	};
-	PROPNAME_ARRAY na = {static_cast<uint16_t>(std::size(namelist)), deconst(namelist)};
 	PROPID_ARRAY pids;
-	assert(ee_get_propids(na, &pids));
+	assert(ee_get_propids(namelist, &pids));
 	const auto subtype = PROP_TAG(PT_BOOLEAN, pids[0]);
 	static constexpr struct {
 		const char *body;
@@ -2001,9 +1993,8 @@ static int ical_standalone_occurrence()
 		{MNID_ID, PSETID_Meeting, PidLidIsException},
 		{MNID_ID, PSETID_Meeting, PidLidGlobalObjectId},
 	};
-	PROPNAME_ARRAY na = {static_cast<uint16_t>(std::size(namelist)), deconst(namelist)};
 	PROPID_ARRAY pids;
-	assert(ee_get_propids(na, &pids));
+	assert(ee_get_propids(namelist, &pids));
 	const auto xrt_tag = PROP_TAG(PT_SYSTIME, pids[0]);
 	const auto isx_tag = PROP_TAG(PT_BOOLEAN, pids[1]);
 	const auto goid_tag = PROP_TAG(PT_BINARY, pids[2]);
@@ -2070,9 +2061,8 @@ static int ical_allday_date_zone()
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole},
 	};
-	PROPNAME_ARRAY na = {static_cast<uint16_t>(std::size(namelist)), deconst(namelist)};
 	PROPID_ARRAY pids;
-	assert(ee_get_propids(na, &pids));
+	assert(ee_get_propids(namelist, &pids));
 	fprintf(stderr, "=== ical_allday_date_zone\n");
 	auto msg = ical_import_str("DTSTART;VALUE=DATE:20261019\r\n"
 	           "DTEND;VALUE=DATE:20261020\r\n"
@@ -2205,9 +2195,8 @@ static std::string vcf_export(const message_content &msg)
 
 static proptag_t vcf_namedtag(uint16_t type, const PROPERTY_NAME &pn)
 {
-	PROPNAME_ARRAY na = {1, deconst(&pn)};
 	PROPID_ARRAY pids;
-	assert(ee_get_propids(na, &pids));
+	assert(ee_get_propids({&pn, 1}, &pids));
 	return PROP_TAG(type, pids[0]);
 }
 
@@ -2629,9 +2618,8 @@ static int vexport_sched_delegate()
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole},
 	};
-	PROPNAME_ARRAY na = {static_cast<uint16_t>(std::size(namelist)), deconst(namelist)};
 	PROPID_ARRAY pids;
-	assert(ee_get_propids(na, &pids));
+	assert(ee_get_propids(namelist, &pids));
 	static constexpr uint64_t v_time = 0x1dabd02f773da00;
 	auto cvt = ve_converter();
 	message_content_ptr mct(message_content_init());
@@ -2733,9 +2721,8 @@ static int vexport_internet_headers()
 		{MNID_STRING, PS_INTERNET_HEADERS, 0, deconst("Return-Path")},
 		{MNID_STRING, PS_INTERNET_HEADERS, 0, deconst("Received")},
 	};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
 	PROPID_ARRAY ids;
-	assert(ee_get_propids(pna, &ids));
+	assert(ee_get_propids(pn, &ids));
 	props.set(PROP_TAG(PT_UNICODE, ids[0]), "hello");
 	props.set(PROP_TAG(PT_UNICODE, ids[1]), "<bounce@ex.de>");
 	props.set(PROP_TAG(PT_UNICODE, ids[2]), "from a.ex.de by b.ex.de; Mon, 1 Jul 2026 00:00:00 +0000");
@@ -2809,9 +2796,8 @@ static int vexport_sharing_class()
 	const PROPERTY_NAME pn[] = {
 		{MNID_STRING, PS_INTERNET_HEADERS, 0, deconst("Content-Class")},
 	};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
 	PROPID_ARRAY ids;
-	assert(ee_get_propids(pna, &ids));
+	assert(ee_get_propids(pn, &ids));
 	props.set(PROP_TAG(PT_UNICODE, ids[0]), "Sharing");
 	ostr = gen("IPM.Sharing");
 	auto first = strstr(ostr.c_str(), "\r\nContent-Class: Sharing\r\n");
@@ -2839,9 +2825,8 @@ static int vexport_opaque_headers()
 		{MNID_STRING, PS_INTERNET_HEADERS, 0, deconst("Received")},
 		{MNID_STRING, PS_INTERNET_HEADERS, 0, deconst("X-Literal")},
 	};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
 	PROPID_ARRAY ids;
-	assert(ee_get_propids(pna, &ids));
+	assert(ee_get_propids(pn, &ids));
 	std::string uid;
 	for (unsigned int i = 0; i < 92; ++i)
 		uid += "0123456789abcdef"[i % 16];
@@ -3061,9 +3046,8 @@ static int vexport_mfn()
 		{MNID_ID, PSETID_Meeting, PidLidGlobalObjectId},
 		{MNID_ID, PSETID_Appointment, PidLidForwardNotificationRecipients},
 	};
-	const PROPNAME_ARRAY na = {std::size(xn), deconst(xn)};
 	PROPID_ARRAY ids;
-	assert(ee_get_propids(na, &ids) && ids.size() == 2);
+	assert(ee_get_propids(xn, &ids) && ids.size() == 2);
 	auto cvt = ve_converter();
 	message_content_ptr mct(message_content_init());
 	auto &props = mct->proplist;
@@ -3178,9 +3162,8 @@ static int vexport_calendar()
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole},
 	};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
 	PROPID_ARRAY ids;
-	assert(ee_get_propids(pna, &ids));
+	assert(ee_get_propids(pn, &ids));
 
 	message_content_ptr mct(message_content_init());
 	auto &props = mct->proplist;
@@ -3632,9 +3615,8 @@ static int hdrfold_export()
 		{MNID_STRING, PS_PUBLIC_STRINGS, 0, deconst("Keywords")},
 		{MNID_STRING, PS_INTERNET_HEADERS, 0, deconst("User-Agent")},
 	};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
 	PROPID_ARRAY ids;
-	assert(ee_get_propids(pna, &ids));
+	assert(ee_get_propids(pn, &ids));
 	/* the first ends at column 78 unless the comma is accounted for */
 	char kw0[] = "Abteilungen Vertrieb Nord und Sued Kundenprojekte "
 	             "Jahresplanung 2026",

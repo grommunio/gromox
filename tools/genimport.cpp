@@ -185,15 +185,11 @@ void gi_name_map_write(const gi_name_map &map)
 
 uint16_t gi_resolve_namedprop(const PROPERTY_XNAME &xpn_req)
 {
-	PROPERTY_NAME pn_req(xpn_req);
-	PROPNAME_ARRAY pna_req;
-	pna_req.count = 1;
-	pna_req.ppropname = &pn_req;
-
+	const property_name pna_req[] = {static_cast<property_name>(xpn_req)};
 	PROPID_ARRAY pid_rsp{};
 	if (!exmdb_client->get_named_propids(g_storedir, TRUE, pna_req, &pid_rsp))
 		throw YError("PF-1047: request to server for propname mapping failed");
-	if (pid_rsp.size() != 1)
+	if (pid_rsp.size() != std::size(pna_req))
 		throw YError("PF-1048");
 	return pid_rsp[0];
 }

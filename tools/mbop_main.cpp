@@ -282,12 +282,11 @@ int main(int argc, char **argv)
 errno_t resolvename(const GUID &guid, const char *name, bool create,
     uint16_t *out)
 {
-	const PROPERTY_NAME xn = {MNID_STRING, guid, 0, deconst(name)};
-	const PROPNAME_ARRAY name_req = {1, deconst(&xn)};
+	const property_name name_req[] = {{MNID_STRING, guid, 0, deconst(name)}};
 	PROPID_ARRAY name_rsp{};
 	if (!exmdb_client->get_named_propids(g_storedir, create, name_req, &name_rsp))
 		return EINVAL;
-	if (name_rsp.size() != name_req.size())
+	if (name_rsp.size() != std::size(name_req))
 		return EINVAL;
 	if (name_rsp[0] == 0)
 		return ENOENT;
