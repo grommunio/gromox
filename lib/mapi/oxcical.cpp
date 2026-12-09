@@ -2157,6 +2157,30 @@ static bool oxcical_parse_valarm(uint32_t reminder_delta, time_t start_time,
 	return true;
 }
 
+static bool oxcical_parse_noalarm(time_t start_time, namemap &phash,
+    uint16_t *plast_propid, MESSAGE_CONTENT *pmsg)
+{
+	uint32_t delta = 0;
+	uint8_t set = 0;
+	uint64_t due = rop_util_unix_to_nttime(start_time);
+	PROPERTY_NAME propname = {MNID_ID, PSETID_Common, PidLidReminderDelta};
+	if (namemap_add(phash, *plast_propid, std::move(propname)) != ecSuccess ||
+	    pmsg->proplist.set(PROP_TAG(PT_LONG, *plast_propid), &delta) != ecSuccess)
+		return false;
+	(*plast_propid) ++;
+	propname = {MNID_ID, PSETID_Common, PidLidReminderTime};
+	if (namemap_add(phash, *plast_propid, std::move(propname)) != ecSuccess ||
+	    pmsg->proplist.set(PROP_TAG(PT_SYSTIME, *plast_propid), &due) != ecSuccess)
+		return false;
+	(*plast_propid) ++;
+	propname = {MNID_ID, PSETID_Common, PidLidReminderSet};
+	if (namemap_add(phash, *plast_propid, std::move(propname)) != ecSuccess ||
+	    pmsg->proplist.set(PROP_TAG(PT_BOOLEAN, *plast_propid), &set) != ecSuccess)
+		return false;
+	(*plast_propid) ++;
+	return true;
+}
+
 static const ical_component *oxcical_main_event(const event_list_t &evlist,
     std::string &errstr) try
 {
@@ -2893,6 +2917,12 @@ static ec_error_t oxcical_import_internal(const char *method,
 				return ecInvalidParam;
 			}
 		}
+	}
+	if (!b_alarm && pexception == nullptr &&
+	    (method == nullptr || strcasecmp(method, "PUBLISH") == 0) &&
+	    !oxcical_parse_noalarm(start_time, phash, &last_propid, pmsg)) {
+		errstr = "E-2734";
+		return ecInvalidParam;
 	}
 
 	if (pexception != nullptr) {
