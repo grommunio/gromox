@@ -31,6 +31,7 @@ static constexpr HXoption g_options_table[] = {
  */
 static ec_error_t do_message(const kdb_user_map &map, eid_t folder_id, eid_t msg_id)
 {
+	auto cl_0 = HX::make_scope_exit(gi_purge_alloc);
 	message_content *ict = nullptr;
 	if (!exmdb_client->read_message(g_storedir, nullptr, CP_UTF8, msg_id,
 	    &ict) || ict == nullptr) {

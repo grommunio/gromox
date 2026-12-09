@@ -18,6 +18,7 @@
 ec_error_t select_contents_from_folder(eid_t fid, unsigned int tbl_flags,
     const RESTRICTION *rst, std::vector<eid_t> &chosen) try
 {
+	auto cl_1 = HX::make_scope_exit([&]() { gi_purge_alloc(); });
 	uint32_t table_id = 0, row_count = 0;
 	if (!exmdb_client->load_content_table(g_storedir, CP_ACP, fid, nullptr,
 	    tbl_flags, rst, nullptr, &table_id, &row_count))
@@ -49,6 +50,7 @@ ec_error_t select_contents_from_folder(eid_t fid, unsigned int tbl_flags,
 ec_error_t select_hierarchy(eid_t fid, unsigned int tbl_flags,
     std::vector<eid_t> &chosen) try
 {
+	auto cl_1 = HX::make_scope_exit([&]() { gi_purge_alloc(); });
 	uint32_t table_id = 0, row_count = 0;
 	if (!exmdb_client->load_hierarchy_table(g_storedir, fid,
 	    nullptr, tbl_flags, nullptr, &table_id, &row_count))
