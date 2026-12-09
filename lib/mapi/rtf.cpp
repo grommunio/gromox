@@ -317,7 +317,7 @@ struct rtf_reader final {
 	std::string default_encoding = "windows-1252", current_encoding, html_charset;
 	int default_font_number = -1; /* -1 means no explicit default, 0+ is valid font number */
 	std::unordered_map<int, FONTENTRY> pfont_hash;
-	std::vector<attrstack_node> attr_stack_list;
+	std::vector<attrstack_node> astk_list;
 	EXT_PULL ext_pull{};
 	EXT_PUSH ext_push{};
 	int ungot_chars[3] = {-1, -1, -1}, last_returned_ch = 0;
@@ -732,7 +732,7 @@ bool rtf_reader::init_reader(std::string_view buf_in, attachment_list *atl)
 {
 	textmaps_init();
 	auto preader = this;
-	preader->attr_stack_list.clear();
+	astk_list.clear();
 	preader->ext_pull.init(buf_in.data(), buf_in.size(), nullptr, 0);
 	if (!preader->ext_push.init(nullptr, 0, 0) ||
 	    !preader->iconv_push.init(nullptr, 0, 0))
@@ -927,14 +927,13 @@ bool rtf_reader::express_attr_begin(int attr, int param)
 
 const int *rtf_reader::stack_list_find_attr(int attr) const
 {
-	auto preader = this;
-	if (preader->attr_stack_list.empty())
+	if (astk_list.empty())
 		return nullptr;
-	auto pattrstack = preader->attr_stack_list.crbegin();
+	auto pattrstack = astk_list.crbegin();
 	for (int i = pattrstack->tos - 1; i >= 0; --i)
 		if (attr == pattrstack->attr_stack[i])
 			return &pattrstack->attr_params[i];
-	for (++pattrstack; pattrstack != preader->attr_stack_list.crend(); ++pattrstack)
+	for (++pattrstack; pattrstack != astk_list.crend(); ++pattrstack)
 		for (int i = pattrstack->tos; i >= 0; --i)
 			if (attr == pattrstack->attr_stack[i])
 				return &pattrstack->attr_params[i];
@@ -1051,12 +1050,11 @@ bool rtf_reader::express_attr_end(int attr, int param)
 
 bool rtf_reader::astk_express_all()
 {
-	auto preader = this;
-	if (preader->attr_stack_list.empty()) {
+	if (astk_list.empty()) {
 		mlog(LV_DEBUG, "rtf: no stack to express all attribute from");
 		return true;
 	}
-	auto pattrstack = &*preader->attr_stack_list.crbegin();
+	auto pattrstack = &*astk_list.crbegin();
 	for (int i = 0; i <= pattrstack->tos; ++i)
 		if (!express_attr_begin(pattrstack->attr_stack[i],
 		    pattrstack->attr_params[i]))
@@ -1066,12 +1064,11 @@ bool rtf_reader::astk_express_all()
 
 bool rtf_reader::astk_pushx(int attr, int param)
 {
-	auto preader = this;
-	if (preader->attr_stack_list.empty()) {
+	if (astk_list.empty()) {
 		mlog(LV_DEBUG, "rtf: cannot find stack node for pushing attribute");
 		return false;
 	}
-	auto pattrstack = &*preader->attr_stack_list.rbegin();
+	auto pattrstack = &*astk_list.rbegin();
 	if (pattrstack->tos >= MAX_ATTRS - 1) {
 		mlog(LV_DEBUG, "rtf: too many attributes");
 		return false;
@@ -1086,10 +1083,9 @@ bool rtf_reader::astk_pushx(int attr, int param)
 
 bool rtf_reader::astk_popx(int attr)
 {
-	auto preader = this;
-	if (preader->attr_stack_list.empty())
+	if (astk_list.empty())
 		return true;
-	auto pattrstack = preader->attr_stack_list.rbegin();
+	auto pattrstack = astk_list.rbegin();
 	if (pattrstack->tos < 0 || pattrstack->attr_stack[pattrstack->tos] != attr)
 		return true;
 	if (!express_attr_end(attr, pattrstack->attr_params[pattrstack->tos]))
@@ -1100,21 +1096,19 @@ bool rtf_reader::astk_popx(int attr)
 
 int rtf_reader::astk_peek() const
 {
-	auto preader = this;
-	if (preader->attr_stack_list.empty()) {
+	if (astk_list.empty()) {
 		mlog(LV_DEBUG, "rtf: cannot find stack node for peeking attribute");
 		return ATTR_NONE;
 	}
-	auto pattrstack = &*preader->attr_stack_list.rbegin();
+	auto pattrstack = &*astk_list.rbegin();
 	return pattrstack->tos >= 0 ? pattrstack->attr_stack[pattrstack->tos] : ATTR_NONE;
 }
 
 bool rtf_reader::astk_popx_all()
 {
-	auto preader = this;
-	if (preader->attr_stack_list.empty())
+	if (astk_list.empty())
 		return true;
-	auto pattrstack = &*preader->attr_stack_list.rbegin();
+	auto pattrstack = &*astk_list.rbegin();
 	for (; pattrstack->tos>=0; pattrstack->tos--)
 		if (!express_attr_end(pattrstack->attr_stack[pattrstack->tos],
 		    pattrstack->attr_params[pattrstack->tos]))
@@ -1124,14 +1118,13 @@ bool rtf_reader::astk_popx_all()
 
 bool rtf_reader::astk_find_popx(int attr)
 {
-	auto preader = this;
 	int i;
 	
-	if (preader->attr_stack_list.empty()) {
+	if (astk_list.empty()) {
 		mlog(LV_DEBUG, "rtf: cannot find stack node for finding attribute");
 		return true;
 	}
-	auto pattrstack = &*preader->attr_stack_list.rbegin();
+	auto pattrstack = &*astk_list.rbegin();
 	bool b_found = false;
 	for (i=0; i<=pattrstack->tos; i++) {
 		if (pattrstack->attr_stack[i] == attr) {
@@ -1535,7 +1528,7 @@ bool rtf_reader::begin_table() try
 	preader->b_printed_cell_begin = false;
 	preader->b_printed_row_end = false;
 	preader->b_printed_cell_end = false;
-	preader->attr_stack_list.emplace_back();
+	astk_list.emplace_back();
 	if (!start_body())
 		return false;
 	QRF(ext_push.p_bytes(TAG_TABLE_BEGIN));
@@ -3237,7 +3230,7 @@ int rtf_reader::convert_group_node(SIMPLE_TREE_NODE *pnode, bool inline_group)
 		is_within_htmlrtf = htmlrtf_prev;
 	});
 	try {
-		preader->attr_stack_list.emplace_back();
+		astk_list.emplace_back();
 	} catch (const std::bad_alloc &) {
 		return -ENOMEM;
 	}
@@ -3445,8 +3438,8 @@ int rtf_reader::convert_group_node(SIMPLE_TREE_NODE *pnode, bool inline_group)
 		return -EINVAL;
 	if (!inline_group && b_paragraph_begun && !end_par(paragraph_align))
 		return -EINVAL;
-	if (preader->attr_stack_list.size() > 0)
-		preader->attr_stack_list.pop_back();
+	if (astk_list.size() > 0)
+		astk_list.pop_back();
 	return 0;
 }
 
