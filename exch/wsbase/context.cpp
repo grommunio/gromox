@@ -1752,10 +1752,9 @@ uint32_t context::getAccountId(const std::string &name, bool isDomain) const
 propid_t context::getNamedPropId(const std::string &dir,
     const PROPERTY_NAME &propName, bool create) const
 {
-	PROPNAME_ARRAY propNames{1, deconst(&propName)};
 	PROPID_ARRAY namedIds{};
 	if (!m_be.exmdb.get_named_propids(dir.c_str(), create ? TRUE : false,
-	    propNames, &namedIds) || namedIds.size() != 1)
+	    {&propName, 1}, &namedIds) || namedIds.size() != 1)
 		throw DispatchError(E3246);
 	return namedIds[0];
 }
@@ -1793,8 +1792,8 @@ void context::getNamedTags(const std::string &dir, sShape &shape,
 {
 	if (shape.store == dir)
 		return;
-	PROPNAME_ARRAY propNames = shape.namedProperties();
-	if (propNames.count == 0)
+	const auto &propNames = shape.namedProperties();
+	if (propNames.empty())
 		return;
 	PROPID_ARRAY namedIds = getNamedPropIds(dir, propNames, create);
 	if (namedIds.size() != propNames.size())
@@ -2873,8 +2872,7 @@ context::occurrenceZones(const std::string &dir, uint64_t fid, uint64_t mid,
 		NtAppointmentTimeZoneDefinitionStartDisplay,
 		NtAppointmentTimeZoneDefinitionEndDisplay,
 	};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
-	auto ids = getNamedPropIds(dir, pna);
+	auto ids = getNamedPropIds(dir, pn);
 	if (ids.size() != std::size(pn) || ids[0] == 0)
 		return {};
 	const proptag_t etags[] = {PROP_TAG(PT_SYSTIME, ids[0]),
@@ -2978,13 +2976,7 @@ void context::loadOccurrenceInstances(const std::string &dir,
 	if (!attachment_nums(m_be, dir, mInst->instanceId, nums))
 		throw DispatchError(E3210);
 
-	PROPNAME_ARRAY propnames;
-	propnames.count = 1;
-	PROPERTY_NAME propname_buff[1];
-	propname_buff[0].kind = MNID_ID;
-	propname_buff[0].guid = PSETID_Appointment;
-	propname_buff[0].lid  = PidLidExceptionReplaceTime;
-	propnames.ppropname   = propname_buff;
+	const property_name propnames[] = {{MNID_ID, PSETID_Appointment, PidLidExceptionReplaceTime}};
 	PROPID_ARRAY namedids = getNamedPropIds(dir, propnames, true);
 	auto ex_replace_time_tag = PROP_TAG(PT_SYSTIME, namedids[0]);
 	s.excTags = shape.proptags_vec();
@@ -3489,8 +3481,7 @@ std::pair<proptag_t, APPOINTMENT_RECUR_PAT>
 context::loadRecurPat(const std::string &dir, uint64_t mid) const
 {
 	const PROPERTY_NAME pn[] = {{MNID_ID, PSETID_Appointment, PidLidAppointmentRecur}};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
-	auto ids = getNamedPropIds(dir, pna);
+	auto ids = getNamedPropIds(dir, pn);
 	proptag_t tag = PROP_TAG(PT_BINARY, ids[0]);
 	auto props = getItemProps(dir, mid, proptag_cspan{&tag, 1});
 	auto bin = props.get<const BINARY>(tag);
@@ -3525,8 +3516,7 @@ void context::updateOccurrence(const std::string &dir, uint64_t fid,
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentStartWhole},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole},
 	};
-	const PROPNAME_ARRAY propnames = {std::size(pn_buf), deconst(pn_buf)};
-	auto namedids         = getNamedPropIds(dir, propnames, true);
+	auto namedids         = getNamedPropIds(dir, pn_buf, true);
 	auto ex_replace_tag   = PROP_TAG(PT_SYSTIME, namedids[0]);
 	auto recur_tag        = PROP_TAG(PT_BINARY, namedids[1]);
 	auto location_id      = namedids[2];
@@ -4243,8 +4233,7 @@ void context::updateAttendees(const std::string &dir,
 			NtAppointmentStateFlags,
 			NtResponseStatus,
 		};
-		const PROPNAME_ARRAY pnarr = {std::size(pnames), deconst(pnames)};
-		auto ids = getNamedPropIds(dir, pnarr);
+		auto ids = getNamedPropIds(dir, pnames);
 		if (ids.size() == 3 && ids[0] && ids[1] && ids[2]) {
 			const TAGGED_PROPVAL nprops[] = {
 				{PROP_TAG(PT_LONG, ids[0]), meetType},
@@ -4404,8 +4393,7 @@ void context::applyRecurrence(const std::string &dir, uint64_t mid,
 		{MNID_ID, PSETID_Common, PidLidCommonEnd},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentSubType},
 	};
-	const PROPNAME_ARRAY propnames = {std::size(pn_buf), deconst(pn_buf)};
-	auto namedids    = getNamedPropIds(dir, propnames, false);
+	auto namedids    = getNamedPropIds(dir, pn_buf, false);
 	auto start_tag   = PROP_TAG(PT_SYSTIME, namedids[0]);
 	auto end_tag     = PROP_TAG(PT_SYSTIME, namedids[1]);
 	auto subtype_tag = PROP_TAG(PT_BOOLEAN, namedids[2]);
@@ -4755,8 +4743,7 @@ void context::moveRecurrence(const std::string &dir, uint64_t mid,
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentTimeZoneDefinitionRecur},
 		{MNID_ID, PSETID_Appointment, PidLidAppointmentSubType},
 	};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
-	auto ids = getNamedPropIds(dir, pna);
+	auto ids = getNamedPropIds(dir, pn);
 	/* the Recurrence is being deleted */
 	for (auto t : shape.remove_vec())
 		if (PROP_ID(t) == ids[0] || PROP_ID(t) == ids[1])
@@ -5421,8 +5408,7 @@ const BINARY *context::findContactPhoto(const std::string &dir,
     const std::string &email) const
 {
 	std::array<PROPERTY_NAME, 3> names = {NtEmailAddress1, NtEmailAddress2, NtEmailAddress3};
-	PROPNAME_ARRAY propNames = {static_cast<uint16_t>(names.size()), names.data()};
-	PROPID_ARRAY propIds = getNamedPropIds(dir, propNames);
+	auto propIds = getNamedPropIds(dir, names);
 	if (propIds.size() != names.size())
 		return nullptr;
 
@@ -5758,8 +5744,7 @@ void context::toInstance(const std::string &dir, uint32_t basedate,
 		l_location,
 	};
 	static_assert(l_location + 1 == std::size(names));
-	const PROPNAME_ARRAY pna = {std::size(names), deconst(names)};
-	auto ids = getNamedPropIds(dir, pna, true);
+	auto ids = getNamedPropIds(dir, names, true);
 	if (ids.size() != std::size(names))
 		throw DispatchError(E3491);
 	auto &props = msg.proplist;
@@ -5927,8 +5912,7 @@ void context::sendInstance(const std::string &dir,
 		throw mb_error::NotEnoughMemory(E3492);
 	toInstance(dir, basedate, *inst);
 	const PROPERTY_NAME pn[] = {NtAppointmentSequence, NtOwnerCriticalChange};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
-	auto ids = getNamedPropIds(dir, pna, true);
+	auto ids = getNamedPropIds(dir, pn, true);
 	if (ids.size() != std::size(pn) ||
 	    std::find(ids.cbegin(), ids.cend(), 0) != ids.cend())
 		throw mb_error::ItemSave(E3541);
@@ -6054,8 +6038,7 @@ void context::sendMeetingCancellation(const std::string &dir,
 	const std::vector<proptag_t> staleKeys
 		{PR_SENDER_SEARCH_KEY, PR_SENT_REPRESENTING_SEARCH_KEY};
 	const PROPERTY_NAME pn[] = {NtAppointmentSequence, NtOwnerCriticalChange};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
-	auto ids = getNamedPropIds(dir, pna, true);
+	auto ids = getNamedPropIds(dir, pn, true);
 	if (ids.size() != std::size(pn) ||
 	    std::find(ids.cbegin(), ids.cend(), 0) != ids.cend())
 		throw mb_error::ItemSave(E3541);
@@ -6228,8 +6211,7 @@ void context::cancelRemovedAttendees(const std::string &dir,
 		NtResponseStatus, NtBusyStatus, NtIntendedBusyStatus,
 		NtOwnerCriticalChange,
 	};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
-	auto ids = getNamedPropIds(dir, pna, true);
+	auto ids = getNamedPropIds(dir, pn, true);
 	if (ids.size() != std::size(pn) ||
 	    std::find(ids.cbegin(), ids.cend(), 0) != ids.cend())
 		throw mb_error::ItemSave(E3495);
@@ -6312,8 +6294,7 @@ uint32_t context::nextSequence(const std::string &dir,
 		NtAppointmentSequence, NtAppointmentLastSequence,
 		NtAppointmentSequenceTime, NtOwnerCriticalChange,
 	};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
-	auto ids = getNamedPropIds(dir, pna, true);
+	auto ids = getNamedPropIds(dir, pn, true);
 	if (ids.size() != std::size(pn) ||
 	    std::find(ids.cbegin(), ids.cend(), 0) != ids.cend())
 		throw mb_error::ItemSave(E3541);
@@ -6492,8 +6473,7 @@ void context::sendMeetingUpdate(const std::string &dir,
 		NtAppointmentUnsendableRecipients, NtFInvited,
 		NtChangeHighlight, NtMeetingType,
 	};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
-	auto ids = getNamedPropIds(dir, pna, true);
+	auto ids = getNamedPropIds(dir, pn, true);
 	if (ids.size() != std::size(pn) ||
 	    std::find(ids.cbegin(), ids.cend(), 0) != ids.cend())
 		throw mb_error::ItemSave(E3541);
@@ -6725,9 +6705,8 @@ bool context::sendMeetingResponse(const tItemId &responseRef,
 static propid_t acceptlang_propid(const backend &plugin, const std::string &dir)
 {
 	const PROPERTY_NAME arr[] = {{MNID_STRING, PS_INTERNET_HEADERS, 0, deconst("Accept-Language")}};
-	const PROPNAME_ARRAY pn = {std::size(arr), deconst(arr)};
 	PROPID_ARRAY ids{};
-	return plugin.exmdb.get_named_propids(dir.c_str(), false, pn, &ids) &&
+	return plugin.exmdb.get_named_propids(dir.c_str(), false, std::span{arr}, &ids) &&
 	       ids.size() > 0 ? ids[0] : 0;
 }
 
@@ -8465,7 +8444,7 @@ void context::updateReminder(const std::string &dir, uint64_t mid, sShape &shape
 	if (tagStart == 0) {
 		/* Not part of the shape, since setDatetimeFields would write it */
 		PROPERTY_NAME name = NtCommonStart;
-		auto ids = getNamedPropIds(dir, PROPNAME_ARRAY{1, &name});
+		auto ids = getNamedPropIds(dir, {&name, 1});
 		if (ids.size() != 1 || ids[0] == 0)
 			return;
 		tagStart = PROP_TAG(PT_SYSTIME, ids[0]);

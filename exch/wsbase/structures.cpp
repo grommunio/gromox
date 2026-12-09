@@ -1879,16 +1879,6 @@ template const uint64_t *sShape::get<const uint64_t>(proptag_t, uint8_t) const;
 template const BINARY *sShape::get<const BINARY>(const PROPERTY_NAME &, uint8_t) const;
 
 /**
- * @brief      Wrap requested property names
- *
- * @return     The propname array
- */
-PROPNAME_ARRAY sShape::namedProperties() const
-{
-	return PROPNAME_ARRAY{static_cast<uint16_t>(names.size()), deconst(names.data())};
-}
-
-/**
  * @brief      Set named property IDs
  *
  * The ID array must have the same count as the stored property names.
@@ -2007,7 +1997,7 @@ void sShape::deriveSmtp()
  * readable with frightsFreeBusyDetailed, the second one is not passed on
  * as is, see putExtended().
  */
-static const PROPERTY_NAME fbNameList[] = {
+const std::vector<property_name> sShape::fbNames = {
 	NtLocation, NtAppointmentRecur,
 	NtAppointmentStartWhole, NtAppointmentEndWhole,
 	NtAppointmentDuration, NtAppointmentSubType, NtRecurring,
@@ -2020,8 +2010,6 @@ static const PROPERTY_NAME fbNameList[] = {
 	NtAppointmentTimeZoneDefinitionRecur,
 	NtGlobalObjectId, NtCleanGlobalObjectId,
 };
-
-const PROPNAME_ARRAY sShape::fbNames = {std::size(fbNameList), deconst(fbNameList)};
 
 /**
  * @brief      Limit item contents to what folder rights allow
@@ -2050,7 +2038,7 @@ void sShape::restrict(uint32_t folderRights, std::span<const propid_t> ids,
 	seesPrivateItems = seesPrivate;
 	fbIds.clear();
 	locationId = recurId = 0;
-	if (ids.size() != std::size(fbNameList))
+	if (ids.size() != sShape::fbNames.size())
 		return;
 	locationId = ids[0];
 	recurId = ids[1];

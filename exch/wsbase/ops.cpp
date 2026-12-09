@@ -275,8 +275,7 @@ void findpeople_search_recipient_history(const context &ctx,
 {
 	const char *user = znul(ctx.auth_info().username);
 	std::string dir = ctx.get_maildir(user);
-	PROPERTY_NAME pn = {MNID_STRING, PSETID_Gromox, 0, deconst("websettings_recipienthistory")};
-	PROPNAME_ARRAY propNames{1, &pn};
+	const property_name propNames[] = {{MNID_STRING, PSETID_Gromox, 0, deconst("websettings_recipienthistory")}};
 	PROPID_ARRAY propIds = ctx.getNamedPropIds(dir, propNames);
 	if (propIds.size() != 1)
 		return;
@@ -356,8 +355,7 @@ static void findpeople_search_contacts(const context &ctx,
 	std::string dir = ctx.get_maildir(user);
 
 	std::array<PROPERTY_NAME, 3> names = {NtEmailAddress1, NtEmailAddress2, NtEmailAddress3};
-	PROPNAME_ARRAY propNames = {static_cast<uint16_t>(names.size()), names.data()};
-	PROPID_ARRAY propIds = ctx.getNamedPropIds(dir, propNames);
+	PROPID_ARRAY propIds = ctx.getNamedPropIds(dir, names);
 	if (propIds.size() != names.size())
 		return;
 	std::array<proptag_t, 3> emailTags = {PROP_TAG(PT_UNICODE, propIds[0]),
@@ -2732,8 +2730,7 @@ mGetUserOofSettingsResponse execute(mGetUserOofSettingsRequest &&request, const 
  */
 std::optional<std::string> load_user_photo(const context &ctx, const std::string &dir)
 {
-	PROPERTY_NAME photo = {MNID_STRING, PSETID_Gromox, 0, deconst("photo")};
-	PROPNAME_ARRAY propNames{1, &photo};
+	const property_name propNames[] = {{MNID_STRING, PSETID_Gromox, 0, deconst("photo")}};
 	PROPID_ARRAY propIds = ctx.getNamedPropIds(dir, propNames);
 	if (propIds.size() != 1)
 		throw std::runtime_error("failed to get photo property id");

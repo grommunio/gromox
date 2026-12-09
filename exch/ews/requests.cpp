@@ -2375,8 +2375,7 @@ static std::vector<proptag_t> upd_highlight_tags(const EWSContext &ctx,
 		NtAppointmentStartWhole, NtAppointmentEndWhole,
 		NtAppointmentRecur, NtLocation,
 	};
-	const PROPNAME_ARRAY pna = {std::size(pn), deconst(pn)};
-	auto ids = ctx.getNamedPropIds(dir, pna, true);
+	auto ids = ctx.getNamedPropIds(dir, pn, true);
 	if (ids.size() != std::size(pn) ||
 	    std::find(ids.cbegin(), ids.cend(), 0) != ids.cend())
 		throw EWSError::ItemSave(E3541);

@@ -450,7 +450,7 @@ class GX_EXPORT sShape {
 
 	void clean(bool = false);
 	bool namedProperties(std::span<const gromox::propid_t>);
-	PROPNAME_ARRAY namedProperties() const;
+	const std::vector<property_name> &namedProperties() const { return names; }
 	void properties(const TPROPVAL_ARRAY&);
 	PROPTAG_ARRAY proptags() const;
 	const std::vector<proptag_t> &proptags_vec() const { return tags; }
@@ -491,8 +491,7 @@ class GX_EXPORT sShape {
 	sShapeUpdate &upd();
 	const sShapeUpdate *updates() const;
 
-	static const PROPNAME_ARRAY fbNames; ///< Names to resolve for restrict()
-
+	static const std::vector<property_name> fbNames; ///< Names to resolve for restrict()
 
 	uint64_t special = 0; ///< Fields that are not directly accessible by properties
 	std::string store; ///< For which store the named properties are valid
