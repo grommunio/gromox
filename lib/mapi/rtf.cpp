@@ -256,7 +256,7 @@ struct rtf_reader final {
 	bool astk_popx_all();
 	bool astk_find_popx(int);
 	int astk_peek() const;
-	const int *stack_list_find_attr(int) const;
+	const int *stack_list_find_attr(int, bool skip_top = false) const;
 	bool start_body();
 	bool start_text();
 	bool start_par(int);
@@ -925,19 +925,22 @@ bool rtf_reader::express_attr_begin(int attr, int param)
 	return true;
 }
 
-const int *rtf_reader::stack_list_find_attr(int attr) const
+/**
+ * @skip_top:	ignore the topmost entry of the innermost frame
+ * 		(used by express_attr_end, where that entry is the one being
+ * 		ended and has not been popped yet)
+ */
+const int *rtf_reader::stack_list_find_attr(int attr, bool skip_top) const
 {
-	if (astk_list.empty())
-		return nullptr;
-	auto pattrstack = astk_list.crbegin();
-	for (int i = pattrstack->tos - 1; i >= 0; --i)
-		if (attr == pattrstack->attr_stack[i])
-			return &pattrstack->attr_params[i];
-	for (++pattrstack; pattrstack != astk_list.crend(); ++pattrstack)
-		for (int i = pattrstack->tos; i >= 0; --i)
-			if (attr == pattrstack->attr_stack[i])
-				return &pattrstack->attr_params[i];
-	return NULL;
+	for (auto astk = astk_list.crbegin(); astk != astk_list.crend(); ++astk) {
+		int i = astk->tos;
+		if (skip_top && astk == astk_list.crbegin())
+			--i;
+		for (; i >= 0; --i)
+			if (attr == astk->attr_stack[i])
+				return &astk->attr_params[i];
+	}
+	return nullptr;
 }
 
 bool rtf_reader::express_attr_end(int attr, int param)
@@ -968,7 +971,7 @@ bool rtf_reader::express_attr_end(int attr, int param)
 		return express_end_fontsize(param);
 	case ATTR_FONTFACE: 
 		if (is_within_htmlrtf) {
-			auto ff = stack_list_find_attr(ATTR_FONTFACE);
+			auto ff = stack_list_find_attr(ATTR_FONTFACE, true);
 			const char *encoding;
 			if (ff == nullptr) {
 				encoding = default_encoding.c_str();
@@ -985,7 +988,7 @@ bool rtf_reader::express_attr_end(int attr, int param)
 	case ATTR_HTMLTAG: {
 		if (attr == ATTR_HTMLTAG)
 			preader->is_within_htmltag = false;
-		auto pparam = stack_list_find_attr(ATTR_FONTFACE);
+		auto pparam = stack_list_find_attr(ATTR_FONTFACE, true);
 		const char *encoding;
 		if (NULL == pparam) {
 			encoding = default_encoding.c_str();
