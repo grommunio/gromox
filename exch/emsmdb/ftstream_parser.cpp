@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
-// SPDX-FileCopyrightText: 2024–2025 grommunio GmbH
+// SPDX-FileCopyrightText: 2024–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <algorithm>
 #include <cerrno>
@@ -10,6 +10,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unistd.h>
 #include <utility>
@@ -158,30 +159,28 @@ static char *ftstream_parser_read_string(fxstream_parser *pstream, BOOL *pb_cont
 	return pbuff;
 }
 
-static char *ftstream_parser_read_naked_wstring(fxstream_parser *pstream)
+static std::optional<std::string>
+ftstream_parser_read_naked_wstring(fxstream_parser *pstream)
 {
-	uint32_t len;
-	char buff[1024];
-	uint32_t offset;
-	
-	offset = 0;
+	std::string buff, out;
 	while (true) {
-		if (read(pstream->fd, &buff[offset], 2) != 2)
-			return NULL;
-		if (buff[offset] == '\0' && buff[offset+1] == '\0')
+		char c[2];
+		if (read(pstream->fd, c, 2) != 2)
+			return std::nullopt;
+		buff.append(c, 2);
+		if (c[0] == '\0' && c[1] == '\0')
 			break;
-		offset += 2;
-		if (offset == sizeof(buff))
-			return NULL;
+		if (buff.size() >= 510)
+			/* 255 UTF-16 code units */
+			return std::nullopt;
 	}
-	len = offset + 2;
-	pstream->offset += len;
-	auto pbuff = cu_alloc<char>(2 * len);
-	if (pbuff == nullptr)
-		return NULL;
-	if (!utf16le_to_utf8(buff, len, pbuff, 2 * len))
-		return NULL;
-	return pbuff;
+	pstream->offset += buff.size();
+	auto bufsize = utf16_to_utf8_xlen(buff.size());
+	out.resize(bufsize);
+	if (!utf16le_to_utf8(buff.data(), buff.size(), out.data(), bufsize))
+		return std::nullopt;
+	out.resize(strlen(out.c_str()));
+	return out;
 }
 
 static BOOL ftstream_parser_read_guid(fxstream_parser *pstream, GUID *pguid)
@@ -248,11 +247,15 @@ static PROPERTY_NAME *ftstream_parser_read_property_name(fxstream_parser *pstrea
 		if (!ftstream_parser_read_uint32(pstream, &pname->lid))
 			return nullptr;
 		return pname;
-	case MNID_STRING:
-		pname->pname = ftstream_parser_read_naked_wstring(pstream);
+	case MNID_STRING: {
+		auto name = ftstream_parser_read_naked_wstring(pstream);
+		if (!name.has_value())
+			return nullptr;
+		pname->pname = cu_strdup(*name);
 		if (pname->pname == nullptr)
-			return NULL;
+			return nullptr;
 		return pname;
+	}
 	}
 	return NULL;
 }
