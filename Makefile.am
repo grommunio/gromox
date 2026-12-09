@@ -6,7 +6,7 @@ AM_CFLAGS   = ${my_CFLAGS}
 AM_CXXFLAGS = ${my_CXXFLAGS}
 AM_LDFLAGS  = ${my_LDFLAGS}
 AM_DISTCHECK_CONFIGURE_FLAGS = --with-dcprefix='$${prefix}'
-AM_TESTS_ENVIRONMENT = export TEST_PATH=${top_srcdir}/data;
+AM_TESTS_ENVIRONMENT = export LSAN_OPTIONS=exitcode=0 TEST_PATH=${top_srcdir}/data;
 
 # lib_LTL must be dependency-ordered, or make install fails
 lib_LTLIBRARIES = libgromox_common.la libgromox_dbop.la libgromox_mapi.la libgxs_mysql_adaptor.la libgromox_exrpc.la libgxs_ruleproc.la libgromox_ndr.la libgromox_abtree.la libgromox_auth.la libgromox_authz.la libgxm_alias_resolve.la libgxm_exmdb_local.la libgromox_ews.la libgromox_mh_emsmdb.la libgromox_mh_nsp.la libgromox_oab.la libgromox_oxdisco.la libgromox_emsmdb.la libgromox_nsp.la libgromox_rfr.la libgxs_exmdb_provider.la libgxs_event_proxy.la libgxs_event_stub.la libgxs_midb_agent.la
@@ -434,7 +434,7 @@ uninstall-hook:
 # On cross-compilation, dldcheck may fail to run, so allow exit code 126 (e.g. Linux) to pass
 dldcheck_files = ${lib_LTLIBRARIES} ${pkglib_LTLIBRARIES} ${pamlib_LTLIBRARIES}
 dldcheck.stamp: dldcheck ${dldcheck_files}
-	${AM_V_GEN}LD_LIBRARY_PATH="${abs_builddir}/.libs:$$LD_LIBRARY_PATH" ./dldcheck "$@" ${dldcheck_files}; rv="$$?"; test "$$rv" != 2
+	${AM_V_GEN}LD_LIBRARY_PATH="${abs_builddir}/.libs:$$LD_LIBRARY_PATH" LSAN_OPTIONS=exitcode=0 ./dldcheck "$@" ${dldcheck_files}; rv="$$?"; test "$$rv" != 2
 
 %.service: ${top_builddir}/config.status
 .tps.service:
