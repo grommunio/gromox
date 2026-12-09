@@ -23,6 +23,7 @@ struct GX_EXPORT sslfree {
 	STATIC_IN_CXX23 inline void operator()(SSL *x) CONST_BEFORE_CXX23 { SSL_free(x); }
 	STATIC_IN_CXX23 inline void operator()(SSL_CTX *x) CONST_BEFORE_CXX23 { SSL_CTX_free(x); }
 	STATIC_IN_CXX23 inline void operator()(X509 *x) CONST_BEFORE_CXX23 { X509_free(x); }
+	STATIC_IN_CXX23 inline void operator()(X509_NAME *x) CONST_BEFORE_CXX23 { X509_NAME_free(x); }
 #if defined(OPENSSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER >= 0x30000000L
 	STATIC_IN_CXX23 inline void operator()(OSSL_PARAM *x) CONST_BEFORE_CXX23 { OSSL_PARAM_free(x); }
 	STATIC_IN_CXX23 inline void operator()(OSSL_PARAM_BLD *x) CONST_BEFORE_CXX23 { OSSL_PARAM_BLD_free(x); }
