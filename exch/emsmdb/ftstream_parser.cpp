@@ -230,34 +230,29 @@ static BOOL ftstream_parser_read_binary(fxstream_parser *pstream, BINARY *pbin,
 	return TRUE;
 }
 
-static PROPERTY_NAME *ftstream_parser_read_property_name(fxstream_parser *pstream)
+static PROPERTY_XNAME ftstream_parser_read_property_name(fxstream_parser *pstream)
 {
-	auto pname = cu_alloc<PROPERTY_NAME>();
-	if (pname == nullptr)
-		return NULL;
-	if (!ftstream_parser_read_guid(pstream, &pname->guid))
-		return NULL;	
-	if (read(pstream->fd, &pname->kind, sizeof(uint8_t)) != sizeof(uint8_t))
-		return NULL;
-	pstream->offset += sizeof(uint8_t);
-	pname->lid = 0;
-	pname->pname = NULL;
-	switch (pname->kind) {
-	case MNID_ID:
-		if (!ftstream_parser_read_uint32(pstream, &pname->lid))
-			return nullptr;
+	PROPERTY_XNAME pname;
+	uint8_t kind = KIND_NONE;
+	if (!ftstream_parser_read_guid(pstream, &pname.guid) ||
+	    read(pstream->fd, &kind, sizeof(kind)) != 1)
 		return pname;
+	++pstream->offset;
+	switch (kind) {
+	case MNID_ID:
+		if (ftstream_parser_read_uint32(pstream, &pname.lid))
+			pname.kind = kind;
+		break;
 	case MNID_STRING: {
 		auto name = ftstream_parser_read_naked_wstring(pstream);
 		if (!name.has_value())
-			return nullptr;
-		pname->pname = cu_strdup(*name);
-		if (pname->pname == nullptr)
-			return nullptr;
-		return pname;
+			break;
+		pname.name = std::move(*name);
+		pname.kind = kind;
+		break;
 	}
 	}
-	return NULL;
+	return pname;
 }
 
 static int ftstream_parser_read_element(fxstream_parser &stream,
@@ -267,7 +262,6 @@ static int ftstream_parser_read_element(fxstream_parser &stream,
 	uint32_t count;
 	BOOL b_continue;
 	uint32_t atom_element = 0;
-	PROPERTY_NAME *ppropname;
 	
 	uint32_t origin_offset = pstream->offset;
 	if (origin_offset == pstream->st_size)
@@ -311,10 +305,10 @@ static int ftstream_parser_read_element(fxstream_parser &stream,
 	if (propid == PROP_ID_INVALID)
 		mlog(LV_WARN, "W-1272: ftstream with PROP_ID_INVALID seen");
 	if (is_nameprop_id(propid)) {
-		ppropname = ftstream_parser_read_property_name(pstream);
-		if (ppropname == nullptr)
+		auto name = ftstream_parser_read_property_name(pstream);
+		if (name.kind == KIND_NONE)
 			return FTSTREAM_PARSER_READ_FAIL;
-		if (pstream->plogon->get_named_propid(TRUE, *ppropname, &propid) != ecSuccess)
+		if (pstream->plogon->get_named_propid(TRUE, static_cast<property_name>(name), &propid) != ecSuccess)
 			return FTSTREAM_PARSER_READ_FAIL;
 	}
 	if (pstream->st_size == pstream->offset)
