@@ -407,14 +407,14 @@ ec_error_t message_object::write_message(const MESSAGE_CONTENT &content)
 	PROBLEM_ARRAY tmp_problems;
 	
 	auto msgctnt = content;
-	msgctnt.proplist.ppropval = cu_alloc<TAGGED_PROPVAL>(pmsgctnt->proplist.count + 1);
+	msgctnt.proplist.ppropval = cu_alloc<TAGGED_PROPVAL>(pmsgctnt->proplist.count + 2);
 	if (msgctnt.proplist.ppropval == nullptr)
 		return ecServerOOM;
 	memcpy(msgctnt.proplist.ppropval, pmsgctnt->proplist.ppropval,
 				sizeof(TAGGED_PROPVAL)*pmsgctnt->proplist.count);
 	for (auto t : trimtags)
 		common_util_remove_propvals(&msgctnt.proplist, t);
-	/* oxcical/oxvcard output lacks it, keep the instance's value */
+	/* oxcical/oxvcard output lacks these, keep the instance's values */
 	if (!msgctnt.proplist.has(PR_CREATION_TIME)) {
 		uint64_t *crtime = nullptr;
 		if (!exmdb_client_get_instance_property(pmessage->pstore->get_dir(),
@@ -428,6 +428,15 @@ ec_error_t message_object::write_message(const MESSAGE_CONTENT &content)
 			*crtime = rop_util_current_nttime();
 		}
 		msgctnt.proplist.emplace_back(PR_CREATION_TIME, crtime);
+	}
+	if (!msgctnt.proplist.has(PR_CLIENT_SUBMIT_TIME)) {
+		uint64_t *subtime = nullptr;
+		if (!exmdb_client_get_instance_property(pmessage->pstore->get_dir(),
+		    pmessage->instance_id, PR_CLIENT_SUBMIT_TIME,
+		    reinterpret_cast<void **>(&subtime)))
+			return ecRpcFailed;
+		msgctnt.proplist.emplace_back(PR_CLIENT_SUBMIT_TIME, subtime != nullptr ?
+			subtime : msgctnt.proplist.get<uint64_t>(PR_CREATION_TIME));
 	}
 	if (!exmdb_client->clear_message_instance(pmessage->pstore->get_dir(),
 	    pmessage->instance_id))
