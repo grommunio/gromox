@@ -48,6 +48,7 @@
 #include <gromox/util.hpp>
 #include <gromox/fileio.h>
 #include "db_engine.hpp"
+#include "fts.hpp"
 #include "notification_agent.hpp"
 #define MAX_DYNAMIC_NODES				100
 
@@ -659,6 +660,8 @@ db_handle db_base::get_db(const char* dir, DB_TYPE type)
 	ret = gx_sql_exec(db, type == DB_MAIN ? "PRAGMA synchronous=FULL" : "PRAGMA synchronous=OFF");
 	if (ret != SQLITE_OK)
 		/* keep going with existing mode */;
+	if (type == DB_MAIN && m_fts && !fts_handle_setup(db, dir))
+		/* index is repaired at the next store open */;
 	return hdb;
 }
 
@@ -710,6 +713,11 @@ void db_base::ctor2_and_open(const char *dir)
 		throw std::runtime_error(fmt::format("E-2105: autoupgrade {}: {}", dir, ret));
 	if (exmdb_server::is_private())
 		db_engine_load_dynamic_list(this, hdb.get());
+	if (exmdb_server::is_private() && g_exmdb_fts) {
+		m_fts = fts_handle_setup(hdb.get(), dir);
+		if (m_fts)
+			fts_store_opened(dir);
+	}
 
 	/* ...don't let it go to waste */
 	mx_sqlite.emplace_back(std::move(hdb));
@@ -979,9 +987,12 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 	});
 	sql_transact = xtransaction();
 	bool b_linked = false;
+	auto fts_filt = fts_prefilter::create(dir, db, prestriction);
 	for (auto msgid : pmessage_ids) {
 		if (g_dbeng_stop)
 			break;
+		if (fts_filt != nullptr && !fts_filt->may_match(msgid))
+			continue;
 		auto sql_transact1 = gx_sql_begin(db.psqlite, txn_mode::write);
 		if (!sql_transact1)
 			return false;
@@ -1265,6 +1276,10 @@ int db_engine_run()
 		pthread_setname_np(tid, buf);
 		g_sfpop_thrids.emplace_back(tid);
 	}
+	if (fts_run() != 0) {
+		db_engine_stop();
+		return -6;
+	}
 	return 0;
 }
 
@@ -1279,6 +1294,7 @@ static void async_db_clean(size_t tid, decltype(g_hash_table)::iterator iter, si
 
 void db_engine_stop()
 {
+	fts_stop();
 	if (!g_dbeng_stop) {
 		g_dbeng_stop = true;
 		g_waken_cond.notify_all();
