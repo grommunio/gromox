@@ -13,6 +13,7 @@ class XMLElement;
 
 namespace gromox::EWS::Requests {
 
+using sMoveCopyFolderResponse = std::variant<Structures::mCopyFolderResponse, Structures::mMoveFolderResponse>;
 using sMoveCopyItemResponse = std::variant<Structures::mCopyItemResponse, Structures::mMoveItemResponse>;
 
 #define EWSFUNC(in) void process(gromox::EWS::Structures::in &&, tinyxml2::XMLElement *, const gromox::EWS::EWSContext &)
@@ -79,14 +80,26 @@ EWSFUNC(mUpdateUserConfigurationRequest);
  */
 #define E(name) extern Structures::m ## name ## Response execute(Structures::m ## name ## Request &&, const EWSContext &)
 E(CreateAttachment);
+E(CreateFolder);
 E(CreateItem);
 E(DeleteAttachment);
+E(DeleteFolder);
 E(DeleteItem);
+E(EmptyFolder);
+E(FindPeople);
 E(GetAttachment);
+E(GetFolder);
 E(GetItem);
+E(GetServerTimeZones);
+E(GetUserAvailability);
+E(GetUserOofSettings);
 E(SendItem);
+E(SetUserOofSettings);
+E(UpdateFolder);
 #undef E
+extern sMoveCopyFolderResponse execute(const Structures::mBaseMoveCopyFolder &, const EWSContext &);
 extern sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, const EWSContext &);
+extern std::optional<std::string> load_user_photo(const EWSContext &, const std::string &dir);
 
 static constexpr uint32_t fbRights = frightsFreeBusySimple | frightsFreeBusyDetailed;
 /* Rights that let a reader read some properties of the items in a folder */

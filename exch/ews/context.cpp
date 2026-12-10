@@ -5486,11 +5486,22 @@ const BINARY *EWSContext::findContactPhoto(const std::string &dir,
 	    {&midTag, 1}, 0, 1, &rows) || rows.count == 0 || rows.pparray[0] == nullptr)
 		return nullptr;
 	auto mid = rows.pparray[0]->get<const eid_t>(PidTagMid);
-	if (mid == nullptr)
-		return nullptr;
+	return mid != nullptr ? contact_photo(dir, *mid) : nullptr;
+}
 
+/**
+ * Get the photo of a contact
+ *
+ * @dir: Home directory of the store
+ * @mid: Message ID of the contact
+ *
+ * No access check is made. Returns a pointer to the photo's binary data, or
+ * nullptr if the contact cannot be read or has no photo.
+ */
+const BINARY *EWSContext::contact_photo(const std::string &dir, eid_t mid) const
+{
 	MESSAGE_CONTENT *content = nullptr;
-	if (!m_plugin.exmdb.read_message(dir.c_str(), nullptr, CP_ACP, *mid, &content) ||
+	if (!m_plugin.exmdb.read_message(dir.c_str(), nullptr, CP_ACP, mid, &content) ||
 	    content == nullptr || content->children.pattachments == nullptr)
 		return nullptr;
 	for (const auto &att : *content->children.pattachments) {

@@ -700,13 +700,12 @@ void process(mAddEntityFeedbackRequest &&request, XMLElement *response, const EW
  * @brief      Process FindPeople
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mFindPeopleRequest &&request, XMLElement *response, const EWSContext &ctx)
+mFindPeopleResponse execute(mFindPeopleRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:FindPeopleResponse");
-
 	mFindPeopleResponse data;
 	auto &msg = data;
 	const char *user = znul(ctx.auth_info().username);
@@ -815,12 +814,17 @@ void process(mFindPeopleRequest &&request, XMLElement *response, const EWSContex
 		}
 	} catch (const EWSError &err) {
 		mFindPeopleResponse errdata(err);
-		errdata.serialize(response);
-		return;
+		return errdata;
 	}
 
 	msg.success();
-	data.serialize(response);
+	return data;
+}
+
+void process(mFindPeopleRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:FindPeopleResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 void process(mGetPersonaRequest &&request, XMLElement *response, const EWSContext &ctx)
@@ -1149,13 +1153,12 @@ void process(mUpdateDelegateRequest &&request, XMLElement *response, const EWSCo
  * @brief      Process CreateFolder
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mCreateFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+mCreateFolderResponse execute(mCreateFolderRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:CreateFolderResponse");
-
 	mCreateFolderResponse data;
 
 	sFolderSpec parent = ctx.resolveFolder(request.ParentFolderId.FolderId);
@@ -1172,7 +1175,13 @@ void process(mCreateFolderRequest &&request, XMLElement *response, const EWSCont
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mCreateFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:CreateFolderResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 static void updateOccRef(const EWSContext &ctx, const tItemId &refId,
@@ -1865,13 +1874,12 @@ void process(mDeleteAttachmentRequest &&request, XMLElement *response, const EWS
  * @brief      Process DeleteFolder
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mDeleteFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+mDeleteFolderResponse execute(mDeleteFolderRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:DeleteFolderResponse");
-
 	static constexpr proptag_t parentFidTag = PidTagParentFolderId;
 	static constexpr PROPTAG_ARRAY parentTags = {1, deconst(&parentFidTag)};
 
@@ -1918,7 +1926,13 @@ void process(mDeleteFolderRequest &&request, XMLElement *response, const EWSCont
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mDeleteFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:DeleteFolderResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -2010,13 +2024,12 @@ void process(mDeleteItemRequest &&request, XMLElement *response, const EWSContex
  * @brief      Process EmptyFolder
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mEmptyFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+mEmptyFolderResponse execute(mEmptyFolderRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:EmptyFolderResponse");
-
 	mEmptyFolderResponse data;
 	data.ResponseMessages.reserve(request.FolderIds.size());
 
@@ -2040,7 +2053,13 @@ void process(mEmptyFolderRequest &&request, XMLElement *response, const EWSConte
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mEmptyFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:EmptyFolderResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 
@@ -2518,13 +2537,12 @@ void process(mGetEventsRequest &&request, XMLElement *response, const EWSContext
  * Return properties of a list of folders.
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetFolderResponse execute(mGetFolderRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:GetFolderResponse");
-
 	sShape shape(request.FolderShape);
 
 	mGetFolderResponse data;
@@ -2546,7 +2564,13 @@ void process(mGetFolderRequest &&request, XMLElement *response, const EWSContext
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetFolderResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 namespace {
@@ -3181,13 +3205,12 @@ void process(mGetMailTipsRequest &&request, XMLElement *response, const EWSConte
  * @brief      Process GetServerTimeZones
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetServerTimeZonesRequest &&request, XMLElement *response, const EWSContext &)
+mGetServerTimeZonesResponse execute(mGetServerTimeZonesRequest &&request, const EWSContext &)
 {
-	response->SetName("m:GetServerTimeZonesResponse");
-
 	bool full = request.ReturnFullTimeZoneData.value_or(true);
 	std::vector<std::string_view> blobs;
 	if (request.Ids) {
@@ -3208,7 +3231,13 @@ void process(mGetServerTimeZonesRequest &&request, XMLElement *response, const E
 	msg.success();
 	mGetServerTimeZonesResponse data;
 	data.ResponseMessages.emplace_back(std::move(msg));
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetServerTimeZonesRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetServerTimeZonesResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -3318,13 +3347,12 @@ void process(mGetServiceConfigurationRequest&&, XMLElement *response, const EWSC
  * messages instead of aborting the whole SOAP request.
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetUserAvailabilityRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetUserAvailabilityResponse execute(mGetUserAvailabilityRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:GetUserAvailabilityResponse");
-
 	if (!request.FreeBusyViewOptions && !request.SuggestionsViewOptions)
 		throw EWSError::InvalidFreeBusyViewType(E3013);
 	if (!request.TimeZone) {
@@ -3341,8 +3369,7 @@ void process(mGetUserAvailabilityRequest &&request, XMLElement *response, const 
 			auto& fbr = data.FreeBusyResponseArray->emplace_back();
 			fbr.ResponseMessage.emplace(err);
 		}
-		data.serialize(response);
-		return;
+		return data;
 	}
 
 	tDuration &TimeWindow = request.FreeBusyViewOptions ?
@@ -3402,7 +3429,13 @@ void process(mGetUserAvailabilityRequest &&request, XMLElement *response, const 
 		fbr.ResponseMessage.emplace(EWSError::InternalServerError(err.what()));
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetUserAvailabilityRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetUserAvailabilityResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -3816,20 +3849,17 @@ void process(mDeleteUserConfigurationRequest &&request,
  *             (using the response message instead of SOAP faults)
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetUserOofSettingsRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetUserOofSettingsResponse execute(mGetUserOofSettingsRequest &&request, const EWSContext &ctx)
 {
-	//Set name of the response node
-	response->SetName("m:GetUserOofSettingsResponse");
-
 	ctx.normalize(request.Mailbox);
 	if (strcasecmp(request.Mailbox.Address.c_str(), ctx.auth_info().username)) {
 		mGetUserOofSettingsResponse data;
 		data.ResponseMessage = mResponseMessageType(EWSError::AccessDenied(E3011));
-		data.serialize(response);
-		return;
+		return data;
 	}
 
 	//Initialize response data structure
@@ -3890,7 +3920,39 @@ void process(mGetUserOofSettingsRequest &&request, XMLElement *response, const E
 
 	//Finalize response
 	data.ResponseMessage.success();
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetUserOofSettingsRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetUserOofSettingsResponse");
+	execute(std::move(request), ctx).serialize(response);
+}
+
+/**
+ * Load the organizational photo of a mailbox
+ *
+ * @ctx: Request context
+ * @dir: Store directory
+ *
+ * Returns the photo data, or nullopt if the store has none.
+ */
+std::optional<std::string> load_user_photo(const EWSContext &ctx, const std::string &dir)
+{
+	PROPERTY_NAME photo = {MNID_STRING, PSETID_Gromox, 0, deconst("photo")};
+	PROPNAME_ARRAY propNames{1, &photo};
+	PROPID_ARRAY propIds = ctx.getNamedPropIds(dir, propNames);
+	if (propIds.size() != 1)
+		throw std::runtime_error("failed to get photo property id");
+	const proptag_t tag = PROP_TAG(PT_BINARY, propIds[0]);
+	TPROPVAL_ARRAY props;
+	if (!ctx.plugin().exmdb.get_store_properties(dir.c_str(),
+	    CP_ACP, {&tag, 1}, &props))
+		throw std::runtime_error("failed to get some store property");
+	auto photodata = props.get<const BINARY>(tag);
+	if (photodata == nullptr || photodata->cb == 0)
+		return std::nullopt;
+	return std::string(*photodata);
 }
 
 /**
@@ -3905,26 +3967,17 @@ void process(mGetUserPhotoRequest &&request, XMLElement *response, EWSContext &c
 	response->SetName("m:GetUserPhotoResponse");
 
 	mGetUserPhotoResponse data;
+	std::optional<std::string> orgphoto;
 	const BINARY *photodata = nullptr;
 
 	try {
 		std::string dir = ctx.get_maildir(request.Email);
-		PROPERTY_NAME photo = {MNID_STRING, PSETID_Gromox, 0, deconst("photo")};
-		PROPNAME_ARRAY propNames{1, &photo};
-		PROPID_ARRAY propIds = ctx.getNamedPropIds(dir, propNames);
-		if (propIds.size() != 1)
-			throw std::runtime_error("failed to get photo property id");
-		const proptag_t tag = PROP_TAG(PT_BINARY, propIds[0]);
-		TPROPVAL_ARRAY props;
-		if (!ctx.plugin().exmdb.get_store_properties(dir.c_str(),
-		    CP_ACP, {&tag, 1}, &props))
-			throw std::runtime_error("failed to get some store property");
-		photodata = props.get<const BINARY>(tag);
+		orgphoto = load_user_photo(ctx, dir);
 	} catch (const std::exception &err) {
 		mlog(LV_WARN, "[ews#%d] Failed to load organizational user photo: %s", ctx.context_id(), err.what());
 	}
 
-	if (photodata == nullptr || photodata->cb == 0) {
+	if (!orgphoto) {
 		/*
 		 * Not a local mailbox user (or one without an org photo set) -
 		 * fall back to the requesting user's own saved contact for this
@@ -3938,7 +3991,9 @@ void process(mGetUserPhotoRequest &&request, XMLElement *response, EWSContext &c
 		}
 	}
 
-	if (photodata && photodata->cb)
+	if (orgphoto)
+		data.PictureData = sBase64Binary(std::move(*orgphoto));
+	else if (photodata && photodata->cb)
 		data.PictureData = photodata;
 	else
 		ctx.code(http_status::not_found);
@@ -3950,20 +4005,19 @@ void process(mGetUserPhotoRequest &&request, XMLElement *response, EWSContext &c
  * @brief      Process CopyFolder or MoveFolder
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(const mBaseMoveCopyFolder &request, XMLElement *response, const EWSContext &ctx)
+sMoveCopyFolderResponse execute(const mBaseMoveCopyFolder &request, const EWSContext &ctx)
 {
-	response->SetName(request.copy ? "m:CopyFolderResponse" : "m:MoveFolderResponse");
-
 	sFolderSpec dstFolder = ctx.resolveFolder(request.ToFolderId.FolderId);
 	std::string dir = ctx.getDir(dstFolder);
 	uint32_t accountId = ctx.getAccountId(ctx.auth_info().username, false);
 
 	bool dstAccess = ctx.permissions(dir, dstFolder.folderId);
 
-	using MCResponse = std::variant<mCopyFolderResponse, mMoveFolderResponse>;
+	using MCResponse = sMoveCopyFolderResponse;
 	auto data = request.copy ? MCResponse(std::in_place_index_t<0>{}) :
 	            MCResponse(std::in_place_index_t<1>{});
 	std::visit([&](auto& d){d.ResponseMessages.reserve(request.FolderIds.size());}, data);
@@ -3986,7 +4040,13 @@ void process(const mBaseMoveCopyFolder &request, XMLElement *response, const EWS
 		std::visit([&](auto& d){d.ResponseMessages.emplace_back(err);}, data);
 	}
 
-	std::visit([&](auto& d){d.serialize(response);}, data);
+	return data;
+}
+
+void process(const mBaseMoveCopyFolder &request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName(request.copy ? "m:CopyFolderResponse" : "m:MoveFolderResponse");
+	std::visit([&](auto &&d) { d.serialize(response); }, execute(request, ctx));
 }
 
 /**
@@ -4112,19 +4172,17 @@ void process(mMarkAsJunkRequest &&request, XMLElement *response, const EWSContex
  *             (using the response message instead of SOAP faults)
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mSetUserOofSettingsRequest &&request, XMLElement *response, const EWSContext &ctx)
+mSetUserOofSettingsResponse execute(mSetUserOofSettingsRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:SetUserOofSettingsResponse");
-
 	ctx.normalize(request.Mailbox);
 	if (strcasecmp(request.Mailbox.Address.c_str(), ctx.auth_info().username)) {
 		mSetUserOofSettingsResponse data;
 		data.ResponseMessage = mResponseMessageType(EWSError::AccessDenied(E3012));
-		data.serialize(response);
-		return;
+		return data;
 	}
 	std::string maildir = ctx.get_maildir(request.Mailbox);
 
@@ -4170,7 +4228,13 @@ void process(mSetUserOofSettingsRequest &&request, XMLElement *response, const E
 
 	mSetUserOofSettingsResponse data;
 	data.ResponseMessage.success();
-	data.serialize(response);
+	return data;
+}
+
+void process(mSetUserOofSettingsRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:SetUserOofSettingsResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -4765,13 +4829,12 @@ void process(mSendItemRequest &&request, XMLElement *response, const EWSContext 
  * @brief      Process UpdateFolder
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mUpdateFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+mUpdateFolderResponse execute(mUpdateFolderRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:UpdateFolderResponse");
-
 	mUpdateFolderResponse data;
 	data.ResponseMessages.reserve(request.FolderChanges.size());
 	sShape idOnly((tFolderResponseShape()));
@@ -4826,7 +4889,13 @@ void process(mUpdateFolderRequest &&request, XMLElement *response, const EWSCont
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mUpdateFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:UpdateFolderResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
