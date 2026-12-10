@@ -59,6 +59,13 @@ struct folder_result {
 	bool last = true;
 };
 
+struct sync_page {
+	std::vector<Structures::sItem> changed;
+	std::vector<Structures::sMessageEntryId> deleted;
+	std::vector<std::pair<Structures::sMessageEntryId, bool>> read;
+	bool last = true;
+};
+
 #define EWSFUNC(in) void process(gromox::EWS::Structures::in &&, tinyxml2::XMLElement *, const gromox::EWS::EWSContext &)
 #define EWSFUNC_NC(in) void process(gromox::EWS::Structures::in &&, tinyxml2::XMLElement *, gromox::EWS::EWSContext &)
 
@@ -145,6 +152,7 @@ extern sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, cons
 extern std::optional<std::string> load_user_photo(const EWSContext &, const std::string &dir);
 extern find_result find_items(const EWSContext &, const find_query &, Structures::sShape &);
 extern folder_result find_folders(const EWSContext &, const folder_query &, Structures::sShape &);
+extern sync_page sync_items(const EWSContext &, const Structures::sFolderSpec &, Structures::sSyncState &, res_builder filter, void *arg, uint32_t max, Structures::sShape &);
 extern void widen_addr(RESTRICTION &, const char *field_uri, const Structures::sGetEssdn &);
 
 static constexpr uint32_t fbRights = frightsFreeBusySimple | frightsFreeBusyDetailed;

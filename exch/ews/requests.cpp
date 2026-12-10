@@ -41,6 +41,18 @@ struct finditem_arg {
 	const gromox::EWS::Structures::tBasePagingType *paging = nullptr;
 };
 
+/**
+ * What SyncFolderItems needs beyond a sync page
+ *
+ * @fai:      Sync the associated items as well
+ * @reported: A thrown EWSError belongs into the response message
+ * @updated:  Per changed item: the client knew an older version
+ */
+struct sync_soap {
+	bool fai = false, reported = false;
+	std::vector<bool> updated;
+};
+
 }
 
 namespace gromox::EWS::Requests {
@@ -4455,11 +4467,166 @@ void process(mSyncFolderHierarchyRequest &&request, XMLElement *response, const 
 }
 
 /**
- * @brief      Process SyncFolderItems
+ * Collect the changes of a folder since a sync state
  *
- * @param      request   Request data
- * @param      response  XMLElement to store response in
- * @param      ctx       Request context
+ * @ctx:        Request context
+ * @spec:       Folder to sync
+ * @syncState:  State of the client, advanced to the page end
+ * @filter:     Builder for a filter on the items or nullptr
+ * @arg:        Argument for the builder
+ * @maxItems:   Maximum number of changes to return
+ * @shape:      Requested item shape
+ * @soap:       Extras for SyncFolderItems or nullptr
+ *
+ * Returns the changes of the page.
+ */
+static sync_page do_sync_items(const EWSContext &ctx, const sFolderSpec &spec,
+    sSyncState &syncState, res_builder filter, void *arg, uint32_t maxItems,
+    sShape &shape, sync_soap *soap)
+{
+	sFolderSpec folder = spec;
+	if (!folder.target)
+		folder.target = ctx.auth_info().username;
+	std::string dir = ctx.getDir(folder.normalize());
+
+	auto rights = itemRights(ctx, dir, folder.folderId);
+	if (!(rights & itemReadRights)) {
+		if (soap != nullptr)
+			soap->reported = true;
+		throw EWSError::AccessDenied(E3138);
+	}
+	auto& exmdb = ctx.plugin().exmdb;
+
+	shape.special &= ~sShape::AssociatedCalendarItemId;
+	ctx.restrictShape(dir, folder, rights, shape);
+	RESTRICTION *res = nullptr;
+	if (filter != nullptr) {
+		/* Named properties differ per store */
+		sGetNameId getId = [&](const PROPERTY_NAME &name) { return ctx.getNamedPropId(dir, name); };
+		res = filter(arg, getId, essdnResolver(ctx));
+		if (res != nullptr)
+			limitRestriction(shape, *res);
+	}
+
+	uint32_t fai_count, normal_count;
+	uint64_t fai_total, normal_total, last_cn, last_readcn;
+	EID_ARRAY updated_mids, chg_mids, given_mids, deleted_mids, nolonger_mids, read_mids, unread_mids;
+	bool getFai = soap != nullptr && soap->fai;
+	auto pseen_fai = getFai ? &syncState.seen_fai : nullptr;
+	if (!exmdb.get_content_sync(dir.c_str(), folder.folderId, ctx.effectiveUser(folder),
+	    &syncState.given, &syncState.seen, pseen_fai, &syncState.read,
+	    CP_ACP, res, TRUE, &fai_count, &fai_total, &normal_count,
+	    &normal_total, &updated_mids, &chg_mids, &last_cn, &given_mids,
+	    &deleted_mids, &nolonger_mids, &read_mids, &unread_mids,
+	    &last_readcn))
+		throw DispatchError(E3031);
+
+	sMailboxInfo mbinfo = ctx.getMailboxInfo(dir, folder.location == folder.PUBLIC);
+	// Generate message entry IDs on the fly as we have all necessary information
+	// Use template entry ID and fill in the message Id as needed
+	sMessageEntryId templId = ctx.plugin().mkMessageEntryId(mbinfo, folder.folderId, eid_t(1, 0));
+
+	uint32_t maxSync = ctx.plugin().max_sync_changes;
+	if (maxSync != 0 && maxItems > maxSync)
+		maxItems = maxSync;
+	bool clipped = false;
+
+	if (soap != nullptr)
+		soap->reported = true;
+	sync_page page;
+	if (deleted_mids.size() > maxItems)
+		deleted_mids.resize(maxItems);
+	maxItems -= deleted_mids.size();
+	for (auto mid : deleted_mids) {
+		page.deleted.emplace_back(templId.messageId(mid));
+		syncState.given.remove(mid);
+	}
+	clipped = clipped || nolonger_mids.size() > maxItems;
+	if (nolonger_mids.size() > maxItems)
+		nolonger_mids.resize(maxItems);
+	maxItems -= nolonger_mids.size();
+	for (auto mid : nolonger_mids) {
+		page.deleted.emplace_back(templId.messageId(mid));
+		syncState.given.remove(mid);
+	}
+	clipped = clipped || chg_mids.size() > maxItems;
+	if (chg_mids.size() > maxItems)
+		chg_mids.resize(maxItems);
+	maxItems -= chg_mids.size();
+	for (auto mid : chg_mids) {
+		auto changeNum = ctx.getItemProp<const uint64_t>(dir, mid, PidTagChangeNumber);
+		if (!changeNum)
+			continue;
+		try {
+			page.changed.emplace_back(ctx.loadItem(dir, folder.folderId, mid, shape));
+			if (soap != nullptr)
+				soap->updated.push_back(ct_contains(updated_mids, mid));
+		} catch (const std::exception &e) {
+			mlog(LV_WARN, "[ews] skipping mid %llxh in sync: %s",
+				static_cast<unsigned long long>(mid), e.what());
+		}
+		if (!syncState.given.append(mid) || !syncState.seen.append(*changeNum))
+			throw DispatchError(E3065);
+	}
+	uint32_t readSynced = syncState.readOffset;
+	uint32_t skip = std::min(static_cast<size_t>(syncState.readOffset), std::min(read_mids.size(), static_cast<size_t>(UINT32_MAX)));
+	read_mids.resize(std::min(read_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
+	maxItems -= read_mids.size() - skip;
+	clipped = clipped || read_mids.size() - skip > maxItems;
+	for (auto mid : read_mids)
+		page.read.emplace_back(templId.messageId(mid), true);
+	readSynced += read_mids.size() - skip;
+	skip = std::min(unread_mids.size(), syncState.readOffset - read_mids.size() + skip);
+	unread_mids.resize(std::min(unread_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
+	clipped = clipped || unread_mids.size() - skip > maxItems;
+	for (auto mid : unread_mids)
+		page.read.emplace_back(templId.messageId(mid), false);
+	if (!clipped) {
+		syncState.seen.clear();
+		syncState.seen_fai.clear();
+		syncState.read.clear();
+		if (last_cn) {
+			auto gc = eid_t(last_cn).gcv();
+			if (!syncState.seen.append_range(1, 1, gc) ||
+			    (getFai && !syncState.seen_fai.append_range(1, 1, gc)))
+				throw DispatchError(E3066);
+		}
+		if (last_readcn && !syncState.read.append_range(1, 1, eid_t(last_readcn).gcv()))
+			throw DispatchError(E3448);
+		syncState.readOffset = 0;
+	} else {
+		syncState.readOffset = readSynced + unread_mids.size() - skip;
+	}
+	page.last = !clipped;
+	return page;
+}
+
+/**
+ * Collect the changes of a folder since a sync state
+ *
+ * @ctx:     Request context
+ * @folder:  Folder to sync
+ * @state:   State of the client, advanced to the page end
+ * @filter:  Builder for a filter on the items or nullptr
+ * @arg:     Argument for the builder
+ * @max:     Maximum number of changes to return
+ * @shape:   Requested item shape
+ *
+ * Returns changes of the page.
+ */
+sync_page sync_items(const EWSContext &ctx, const sFolderSpec &folder,
+    sSyncState &state, res_builder filter, void *arg, uint32_t max,
+    sShape &shape)
+{
+	return do_sync_items(ctx, folder, state, filter, arg, max, shape, nullptr);
+}
+
+/**
+ * Process SyncFolderItems
+ *
+ * @request:   Request data
+ * @response:  XMLElement to store response in
+ * @ctx:       Request context
  */
 void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSContext &ctx)
 {
@@ -4472,119 +4639,32 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
 		syncState.init(*request.SyncState);
 	syncState.convert();
 
-	if (!folder.target)
-		folder.target = ctx.auth_info().username;
-	std::string dir = ctx.getDir(folder.normalize());
-
 	mSyncFolderItemsResponse data;
-	auto rights = itemRights(ctx, dir, folder.folderId);
-	if (!(rights & itemReadRights)) {
-		data.ResponseMessages.emplace_back(EWSError::AccessDenied(E3138));
-		data.serialize(response);
-		return;
-	}
-	auto& exmdb = ctx.plugin().exmdb;
-
-	uint32_t fai_count, normal_count;
-	uint64_t fai_total, normal_total, last_cn, last_readcn;
-	EID_ARRAY updated_mids, chg_mids, given_mids, deleted_mids, nolonger_mids, read_mids, unread_mids;
-	bool getFai = request.SyncScope && *request.SyncScope == Enum::NormalAndAssociatedItems;
-	auto pseen_fai = getFai ? &syncState.seen_fai : nullptr;
-	if (!exmdb.get_content_sync(dir.c_str(), folder.folderId, ctx.effectiveUser(folder),
-	    &syncState.given, &syncState.seen, pseen_fai, &syncState.read,
-	    CP_ACP, nullptr, TRUE, &fai_count, &fai_total, &normal_count,
-	    &normal_total, &updated_mids, &chg_mids, &last_cn, &given_mids,
-	    &deleted_mids, &nolonger_mids, &read_mids, &unread_mids,
-	    &last_readcn))
-		throw DispatchError(E3031);
-
 	sShape shape(request.ItemShape);
-	shape.special &= ~sShape::AssociatedCalendarItemId;
-	ctx.restrictShape(dir, folder, rights, shape);
-	sMailboxInfo mbinfo = ctx.getMailboxInfo(dir, folder.location == folder.PUBLIC);
-	// Generate message entry IDs on the fly as we have all necessary information
-	// Use template entry ID and fill in the message Id as needed
-	sMessageEntryId templId = ctx.plugin().mkMessageEntryId(mbinfo, folder.folderId, eid_t(1, 0));
-
-	uint32_t maxItems = request.MaxChangesReturned;
-	uint32_t maxSync = ctx.plugin().max_sync_changes;
-	if (maxSync != 0 && maxItems > maxSync)
-		maxItems = maxSync;
-	bool clipped = false;
-
+	sync_soap soap;
+	soap.fai = request.SyncScope && *request.SyncScope == Enum::NormalAndAssociatedItems;
 	try {
+		auto page = do_sync_items(ctx, folder, syncState, nullptr, nullptr,
+		            request.MaxChangesReturned, shape, &soap);
 		mSyncFolderItemsResponseMessage msg;
-		msg.Changes.reserve(std::min(chg_mids.size() + deleted_mids.size() +
-			read_mids.size() + unread_mids.size(), static_cast<size_t>(maxItems)));
-		if (deleted_mids.size() > maxItems)
-			deleted_mids.resize(maxItems);
-		maxItems -= deleted_mids.size();
-		for (auto mid : deleted_mids) {
-			msg.Changes.emplace_back(tSyncFolderItemsDelete(templId.messageId(mid).serialize()));
-			syncState.given.remove(mid);
-		}
-		clipped = clipped || nolonger_mids.size() > maxItems;
-		if (nolonger_mids.size() > maxItems)
-			nolonger_mids.resize(maxItems);
-		maxItems -= nolonger_mids.size();
-		for (auto mid : nolonger_mids) {
-			msg.Changes.emplace_back(tSyncFolderItemsDelete(templId.messageId(mid).serialize()));
-			syncState.given.remove(mid);
-		}
-		clipped = clipped || chg_mids.size() > maxItems;
-		if (chg_mids.size() > maxItems)
-			chg_mids.resize(maxItems);
-		maxItems -= chg_mids.size();
-		for (auto mid : chg_mids) {
-			auto changeNum = ctx.getItemProp<const uint64_t>(dir, mid, PidTagChangeNumber);
-			if (!changeNum)
-				continue;
-			try {
-				if (ct_contains(updated_mids, mid))
-					msg.Changes.emplace_back(tSyncFolderItemsUpdate{{{}, ctx.loadItem(dir, folder.folderId, mid, shape)}});
-				else
-					msg.Changes.emplace_back(tSyncFolderItemsCreate{{{}, ctx.loadItem(dir, folder.folderId, mid, shape)}});
-			} catch (const std::exception &e) {
-				mlog(LV_WARN, "[ews] skipping mid %llxh in sync: %s",
-					static_cast<unsigned long long>(mid), e.what());
-			}
-			if (!syncState.given.append(mid) || !syncState.seen.append(*changeNum))
-				throw DispatchError(E3065);
-		}
-		uint32_t readSynced = syncState.readOffset;
-		uint32_t skip = std::min(static_cast<size_t>(syncState.readOffset), std::min(read_mids.size(), static_cast<size_t>(UINT32_MAX)));
-		read_mids.resize(std::min(read_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
-		maxItems -= read_mids.size() - skip;
-		clipped = clipped || read_mids.size() - skip > maxItems;
-		for (auto mid : read_mids)
-			msg.Changes.emplace_back(tSyncFolderItemsReadFlag{{}, tItemId(templId.messageId(mid).serialize()), true});
-		readSynced += read_mids.size() - skip;
-		skip = std::min(unread_mids.size(), syncState.readOffset - read_mids.size() + skip);
-		unread_mids.resize(std::min(unread_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
-		clipped = clipped || unread_mids.size() - skip > maxItems;
-		for (auto mid : unread_mids)
-			msg.Changes.emplace_back(tSyncFolderItemsReadFlag{{}, tItemId(templId.messageId(mid).serialize()), false});
-		if (!clipped) {
-			syncState.seen.clear();
-			syncState.seen_fai.clear();
-			syncState.read.clear();
-			if (last_cn) {
-				auto gc = eid_t(last_cn).gcv();
-				if (!syncState.seen.append_range(1, 1, gc) ||
-				    (getFai && !syncState.seen_fai.append_range(1, 1, gc)))
-					throw DispatchError(E3066);
-			}
-			if (last_readcn && !syncState.read.append_range(1, 1, eid_t(last_readcn).gcv()))
-				throw DispatchError(E3448);
-			syncState.readOffset = 0;
-		} else {
-			syncState.readOffset = readSynced + unread_mids.size() - skip;
-		}
+		msg.Changes.reserve(page.deleted.size() + page.changed.size() + page.read.size());
+		for (const auto &eid : page.deleted)
+			msg.Changes.emplace_back(tSyncFolderItemsDelete(eid.serialize()));
+		for (size_t i = 0; i < page.changed.size(); ++i)
+			if (soap.updated[i])
+				msg.Changes.emplace_back(tSyncFolderItemsUpdate{{{}, std::move(page.changed[i])}});
+			else
+				msg.Changes.emplace_back(tSyncFolderItemsCreate{{{}, std::move(page.changed[i])}});
+		for (const auto &[eid, read] : page.read)
+			msg.Changes.emplace_back(tSyncFolderItemsReadFlag{{}, tItemId(eid.serialize()), read});
 		msg.SyncState = syncState.serialize();
-		msg.IncludesLastItemInRange = !clipped;
+		msg.IncludesLastItemInRange = page.last;
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
 	} catch (const EWSError &err) {
+		/* Other errors of the preparation make a SOAP fault */
+		if (!soap.reported)
+			throw;
 		data.ResponseMessages.emplace_back(err);
 	}
 	data.serialize(response);
