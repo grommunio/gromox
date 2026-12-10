@@ -26,7 +26,28 @@
 
 namespace gromox::EWS::Serialization {
 
-using SetterFunc = const std::function<void(const char*)>&;
+/**
+ * Store serialized data as element text or as an attribute
+ *
+ * @attr: Attribute name, or nullptr to set the element text
+ *
+ * This class is here because std::function<> causes a wrapper to be
+ * instantiated for every serialized type.
+ */
+struct XMLSetter {
+	tinyxml2::XMLElement *xml = nullptr;
+	const char *attr = nullptr;
+
+	void operator()(const char *data) const
+	{
+		if (attr != nullptr)
+			xml->SetAttribute(attr, data);
+		else
+			xml->SetText(data);
+	}
+};
+
+using SetterFunc = const XMLSetter &;
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 //Conversion of built-in types
@@ -52,7 +73,7 @@ static constexpr uint8_t EC_IMP_OUT = 0x4U; ///< Can be exported implicitly by S
  * - `tinyxml2::XMLError deserialize(const tinyxml2::XMLAttribute *, T &)` (`EC_IN` set)
  * - `void serialize(const T&, SetterFunc)` (`EC_OUT` set)
  *
- * SetterFunc is a function with signature `void(const char*)` that is to be
+ * SetterFunc is a callable with signature `void(const char*)` that is to be
  * called with the serialized data string.
  *
  * @tparam     T     Type to convert
@@ -622,7 +643,7 @@ static void toXMLNode(tinyxml2::XMLElement *xml, const T &value)
 	if constexpr(explicit_convert<T>(EC_IMP_OUT))
 		xml->SetText(value);
 	else if constexpr(explicit_convert<T>(EC_OUT))
-		ExplicitConvert<BaseType_t<T>>::serialize(value, [xml](const char* data){xml->SetText(data);});
+		ExplicitConvert<BaseType_t<T>>::serialize(value, XMLSetter{xml});
 	else
 		value.serialize(xml);
 }
@@ -750,7 +771,7 @@ static void toXMLAttr(tinyxml2::XMLElement *parent, const char *name, const T &v
 			pvalue = &value.value();
 		else
 			pvalue = &value;
-		ExplicitConvert<BaseType_t<T>>::serialize(*pvalue, [parent, name](const char* data){parent->SetAttribute(name, data);});
+		ExplicitConvert<BaseType_t<T>>::serialize(*pvalue, XMLSetter{parent, name});
 	} else if constexpr(explicit_convert<T>(EC_IMP_OUT)) {
 		parent->SetAttribute(name, value);
 	} else {
