@@ -94,7 +94,7 @@ template<typename T> using PropType	= typename _propType<T>::type;
 template<class C>
 using count_t = decltype(C::count);
 
-static constexpr uint32_t U_DEFAULT = 0, U_ANON = 0xffffffff;
+static constexpr int64_t U_DEFAULT = MEMBER_ID_DEFAULT, U_ANON = MEMBER_ID_ANONYMOUS;
 
 /**
  * @brief     Access contained value, create if empty
@@ -413,8 +413,7 @@ tRecurrencePattern get_recurrence_pattern(const RECURRENCE_PATTERN& recur_pat)
 	case rptMonthEnd:
 	case rptHjMonth:
 	case rptHjMonthEnd: {
-		ical_get_itime_from_yearday(1601,
-			recur_pat.firstdatetime / 1440 + 1, &itime);
+		itime.month = ical_firstdatetime_month(recur_pat.firstdatetime);
 		if (recur_pat.period % 12 != 0) {
 			if (recur_pat.slidingflag)
 				return tMonthlyRegeneratingPattern(recur_pat.period);
@@ -428,8 +427,7 @@ tRecurrencePattern get_recurrence_pattern(const RECURRENCE_PATTERN& recur_pat)
 	}
 	case rptMonthNth:
 	case rptHjMonthNth: {
-		ical_get_itime_from_yearday(1601,
-			recur_pat.firstdatetime / 1440 + 1, &itime);
+		itime.month = ical_firstdatetime_month(recur_pat.firstdatetime);
 		daysofweek_to_str(recur_pat.pts.weekrecur, daysofweek);
 		Enum::DayOfWeekIndexType dayofweekindex(static_cast<uint8_t>(
 			recur_pat.pts.monthnth.recurnum - 1));
@@ -2967,31 +2965,6 @@ int32_t tFreeBusyViewOptions::interval() const
 	return MergedFreeBusyIntervalInMinutes.value_or(30);
 }
 
-/**
- * One digit per interval from the window start: 0 free, 1 tentative,
- * 2 busy, 3 out of office.
- */
-static std::string merged_freebusy(const std::vector<freebusy_event> &events,
-    time_t start, time_t end, time_t step)
-{
-	std::string merged((end - start + step - 1) / step, '0');
-	for (const auto &ev : events) {
-		char c = ev.busy_status == olTentative ? '1' :
-		         ev.busy_status == olBusy ? '2' :
-		         ev.busy_status == olOutOfOffice ? '3' : '0';
-		if (c == '0' || ev.end_time <= ev.start_time ||
-		    ev.end_time <= start || ev.start_time >= end)
-			continue;
-		size_t first = std::max(ev.start_time, start) - start;
-		size_t last = std::min(ev.end_time, end) - start;
-		first /= step;
-		last = (last + step - 1) / step;
-		for (auto i = first; i < last; ++i)
-			merged[i] = std::max(merged[i], c);
-	}
-	return merged;
-}
-
 tFreeBusyView::tFreeBusyView(const char *username, const char *dir,
     const char *org, time_t start_time, time_t end_time,
     const tFreeBusyViewOptions &options)
@@ -3015,7 +2988,7 @@ tFreeBusyView::tFreeBusyView(const char *username, const char *dir,
 	else
 		FreeBusyViewType = requested;
 	if (options.merged())
-		MergedFreeBusy = merged_freebusy(fb_data, start_time, end_time,
+		MergedFreeBusy = fb_merged_view(fb_data, start_time, end_time,
 		                 options.interval() * 60);
 
 	/* Exchange omits an empty CalendarEventArray, and clients rely on it */
@@ -5913,8 +5886,8 @@ decltype(tBasePermission::profileTable) tBasePermission::profileTable = {
  */
 tBasePermission::tBasePermission(const TPROPVAL_ARRAY& props)
 {
-	auto memberId = props.get<const uint32_t>(PR_MEMBER_ID);
-	if (memberId && *memberId == 0) {
+	auto memberId = props.get<const int64_t>(PR_MEMBER_ID);
+	if (memberId && *memberId == U_DEFAULT) {
 		UserId.DistinguishedUser = Enum::Default;
 	} else if (memberId && *memberId == U_ANON) {
 		UserId.DistinguishedUser = Enum::Anonymous;
@@ -5971,8 +5944,8 @@ PERMISSION_DATA tBasePermission::write(uint32_t rights) const
 	uint16_t& count = perm.propvals.count;
 	perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_RIGHTS, EWSContext::construct<uint32_t>(rights)};
 	if (UserId.DistinguishedUser) {
-		const uint32_t *memberId = *UserId.DistinguishedUser == Enum::Anonymous ? &U_ANON : &U_DEFAULT;
-		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_ID, const_cast<uint32_t*>(memberId)};
+		auto memberId = *UserId.DistinguishedUser == Enum::Anonymous ? &U_ANON : &U_DEFAULT;
+		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_ID, deconst(memberId)};
 		return perm;
 	}
 	if (UserId.DisplayName)

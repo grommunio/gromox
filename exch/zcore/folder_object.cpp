@@ -588,8 +588,8 @@ ec_error_t folder_object::get_perms(PERMISSION_SET *pperm_set)
 		if (v == nullptr)
 			continue;
 		cur.member_rights = *v;
-		v = permission_set.pparray[i]->get<uint32_t>(PR_MEMBER_ID);
-		cur.member_id = v != nullptr ? *v : 0xdeadbeefU;
+		auto mid = permission_set.pparray[i]->get<const int64_t>(PR_MEMBER_ID);
+		cur.member_id = mid != nullptr ? static_cast<uint32_t>(*mid) : 0xdeadbeefU;
 		cur.entryid = pentry_id != nullptr ? *pentry_id : BINARY{};
 		++pperm_set->count;
 	}
@@ -626,7 +626,7 @@ ec_error_t folder_object::set_perms(const PERMISSION_SET *pperm_set)
 			/* ... check against the old set rows. */
 			for (j = 0; j < permission_set.count; ++j)
 				if (permrow_entryids_equal(pperm_set->prows[i],
-				    permission_set.pparray[j]->get<uint32_t>(PR_MEMBER_ID),
+				    permission_set.pparray[j]->get<const int64_t>(PR_MEMBER_ID),
 				    permission_set.pparray[j]->get<BINARY>(PR_ENTRYID)))
 					break;
 			if (j < permission_set.count) {
@@ -663,7 +663,7 @@ ec_error_t folder_object::set_perms(const PERMISSION_SET *pperm_set)
 			size_t j;
 			for (j = 0; j < permission_set.count; ++j)
 				if (permrow_entryids_equal(pperm_set->prows[i],
-				    permission_set.pparray[j]->get<uint32_t>(PR_MEMBER_ID),
+				    permission_set.pparray[j]->get<const int64_t>(PR_MEMBER_ID),
 				    permission_set.pparray[j]->get<BINARY>(PR_ENTRYID)))
 					break;	
 			if (j >= permission_set.count)

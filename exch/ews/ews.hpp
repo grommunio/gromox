@@ -420,6 +420,11 @@ class EWSContext {
 
 	inline detail::ContextKey context_id() const { return m_ctx_id; }
 	inline const HTTP_AUTH_INFO& auth_info() const {return m_auth_info;}
+	/*
+	 * Return the authenticated user. auth_info() names the impersonated
+	 * one.
+	 */
+	inline const char *actor() const { return m_actor; }
 	inline const EWSPlugin& plugin() const {return m_plugin;}
 	inline const SOAP::Envelope& request() const {return m_request;}
 	inline SOAP::Envelope& response() {return m_response;}
@@ -530,8 +535,8 @@ private:
 	http_status m_code = http_status::ok;
 	State m_state = S_DEFAULT;
 	bool m_log = false;
-	HTTP_REQUEST& m_orig;
 	HTTP_AUTH_INFO m_auth_info{};
+	const char *m_actor = nullptr;
 	SOAP::Envelope m_request;
 	SOAP::Envelope m_response;
 	EWSPlugin& m_plugin;
@@ -614,24 +619,4 @@ inline T* EWSContext::construct(Args&&... args)
 extern bool isTrulyDeleted(const APPOINTMENT_RECUR_PAT &, uint32_t);
 extern uint32_t nthOccurrenceDate(const APPOINTMENT_RECUR_PAT &, uint32_t, bool = false);
 extern uint32_t lastOccurrenceDate(const APPOINTMENT_RECUR_PAT &);
-
-extern const std::string_view *lookup_tz_get_sv(const std::string &) = delete;
-inline const std::string_view *lookup_tz_get_sv(const char *name)
-{
-	auto sv = ianatz_to_tzdef(name);
-	return sv != nullptr ? sv : wintz_to_tzdef(name);
-}
-
-extern std::optional<TZDEF> lookup_tz_get_tzdef(const std::string &) = delete;
-inline std::optional<TZDEF> lookup_tz_get_tzdef(const char *name)
-{
-	auto sv = lookup_tz_get_sv(name);
-	return sv != nullptr ? EXT_PULL::bin_to_tzdef(*sv) : std::nullopt;
-}
-
-inline std::optional<TZDEF> binary_to_tzdef(const BINARY *sv)
-{
-	return sv != nullptr ? EXT_PULL::bin_to_tzdef(*sv) : std::nullopt;
-}
-
 }

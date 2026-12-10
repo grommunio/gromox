@@ -11,7 +11,10 @@
 #include <utility>
 #include <unordered_map>
 #include <gromox/archive.hpp>
+#include <gromox/ext_buffer.hpp>
 #include <gromox/fileio.h>
+#include <gromox/mapi_types.hpp>
+#include <gromox/mapidefs.h>
 #include <gromox/paths.h>
 #include <gromox/util.hpp>
 #include <libHX/io.h>
@@ -130,18 +133,29 @@ static errno_t wintz_load_once()
 
 namespace gromox {
 
+/**
+ * Shorten a Windows zone name to the name layout used in the
+ * timezone.pak archive.
+ */
+static std::string wzone_basename(const char *izone)
+{
+	std::string name = izone;
+	/* A tzd blob encodes both ST and DT */
+	auto p = strcasestr(name.c_str(), " Standard Time");
+	if (p == nullptr)
+		p = strcasestr(name.c_str(), " Daylight Time");
+	if (p != nullptr)
+		name.erase(p - name.c_str(), 14);
+	replace_unsafe_basename(name.data());
+	name.resize(strlen(name.c_str()));
+	return name;
+}
+
 const std::string_view *wintz_to_tzdef(const char *izone)
 {
 	if (wintz_load_once() != 0)
 		return nullptr;
-	std::string name = izone;
-	/* A tzd blob encodes both ST and DT */
-	if (class_match_suffix(izone, " Standard Time") == 0 ||
-	    class_match_suffix(izone, " Daylight Time") == 0)
-		name.erase(name.size() - 14);
-	replace_unsafe_basename(name.data());
-	name.resize(strlen(name.c_str()));
-	return tzd_archive.find(name + ".tzd");
+	return tzd_archive.find(wzone_basename(izone) + ".tzd");
 }
 
 std::vector<std::string_view> wintz_all_tzdefs()
@@ -173,6 +187,26 @@ const std::string_view *ianatz_to_tzdef(const char *izone)
 	if (wi == iana_to_wzone.end())
 		return nullptr;
 	return wintz_to_tzdef(wi->second.c_str());
+}
+
+/**
+ * Look up a time zone definition blob by IANA name, then by Windows name.
+ */
+const std::string_view *lookup_tz_get_sv(const char *name)
+{
+	auto sv = ianatz_to_tzdef(name);
+	return sv != nullptr ? sv : wintz_to_tzdef(name);
+}
+
+std::optional<TZDEF> lookup_tz_get_tzdef(const char *name)
+{
+	auto sv = lookup_tz_get_sv(name);
+	return sv != nullptr ? EXT_PULL::bin_to_tzdef(*sv) : std::nullopt;
+}
+
+std::optional<TZDEF> binary_to_tzdef(const BINARY *sv)
+{
+	return sv != nullptr ? EXT_PULL::bin_to_tzdef(*sv) : std::nullopt;
 }
 
 }

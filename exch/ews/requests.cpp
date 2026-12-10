@@ -44,16 +44,10 @@ using namespace tinyxml2;
 ///////////////////////////////////////////////////////////////////////////////
 //Helper functions
 
-namespace {
-
-static constexpr uint32_t fbRights = frightsFreeBusySimple | frightsFreeBusyDetailed;
-/* Rights that let a reader read some properties of the items in a folder */
-static constexpr uint32_t itemReadRights = frightsReadAny | fbRights;
-
 /**
  * @brief      Returns whether a folder is a calendar folder
  */
-static bool isCalendar(const EWSContext &ctx, const std::string &dir,
+bool isCalendar(const EWSContext &ctx, const std::string &dir,
     uint64_t fid)
 {
 	static constexpr proptag_t tags[] = {PR_CONTAINER_CLASS};
@@ -70,7 +64,7 @@ static bool isCalendar(const EWSContext &ctx, const std::string &dir,
  * both on every folder, so with it the rights are returned unchanged and
  * the folder class is not looked up.
  */
-static uint32_t itemRights(const EWSContext &ctx, const std::string &dir,
+uint32_t itemRights(const EWSContext &ctx, const std::string &dir,
     uint64_t fid)
 {
 	auto rights = ctx.permissions(dir, fid);
@@ -143,7 +137,7 @@ static RESTRICTION copyLeaf(const RESTRICTION &r)
  * Private items have PR_SENSITIVITY set to SENSITIVITY_PRIVATE, public
  * items are all others.
  */
-static RESTRICTION *matchPrivate(bool priv)
+RESTRICTION *matchPrivate(bool priv)
 {
 	auto eq = EWSContext::construct<RESTRICTION_PROPERTY>();
 	eq->relop = priv ? relop::eq : relop::ne;
@@ -170,7 +164,7 @@ static RESTRICTION *matchPrivate(bool priv)
  *   property ID 0, which matches no item, unless the reader may read
  *   every property of every item. EWS builds no such nodes.
  */
-static void limitRestriction(const sShape &shape, RESTRICTION &r)
+void limitRestriction(const sShape &shape, RESTRICTION &r)
 {
 	switch (r.rt) {
 	case mapi_rtype::r_and:
@@ -235,7 +229,7 @@ static void limitRestriction(const sShape &shape, RESTRICTION &r)
  *
  * @return     Whether private items need a table of their own
  */
-static bool limitQuery(const sShape &shape, RESTRICTION *&res,
+bool limitQuery(const sShape &shape, RESTRICTION *&res,
     SORTORDER_SET *&sort, SORTORDER_SET *&privSort)
 {
 	privSort = nullptr;
@@ -261,6 +255,8 @@ static bool limitQuery(const sShape &shape, RESTRICTION *&res,
 	privSort = priv->count > 0 ? priv : nullptr;
 	return true;
 }
+
+namespace {
 
 /**
  * @brief      Encode hex string
@@ -343,60 +339,6 @@ std::optional<tSerializableTimeZone> timezone_from_context(const EWSContext& ctx
 	if (negative)
 		minutes = -minutes;
 	return tSerializableTimeZone(minutes);
-}
-
-/* Copied straight outta zcore/ab_tree.cpp */
-static bool ab_tree_resolve_node(const ab_tree::ab_node &node, const char *needle)
-{
-	using ab_tree::userinfo;
-	std::string dn = node.displayname();
-	if (strcasestr(dn.c_str(), needle) != nullptr)
-		return true;
-	if (node.dn(dn) && strcasecmp(dn.c_str(), needle) == 0)
-		return true;
-
-	switch (node.type()) {
-	case ab_tree::abnode_type::user: {
-		auto s = node.user_info(userinfo::mail_address);
-		if (s != nullptr && strcasestr(s, needle) != nullptr)
-			return true;
-		for (const auto &a : node.aliases())
-			if (strcasestr(a.c_str(), needle) != nullptr)
-				return true;
-		for (auto info : {userinfo::nick_name, userinfo::job_title,
-		     userinfo::comment, userinfo::mobile_tel,
-		     userinfo::business_tel, userinfo::home_address}) {
-			s = node.user_info(info);
-			if (s != nullptr && strcasestr(s, needle) != nullptr)
-				return true;
-		}
-		break;
-	}
-	case ab_tree::abnode_type::mlist:
-		node.mlist_info(&dn, nullptr, nullptr);
-		if (strcasestr(dn.c_str(), needle) != nullptr)
-			return true;
-		break;
-	default:
-		break;
-	}
-	return false;
-}
-
-static bool ab_tree_resolvename(const ab_tree::ab_base &base, const char *needle,
-    std::vector<ab_tree::minid> &result) try
-{
-	result.clear();
-	for (auto it = base.ubegin(); it != base.uend(); ++it) {
-		ab_tree::ab_node node(it);
-		if (node.hidden() & AB_HIDE_RESOLVE ||
-		    !ab_tree_resolve_node(node, needle))
-			continue;
-		result.emplace_back(*it);
-	}
-	return true;
-} catch (const std::bad_alloc &) {
-	return false;
 }
 
 static std::string extract_domain(const char *address)
@@ -562,7 +504,7 @@ void process(mConvertIdRequest &&request, XMLElement *response, EWSContext &ctx)
  * the exact same history that g-web webapp already builds, it just never gets
  * contributed to by non-gweb send actions.
  */
-static void findpeople_search_recipient_history(const EWSContext &ctx,
+void findpeople_search_recipient_history(const EWSContext &ctx,
     const std::string &query, std::vector<tPersona> &out) try
 {
 	const char *user = znul(ctx.auth_info().username);
@@ -639,7 +581,7 @@ static void findpeople_search_recipient_history(const EWSContext &ctx,
  * substring, using the same restriction as g-web's own ResolveNamesModule::
  * searchContactsFolders()/getAmbigiousContactRestriction().
  */
-static void findpeople_search_contacts(const EWSContext &ctx,
+void findpeople_search_contacts(const EWSContext &ctx,
     const std::string &query, std::vector<tPersona> &out) try
 {
 	if (query.empty())
@@ -775,7 +717,7 @@ void process(mFindPeopleRequest &&request, XMLElement *response, const EWSContex
 	try {
 		uint32_t domId = ctx.getAccountId(domain, true);
 		auto base = ab_tree::AB.get(-static_cast<int32_t>(domId));
-		if (base && ab_tree_resolvename(*base, request.QueryString.c_str(), results)) {
+		if (base && ab_tree::resolvename(*base, request.QueryString.c_str(), results)) {
 			for (auto mid : results) {
 				ab_tree::ab_node node(base.get(), mid);
 				tPersona persona;
@@ -1048,7 +990,7 @@ void process(mAddDelegateRequest &&request, XMLElement *response, const EWSConte
 		throw EWSError::InternalServerError(E3316);
 	std::unordered_set<std::string> existing(delegate_list.begin(), delegate_list.end());
 
-	auto actor = get_auth_info(ctx.context_id()).username;
+	auto actor = ctx.actor();
 	auto mailbox = ctx.auth_info().username;
 	bool changed = false;
 
@@ -1108,7 +1050,7 @@ void process(mRemoveDelegateRequest &&request, XMLElement *response, const EWSCo
 	if (!ctx.plugin().exmdb.read_delegates(dir.c_str(), 0, &delegate_list))
 		throw EWSError::InternalServerError(E3318);
 
-	auto actor = get_auth_info(ctx.context_id()).username;
+	auto actor = ctx.actor();
 	auto mailbox = ctx.auth_info().username;
 	bool changed = false;
 
@@ -1167,7 +1109,7 @@ void process(mUpdateDelegateRequest &&request, XMLElement *response, const EWSCo
 		throw EWSError::InternalServerError(E3320);
 	std::unordered_set<std::string> existing(delegate_list.begin(), delegate_list.end());
 
-	auto actor = get_auth_info(ctx.context_id()).username;
+	auto actor = ctx.actor();
 	auto mailbox = ctx.auth_info().username;
 	bool changed = false;
 
@@ -2589,57 +2531,17 @@ constexpr eid_t rules_inbox(1, PRIVATE_FID_INBOX);
 const PROPERTY_NAME NtFlagRequest = {MNID_ID, PSETID_Common, PidLidFlagRequest};
 const PROPERTY_NAME NtRuleTemplate = {MNID_STRING, PSETID_Gromox, 0, deconst("ews_rule_template")};
 
-/**
- * @brief      Rows of the Inbox rules table that EWS manages
- *
- * Same selection as grommunio-web: PR_RULE_PROVIDER starting with
- * "RuleOrganizer". Delegate, out-of-office and import rules are left out.
- */
-struct rule_row {
-	uint64_t id = 0;
-	uint32_t seq = 0, state = 0;
-	TPROPVAL_ARRAY *props = nullptr;
-};
+}
 
-/**
- * @brief      Mailbox services for the rule mapper
- */
-class RulesEnv final : public Rules::Env {
-	public:
-	RulesEnv(const EWSContext &c, const std::string &d, const std::string &u) :
-		ctx(c), exmdb(c.plugin().exmdb), dir(d), user(u)
-	{}
+uint16_t RulesEnv::keywords_propid(bool create)
+{
+	return named(NtCategories, create);
+}
 
-	void *alloc(size_t z) override { return EWSContext::alloc(z); }
-
-	uint16_t keywords_propid(bool create) override { return named(NtCategories, create); }
-	uint16_t flagrequest_propid(bool create) override { return named(NtFlagRequest, create); }
-
-	const char *resolve_folder(const Rules::FolderRef &, MOVECOPY_ACTION &) override;
-	const char *deleted_items(MOVECOPY_ACTION &) override;
-	const char *resolve_template(const Rules::ItemRef &, REPLY_ACTION &) override;
-	const char *resolve_address(Rules::Address &) override;
-	bool folder_ref(const MOVECOPY_ACTION &, Rules::FolderRef &, bool &) override;
-	bool template_ref(const REPLY_ACTION &, Rules::ItemRef &) override;
-	bool essdn_to_smtp(const char *, std::string &) override;
-	void rollback();
-
-	std::vector<eid_t> created_templates;
-
-	private:
-	uint16_t named(const PROPERTY_NAME &name, bool create)
-	{
-		try {
-			return ctx.getNamedPropId(dir, name, create);
-		} catch (const std::exception &) {
-			return 0;
-		}
-	}
-
-	const EWSContext &ctx;
-	const EWSPlugin::_exmdb &exmdb;
-	std::string dir, user;
-};
+uint16_t RulesEnv::flagrequest_propid(bool create)
+{
+	return named(NtFlagRequest, create);
+}
 
 const char *RulesEnv::resolve_folder(const Rules::FolderRef &f, MOVECOPY_ACTION &mc) try
 {
@@ -2901,7 +2803,7 @@ std::vector<eid_t> find_rule_blobs(const EWSContext &ctx, const std::string &dir
 /**
  * @brief      Load the visible rules of the Inbox, in execution order
  */
-std::vector<rule_row> load_rules(const EWSContext &ctx, const std::string &dir, bool all = false)
+std::vector<rule_row> load_rules(const EWSContext &ctx, const std::string &dir, bool all)
 {
 	auto &exmdb = ctx.plugin().exmdb;
 	uint32_t table_id = 0, count = 0;
@@ -2930,8 +2832,6 @@ std::vector<rule_row> load_rules(const EWSContext &ctx, const std::string &dir, 
 		return a.seq != b.seq ? a.seq < b.seq : eid_t(a.id).gcv() < eid_t(b.id).gcv();
 	});
 	return rows;
-}
-
 }
 
 /**
@@ -4470,7 +4370,7 @@ void process(mGetItemRequest &&request, XMLElement *response, const EWSContext &
 	/* Like Exchange, unlike FindItem */
 	if (request.ItemShape.BaseShape.index() >= 1)
 		shape.special |= sShape::Attendees;
-	auto actor = get_auth_info(ctx.context_id()).username;
+	auto actor = ctx.actor();
 	uint32_t max_get = ctx.plugin().max_get_items, gotten = 0;
 
 	for (const auto &id : request.ItemIds) try {
@@ -4568,7 +4468,7 @@ void process(mResolveNamesRequest &&request, XMLElement *response, const EWSCont
 	uint32_t domId = ctx.getAccountId(domain, true);
 	auto base = ab_tree::AB.get(-static_cast<int32_t>(domId));
 	if (base)
-		ab_tree_resolvename(*base, request.UnresolvedEntry.c_str(), results);
+		ab_tree::resolvename(*base, request.UnresolvedEntry.c_str(), results);
 	if (base && results.size() > 0) {
 		auto &msg = data.ResponseMessages.emplace_back();
 		auto &resolutionSet = msg.ResolutionSet.emplace();
@@ -4840,7 +4740,7 @@ void process(mUpdateFolderRequest &&request, XMLElement *response, const EWSCont
 	sShape idOnly((tFolderResponseShape()));
 	idOnly.add(PR_DISPLAY_NAME);
 
-	auto actor = get_auth_info(ctx.context_id()).username;
+	auto actor = ctx.actor();
 
 	for (const auto &change : request.FolderChanges) try {
 		sFolderSpec folder = ctx.resolveFolder(change.folderId);

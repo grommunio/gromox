@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <fmt/format.h>
@@ -905,6 +906,71 @@ minid ab_node::operator[](uint32_t idx) const
 {
 	const ab_domain *domain = root->fetch_domain(mid);
 	return domain && idx < domain->userref.size() ? domain->userref[idx] : minid();
+}
+
+static bool resolve_node(const ab_node &node, const char *needle)
+{
+	std::string dn = node.displayname();
+	if (strcasestr(dn.c_str(), needle) != nullptr)
+		return true;
+	if (node.dn(dn) && strcasecmp(dn.c_str(), needle) == 0)
+		return true;
+
+	switch (node.type()) {
+	case abnode_type::user: {
+		auto s = node.user_info(userinfo::mail_address);
+		if (s != nullptr && strcasestr(s, needle) != nullptr)
+			return true;
+		for (const auto &a : node.aliases())
+			if (strcasestr(a.c_str(), needle) != nullptr)
+				return true;
+		for (auto info : {userinfo::nick_name, userinfo::job_title,
+		     userinfo::comment, userinfo::mobile_tel,
+		     userinfo::business_tel, userinfo::home_address}) {
+			s = node.user_info(info);
+			if (s != nullptr && strcasestr(s, needle) != nullptr)
+				return true;
+		}
+		break;
+	}
+	case abnode_type::mlist:
+		node.mlist_info(&dn, nullptr, nullptr);
+		if (strcasestr(dn.c_str(), needle) != nullptr)
+			return true;
+		break;
+	default:
+		break;
+	}
+	return false;
+}
+
+/**
+ * Find the users of a base that match a search string.
+ *
+ * @base:   Address book base to search
+ * @needle: Search string
+ * @result: Receives the minids of all matches
+ *
+ * Matches substrings of the display name, addresses and a few textual
+ * attributes, and the complete DN. Objects hidden from name resolution
+ * are skipped.
+ * Returns false on memory exhaustion, and true otherwise.
+ */
+bool resolvename(const ab_base &base, const char *needle,
+    std::vector<minid> &result) try
+{
+	result.clear();
+	for (auto it = base.ubegin(); it != base.uend(); ++it) {
+		ab_node node(it);
+		if (node.hidden() & AB_HIDE_RESOLVE ||
+		    !resolve_node(node, needle))
+			continue;
+		result.emplace_back(*it);
+	}
+	return true;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return false;
 }
 
 } // namespace gromox::ab_tree

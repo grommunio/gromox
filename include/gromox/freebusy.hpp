@@ -1,5 +1,6 @@
 #pragma once
 #include <ctime>
+#include <string>
 #include <vector>
 #include <gromox/defs.h>
 #include <gromox/ical.hpp>
@@ -22,5 +23,6 @@ struct fb_instance {
 };
 
 extern GX_EXPORT bool fb_recur_times(const ical_component *tz, time_t start_whole, const APPOINTMENT_RECUR_PAT &, time_t start, time_t end, std::vector<fb_instance> &);
+extern GX_EXPORT std::string fb_merged_view(const std::vector<freebusy_event> &, time_t start, time_t end, time_t step, bool elsewhere_digit = false);
 
 }

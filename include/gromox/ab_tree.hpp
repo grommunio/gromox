@@ -380,6 +380,8 @@ struct GX_EXPORT ab_node {
 	minid operator[](uint32_t) const;
 };
 
+extern GX_EXPORT bool resolvename(const ab_base &, const char *needle, std::vector<minid> &result);
+
 } // namespace gromox::ab_tree
 
 inline size_t std::hash<gromox::ab_tree::minid>::operator()(gromox::ab_tree::minid minid) CONST_BEFORE_CXX23

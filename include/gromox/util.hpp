@@ -88,6 +88,9 @@ extern GX_EXPORT BOOL decode_hex_binary(const char *src, void *dst, int dstlen);
 extern GX_EXPORT int gx_snprintf1(char *, size_t, const char *, unsigned int, const char *, ...) __attribute__((format(printf, 5, 6)));
 extern GX_EXPORT int gx_vsnprintf1(char *, size_t, const char *, unsigned int, const char *, va_list);
 
+struct BINARY;
+struct TZDEF;
+
 namespace gromox {
 
 /**
@@ -133,6 +136,11 @@ extern GX_EXPORT int iconv_validate();
 extern GX_EXPORT const std::string_view *ianatz_to_tzdef(const char *);
 extern GX_EXPORT const std::string_view *wintz_to_tzdef(const char *);
 extern GX_EXPORT std::vector<std::string_view> wintz_all_tzdefs();
+extern const std::string_view *lookup_tz_get_sv(const std::string &) = delete;
+extern GX_EXPORT const std::string_view *lookup_tz_get_sv(const char *);
+extern std::optional<TZDEF> lookup_tz_get_tzdef(const std::string &) = delete;
+extern GX_EXPORT std::optional<TZDEF> lookup_tz_get_tzdef(const char *);
+extern GX_EXPORT std::optional<TZDEF> binary_to_tzdef(const BINARY *);
 extern GX_EXPORT bool parse_impersonation_address(const char *address, std::string &store_user, std::string &auth_user, bool &is_impersonation);
 extern GX_EXPORT void mlog_init(const char *ident, const char *file, unsigned int level, const char *user = nullptr);
 extern GX_EXPORT void mlog(unsigned int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));

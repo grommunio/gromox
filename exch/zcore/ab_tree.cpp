@@ -409,57 +409,6 @@ bool ab_tree_fetch_node_properties(const ab_tree::ab_node &pnode,
 	return TRUE;
 }
 
-static bool ab_tree_resolve_node(const ab_tree::ab_node& pnode, const char *pstr)
-{
-	using ab_tree::userinfo;
-	std::string dn = pnode.displayname();
-	if (strcasestr(dn.c_str(), pstr) != nullptr)
-		return true;
-	if (pnode.dn(dn) && strcasecmp(dn.c_str(), pstr) == 0)
-		return true;
-
-	switch(pnode.type()) {
-	case ab_tree::abnode_type::user: {
-		auto s = pnode.user_info(userinfo::mail_address);
-		if (s != nullptr && strcasestr(s, pstr) != nullptr)
-			return true;
-		for (const auto &a : pnode.aliases())
-			if (strcasestr(a.c_str(), pstr) != nullptr)
-				return true;
-		for (auto info : {userinfo::nick_name, userinfo::job_title, userinfo::comment, userinfo::mobile_tel, userinfo::business_tel, userinfo::home_address}) {
-			s = pnode.user_info(info);
-			if(s != nullptr && strcasestr(s, pstr) != nullptr)
-				return true;
-		}
-		break;
-	}
-	case ab_tree::abnode_type::mlist:
-		pnode.mlist_info(&dn, nullptr, nullptr);
-		if (strcasestr(dn.c_str(), pstr) != nullptr)
-			return true;
-		break;
-	default:
-		break;
-	}
-	return false;
-}
-
-bool ab_tree_resolvename(const ab_tree::ab_base* base, const char *pstr,
-    std::vector<ab_tree::minid> &result_list) try
-{
-	result_list.clear();
-	for (auto it = base->ubegin(); it != base->uend(); ++it) {
-		ab_tree::ab_node node(it);
-		if (node.hidden() & AB_HIDE_RESOLVE ||
-		    !ab_tree_resolve_node(node, pstr))
-			continue;
-		result_list.emplace_back(*it);
-	}
-	return TRUE;
-} catch (const std::bad_alloc &) {
-	mlog(LV_ERR, "%s: ENOMEM", __func__);
-	return false;
-}
 
 static bool ab_tree_match_node(const ab_tree::ab_node& node, const RESTRICTION *pfilter)
 {

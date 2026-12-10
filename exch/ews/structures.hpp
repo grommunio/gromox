@@ -245,6 +245,7 @@ struct sAttachmentId : public sMessageEntryId {
 	uint32_t attachment_num;
 
 	void serialize(tinyxml2::XMLElement *) const;
+	std::string serializeId() const;
 };
 
 /**
@@ -259,6 +260,7 @@ struct sOccurrenceId : public sMessageEntryId {
 	uint32_t basedate;
 
 	void serialize(tinyxml2::XMLElement *) const;
+	std::string serializeId() const;
 };
 
 /**
@@ -1139,6 +1141,7 @@ struct tFieldURI {
 	static constexpr char NAME[] = "FieldURI";
 
 	tFieldURI(const tinyxml2::XMLElement *);
+	explicit tFieldURI(std::string);
 
 	void tags(sShape&, bool=true) const;
 	proptag_t tag(const sGetNameId &) const;
@@ -2094,6 +2097,7 @@ struct tTaskRecurrence {
 struct tItem : public NS_EWS_Types {
 	static constexpr char NAME[] = "Item";
 
+	tItem() = default;
 	explicit tItem(const sShape&);
 	explicit tItem(const tinyxml2::XMLElement *);
 
@@ -2181,6 +2185,7 @@ struct tItem : public NS_EWS_Types {
 struct tTask : public tItem {
 	static constexpr char NAME[] = "Task";
 
+	tTask() = default;
 	explicit tTask(const sShape&);
 	explicit tTask(const tinyxml2::XMLElement *);
 	void update(const sShape&);
@@ -2350,6 +2355,7 @@ struct sCalendarMeetingRequestCommon {
 struct tCalendarItem : public tItem, public sCalendarMeetingRequestCommon {
 	static constexpr char NAME[] = "CalendarItem";
 
+	tCalendarItem() = default;
 	explicit tCalendarItem(const sShape&);
 	explicit tCalendarItem(const tinyxml2::XMLElement *);
 	void update(const sShape&);
@@ -2442,6 +2448,7 @@ struct tPhysicalAddressDictionaryEntry : public NS_EWS_Types {
 struct tContact : public tItem {
 	static constexpr char NAME[] = "Contact";
 
+	tContact() = default;
 	explicit tContact(const sShape&);
 	explicit tContact(const tinyxml2::XMLElement *);
 	void update(const sShape&);
@@ -2740,6 +2747,7 @@ struct tSyncFolderHierarchyDelete : public NS_EWS_Types {
 struct tMessage : public tItem {
 	static constexpr char NAME[] = "Message";
 
+	tMessage() = default;
 	explicit tMessage(const sShape&);
 	explicit tMessage(const tinyxml2::XMLElement *);
 	void update(const sShape&);
@@ -2786,6 +2794,7 @@ struct tMessage : public tItem {
 struct tMeetingMessage : public tMessage {
 	static constexpr char NAME[] = "MeetingMessage";
 
+	tMeetingMessage() = default;
 	explicit tMeetingMessage(const sShape&);
 	explicit tMeetingMessage(const tinyxml2::XMLElement *);
 	void update(const sShape&);
@@ -2828,6 +2837,7 @@ struct tChangeHighlights : public NS_EWS_Types {
 struct tMeetingRequestMessage : public tMeetingMessage, public sCalendarMeetingRequestCommon {
 	static constexpr char NAME[] = "MeetingRequest";
 
+	tMeetingRequestMessage() = default;
 	explicit tMeetingRequestMessage(const sShape&);
 
 	explicit tMeetingRequestMessage(const tinyxml2::XMLElement *);
@@ -2883,6 +2893,7 @@ struct tAcceptItem : public tMessage {
 
 	using tMessage::tMessage;
 
+	tAcceptItem() = default;
 	tAcceptItem(const tinyxml2::XMLElement *);
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -2895,6 +2906,7 @@ struct tTentativelyAcceptItem : public tMessage {
 
 	using tMessage::tMessage;
 
+	tTentativelyAcceptItem() = default;
 	tTentativelyAcceptItem(const tinyxml2::XMLElement *);
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -2907,6 +2919,7 @@ struct tDeclineItem : public tMessage {
 
 	using tMessage::tMessage;
 
+	tDeclineItem() = default;
 	tDeclineItem(const tinyxml2::XMLElement *);
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -2922,6 +2935,7 @@ struct tSuppressReadReceipt : public tMessage {
 
 	using tMessage::tMessage;
 
+	tSuppressReadReceipt() = default;
 	tSuppressReadReceipt(const tinyxml2::XMLElement *);
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -2936,6 +2950,7 @@ struct tCancelCalendarItem : public tMessage {
 
 	using tMessage::tMessage;
 
+	tCancelCalendarItem() = default;
 	tCancelCalendarItem(const tinyxml2::XMLElement *);
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -2950,6 +2965,7 @@ struct tRemoveItem : public tMessage {
 
 	using tMessage::tMessage;
 
+	tRemoveItem() = default;
 	tRemoveItem(const tinyxml2::XMLElement *);
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -2965,6 +2981,7 @@ struct tRemoveItem : public tMessage {
 struct tReplyToItem : public NS_EWS_Types {
 	static constexpr char NAME[] = "ReplyToItem";
 
+	tReplyToItem() = default;
 	explicit tReplyToItem(const tinyxml2::XMLElement *);
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -2977,6 +2994,7 @@ struct tReplyToItem : public NS_EWS_Types {
 struct tReplyAllToItem : public NS_EWS_Types {
 	static constexpr char NAME[] = "ReplyAllToItem";
 
+	tReplyAllToItem() = default;
 	explicit tReplyAllToItem(const tinyxml2::XMLElement *);
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -2990,6 +3008,7 @@ struct tReplyAllToItem : public NS_EWS_Types {
 struct tForwardItem : public NS_EWS_Types {
 	static constexpr char NAME[] = "ForwardItem";
 
+	tForwardItem() = default;
 	explicit tForwardItem(const tinyxml2::XMLElement *);
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -3143,6 +3162,7 @@ struct tFreeBusyViewOptions {
 struct tMailbox {
 	static constexpr char NAME[] = "Mailbox";
 
+	tMailbox() = default;
 	explicit tMailbox(const tinyxml2::XMLElement *);
 
 	std::optional<std::string> Name;
@@ -3329,6 +3349,7 @@ struct tSuggestionsViewOptions {
  * Types.xsd:1898
  */
 struct tTargetFolderIdType {
+	tTargetFolderIdType() = default;
 	explicit tTargetFolderIdType(sFolderId &&o) noexcept(noexcept(sFolderId(std::move(o))));
 	explicit tTargetFolderIdType(const tinyxml2::XMLElement *);
 
@@ -3449,6 +3470,7 @@ struct mResponseMessageType : public NS_EWS_Messages {
  * Messages.xsd:861
  */
 struct mBaseMoveCopyFolder {
+	explicit mBaseMoveCopyFolder(bool c) : copy(c) {}
 	mBaseMoveCopyFolder(const tinyxml2::XMLElement *, bool);
 
 	tTargetFolderIdType ToFolderId;
@@ -3461,6 +3483,7 @@ struct mBaseMoveCopyFolder {
  * Messages.xsd:1080
  */
 struct mBaseMoveCopyItem {
+	explicit mBaseMoveCopyItem(bool c) : copy(c) {}
 	mBaseMoveCopyItem(const tinyxml2::XMLElement *, bool);
 
 	tTargetFolderIdType ToFolderId;
@@ -3530,6 +3553,7 @@ struct mItemInfoResponseMessage : public mResponseMessageType {
  * Messages.xsd:879
  */
 struct mCopyFolderRequest : public mBaseMoveCopyFolder {
+	mCopyFolderRequest() : mBaseMoveCopyFolder(true) {}
 	explicit mCopyFolderRequest(const tinyxml2::XMLElement *);
 };
 
@@ -3553,6 +3577,7 @@ struct mCopyFolderResponse {
  * Messages.xsd:1099
  */
 struct mCopyItemRequest : public mBaseMoveCopyItem {
+	mCopyItemRequest() : mBaseMoveCopyItem(true) {}
 	explicit mCopyItemRequest(const tinyxml2::XMLElement *);
 };
 
@@ -3575,6 +3600,7 @@ struct mCopyItemResponse {
  * Messages.xsd:768
  */
 struct mCreateFolderRequest {
+	mCreateFolderRequest() = default;
 	explicit mCreateFolderRequest(const tinyxml2::XMLElement *);
 
 	tTargetFolderIdType ParentFolderId;
@@ -3603,6 +3629,7 @@ struct mCreateFolderResponse {
  * Messages.xsd:959
  */
 struct mCreateItemRequest {
+	mCreateItemRequest() = default;
 	explicit mCreateItemRequest(const tinyxml2::XMLElement *);
 
 	std::optional<Enum::MessageDispositionType> MessageDisposition; // Attribute
@@ -3631,6 +3658,7 @@ struct mCreateItemResponse {
  * Messages.xsd:824
  */
 struct mDeleteFolderRequest {
+	mDeleteFolderRequest() = default;
 	explicit mDeleteFolderRequest(const tinyxml2::XMLElement *);
 
 	Enum::DisposalType DeleteType; // Attribute
@@ -3660,6 +3688,7 @@ struct mDeleteFolderResponse {
  * Messages.xsd:1040
  */
 struct mDeleteItemRequest {
+	mDeleteItemRequest() = default;
 	explicit mDeleteItemRequest(const tinyxml2::XMLElement *);
 
 	Enum::DisposalType DeleteType; // Attribute
@@ -3692,10 +3721,11 @@ struct mDeleteItemResponse {
  * Messages.xsd:842
  */
 struct mEmptyFolderRequest {
+	mEmptyFolderRequest() = default;
 	explicit mEmptyFolderRequest(const tinyxml2::XMLElement *);
 
 	Enum::DisposalType DeleteType; // Attribute
-	bool DeleteSubFolders; // Attribute
+	bool DeleteSubFolders = false; // Attribute
 
 	std::vector<sFolderId> FolderIds;
 };
@@ -3804,6 +3834,7 @@ struct mFindItemResponse {
  * Messages.xsd:1460
  */
 struct mCreateAttachmentRequest {
+	mCreateAttachmentRequest() = default;
 	mCreateAttachmentRequest(const tinyxml2::XMLElement *);
 
 	tItemId ParentItemId;
@@ -3834,6 +3865,7 @@ struct mCreateAttachmentResponse {
  * Messages.xsd:1482
  */
 struct mGetAttachmentRequest {
+	mGetAttachmentRequest() = default;
 	mGetAttachmentRequest(const tinyxml2::XMLElement *);
 
 	//<xs:element name="AttachmentShape" type="t:AttachmentResponseShapeType" minOccurs="0"/>
@@ -3864,6 +3896,7 @@ struct mGetAttachmentResponse {
  * Messages.xsd:1502
  */
 struct mDeleteAttachmentRequest {
+	mDeleteAttachmentRequest() = default;
 	mDeleteAttachmentRequest(const tinyxml2::XMLElement *);
 
 	std::vector<tRequestAttachmentId> AttachmentIds;
@@ -3923,6 +3956,7 @@ struct mGetEventsResponse {
  * Messages.xsd:692
  */
 struct mGetFolderRequest {
+	mGetFolderRequest() = default;
 	mGetFolderRequest(const tinyxml2::XMLElement *);
 
 	tFolderResponseShape FolderShape;
@@ -4039,6 +4073,7 @@ struct mGetServerTimeZonesRequest {
 		using std::string::string;
 	};
 
+	mGetServerTimeZonesRequest() = default;
 	explicit mGetServerTimeZonesRequest(const tinyxml2::XMLElement *);
 
 	std::optional<std::vector<Id>> Ids;
@@ -4141,6 +4176,7 @@ struct mGetStreamingEventsResponse {
  * Messages.xsd:2204
  */
 struct mGetUserAvailabilityRequest {
+	mGetUserAvailabilityRequest() = default;
 	explicit mGetUserAvailabilityRequest(const tinyxml2::XMLElement *);
 
 	std::optional<tSerializableTimeZone> TimeZone;
@@ -4250,6 +4286,7 @@ struct mGetUserAvailabilityResponse {
  * Messages.xsd:4116
  */
 struct mGetUserPhotoRequest {
+	mGetUserPhotoRequest() = default;
 	explicit mGetUserPhotoRequest(const tinyxml2::XMLElement *);
 
 	std::string Email;
@@ -4279,6 +4316,7 @@ struct mGetUserPhotoResponse : public mResponseMessageType {
  * Messages.xsg:2215
  */
 struct mGetUserOofSettingsRequest {
+	mGetUserOofSettingsRequest() = default;
 	explicit mGetUserOofSettingsRequest(const tinyxml2::XMLElement *);
 
 	tMailbox Mailbox;
@@ -4336,6 +4374,7 @@ struct mMarkAsJunkResponse {
  * Messages.xsd:873
  */
 struct mMoveFolderRequest : public mBaseMoveCopyFolder {
+	mMoveFolderRequest() : mBaseMoveCopyFolder(false) {}
 	explicit mMoveFolderRequest(const tinyxml2::XMLElement *);
 };
 
@@ -4361,6 +4400,7 @@ struct mMoveFolderResponse {
  * Messages.xsd:1093
  */
 struct mMoveItemRequest : public mBaseMoveCopyItem {
+	mMoveItemRequest() : mBaseMoveCopyItem(false) {}
 	explicit mMoveItemRequest(const tinyxml2::XMLElement *);
 };
 
@@ -4388,6 +4428,7 @@ struct mMoveItemResponse {
  * Messages.xsd:2239
  */
 struct mSetUserOofSettingsRequest {
+	mSetUserOofSettingsRequest() = default;
 	explicit mSetUserOofSettingsRequest(const tinyxml2::XMLElement *);
 
 	tMailbox Mailbox;
@@ -4480,6 +4521,7 @@ struct mSyncFolderItemsResponse {
  * Messages.xsd:946
  */
 struct mGetItemRequest {
+	mGetItemRequest() = default;
 	explicit mGetItemRequest(const tinyxml2::XMLElement *);
 
 	tItemResponseShape ItemShape;
@@ -4509,6 +4551,7 @@ struct mGetItemResponse {
  * Messages.xsd:2781 (simplified)
  */
 struct mFindPeopleRequest {
+	mFindPeopleRequest() = default;
 	explicit mFindPeopleRequest(const tinyxml2::XMLElement *);
 
 	std::string QueryString;
@@ -4659,9 +4702,10 @@ struct mExpandDLResponse {
  * Messages.xsd:1121
  */
 struct mSendItemRequest {
+	mSendItemRequest() = default;
 	explicit mSendItemRequest(const tinyxml2::XMLElement *);
 
-	bool SaveItemToFolder;  // Attribute
+	bool SaveItemToFolder = false;  // Attribute
 
 	std::vector<sBaseItemId> ItemIds;
 	std::optional<tTargetFolderIdType> SavedItemFolderId;
@@ -4712,6 +4756,7 @@ struct mSubscribeResponseMessage : public mResponseMessageType {
  * Messages.xsd:886
  */
 struct mUpdateFolderRequest {
+	mUpdateFolderRequest() = default;
 	explicit mUpdateFolderRequest(const tinyxml2::XMLElement *);
 
 	std::vector<tFolderChange> FolderChanges;

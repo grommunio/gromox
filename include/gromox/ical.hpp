@@ -153,6 +153,7 @@ extern GX_EXPORT unsigned int ical_get_monthdays(unsigned int year, unsigned int
 extern GX_EXPORT int ical_get_monthweekorder(int day);
 extern GX_EXPORT int ical_get_dayofmonth(int year, int month, int order, int dayofweek);
 extern GX_EXPORT void ical_get_itime_from_yearday(int year, int yearday, ical_time *pitime);
+extern GX_EXPORT unsigned int ical_firstdatetime_month(uint32_t minutes);
 extern GX_EXPORT bool ical_parse_byday(const char *str_byday, int *pdayofweek, int *pweekorder);
 extern GX_EXPORT bool ical_parse_duration(const char *str_duration, long *pseconds);
 extern GX_EXPORT bool ical_itime_to_utc(const ical_component *, ical_time, time_t *);

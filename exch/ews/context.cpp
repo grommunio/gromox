@@ -539,11 +539,7 @@ static void walk_occdates_month(const APPOINTMENT_RECUR_PAT &apr,
 	int year = tm.tm_year + 1900, month = tm.tm_mon + 1;
 	if (rp.period % 12 == 0) {
 		/* yearly: the month is in FirstDateTime (MS-OXOCAL) */
-		ical_time it;
-		ical_get_itime_from_yearday(1601,
-			rp.firstdatetime / 1440 + 1, &it);
-		if (it.month >= 1 && it.month <= 12)
-			month = it.month;
+		month = ical_firstdatetime_month(rp.firstdatetime);
 	}
 
 	for (uint32_t raw = 0; raw < count; month += rp.period) {
@@ -906,11 +902,11 @@ std::optional<sRecurrenceFrame> make_recurrence_frame(const SOAP::Envelope &req,
 
 EWSContext::EWSContext(detail::ContextKey id, const HTTP_AUTH_INFO &ai,
     const char *data, uint64_t length, EWSPlugin &p) :
-	m_ctx_id(id), m_orig(*get_request(id)), m_auth_info(ai),
+	m_ctx_id(id), m_auth_info(ai), m_actor(ai.username),
 	m_request(data, length), m_response(p.server_version()), m_plugin(p),
 	m_created(tp_now()),
 	m_recurrence_frame(make_recurrence_frame(m_request,
-	                   m_orig.f_user_agent))
+	                   get_request(id)->f_user_agent))
 {
 	tinyxml2::XMLElement *imp = nullptr;
 	if (m_request.header && (imp = m_request.header->FirstChildElement("ExchangeImpersonation")) &&
@@ -5653,7 +5649,7 @@ void EWSContext::send(const std::string &dir, uint64_t log_msg_id,
 		return nullptr;
 	};
 
-	auto actor = get_auth_info(m_ctx_id).username;
+	auto actor = m_actor;
 	auto subject = content.proplist.get<const char>(PR_SUBJECT);
 
 	auto representing = get_smtp_address(

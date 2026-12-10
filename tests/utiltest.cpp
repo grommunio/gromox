@@ -1012,6 +1012,49 @@ static int t_fb_recur()
 	return EXIT_SUCCESS;
 }
 
+static int t_fb_merged()
+{
+	/* Six slots of 30 minutes; any other state covers working elsewhere */
+	static constexpr time_t t0 = 1793577600, slot = 1800;
+	static constexpr struct {
+		int from, to;
+		uint32_t status;
+	} rows[] = {
+		{0, 6, olWorkingElsewhere}, {1, 2, olTentative}, {2, 3, olBusy},
+		{3, 4, olOutOfOffice}, {3, 4, olBusy}, {4, 5, olFree},
+	};
+	std::vector<freebusy_event> events;
+	for (const auto &r : rows) {
+		auto &ev = events.emplace_back();
+		ev.start_time  = t0 + r.from * slot;
+		ev.end_time    = t0 + r.to * slot;
+		ev.busy_status = r.status;
+	}
+	auto v = fb_merged_view(events, t0, t0 + 6 * slot, slot, true);
+	if (v != "412344") {
+		printf("fb_merged: have %s, want 412344\n", v.c_str());
+		return EXIT_FAILURE;
+	}
+	/* The default is the view of EWS, where that state counts as free */
+	v = fb_merged_view(events, t0, t0 + 6 * slot, slot);
+	if (v != "012300") {
+		printf("fb_merged: have %s, want 012300\n", v.c_str());
+		return EXIT_FAILURE;
+	}
+	std::reverse(events.begin(), events.end());
+	v = fb_merged_view(events, t0, t0 + 6 * slot, slot);
+	if (v != "012300") {
+		printf("fb_merged: order of events matters (%s)\n", v.c_str());
+		return EXIT_FAILURE;
+	}
+	v = fb_merged_view(events, t0, t0 + 6 * slot, slot, true);
+	if (v != "412344") {
+		printf("fb_merged: order of events matters (%s)\n", v.c_str());
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
 static alloc_context t_alloc_mgr;
 static void *t_alloc(size_t z) { return t_alloc_mgr.alloc(z); }
 
@@ -1074,6 +1117,136 @@ static int t_floating_dt()
 	assert(log.find("W-2746") != std::string::npos);
 	assert(log.find("u@d.at") != std::string::npos);
 	assert(log.find("20260811T103000") != std::string::npos);
+	return EXIT_SUCCESS;
+}
+
+/**
+ * Test a yearly pattern with a period over twelve months. It has its
+ * FirstDateTime past 1601. The month comes from it all the same.
+ */
+static int t_yearly_period()
+{
+	/* 1601-01, 1601-06, 1602-01, 1602-06, 1604-02-29, 1604-03 */
+	static constexpr std::pair<uint32_t, unsigned int> months[] = {
+		{0, 1}, {151, 6}, {365, 1}, {516, 6}, {1154, 2}, {1155, 3},
+	};
+	for (const auto &[days, month] : months) {
+		if (ical_firstdatetime_month(days * 1440) == month)
+			continue;
+		printf("yearly: day %u is not in month %u\n",
+			static_cast<unsigned int>(days), month);
+		return EXIT_FAILURE;
+	}
+
+	/* Every two years on 1 June, from 2028 */
+	static constexpr time_t jun28 = 1843430400, jun30 = 1906502400,
+		jun32 = 1969660800, jun34 = 2032732800,
+		jan28 = 1830297600, jan35 = 2051222400;
+	APPOINTMENT_RECUR_PAT apr;
+	auto &rp = apr.recur_pat;
+	rp.recurfrequency = IDC_RCEV_PAT_ORB_YEARLY;
+	rp.patterntype = rptMonth;
+	rp.period = 24;
+	rp.pts.dayofmonth = 1;
+	rp.firstdatetime = 516 * 1440;
+	rp.endtype = IDC_RCEV_PAT_ERB_NOEND;
+	rp.startdate = rop_util_unix_to_rtime(jun28);
+	apr.starttimeoffset = 480;
+	apr.endtimeoffset = 540;
+	static constexpr time_t h8 = 8 * 3600;
+	auto v = fb_starts(apr, jun28 + h8, jan28, jan35);
+	if (v != std::vector<time_t>{jun28 + h8, jun30 + h8, jun32 + h8,
+	    jun34 + h8}) {
+		printf("yearly: %zu occurrences of a two-year series\n", v.size());
+		return EXIT_FAILURE;
+	}
+
+	/* First Monday of June, every year from 2028 */
+	static constexpr time_t mon28 = 1843776000, mon29 = 1875225600,
+		mon30 = 1906675200, jan31 = 1924992000;
+	rp.patterntype = rptMonthNth;
+	rp.period = 12;
+	rp.pts.monthnth.weekrecur = 1 << 1;
+	rp.pts.monthnth.recurnum = 1;
+	rp.firstdatetime = 151 * 1440;
+	rp.startdate = rop_util_unix_to_rtime(mon28);
+	v = fb_starts(apr, mon28 + h8, jan28, jan31);
+	if (v != std::vector<time_t>{mon28 + h8, mon29 + h8, mon30 + h8}) {
+		printf("yearly: %zu occurrences of a relative series\n", v.size());
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
+/* Test that the same month goes into the RRULE of an exported object */
+static int t_yearly_export()
+{
+	char input[] =
+		"BEGIN:VCALENDAR\r\n"
+		"VERSION:2.0\r\n"
+		"PRODID:-//Gromox//utiltest//EN\r\n"
+		"BEGIN:VEVENT\r\n"
+		"UID:two-year-series\r\n"
+		"DTSTAMP:20260909T120000Z\r\n"
+		"SUMMARY:every two years\r\n"
+		"DTSTART:20280601T080000Z\r\n"
+		"DTEND:20280601T090000Z\r\n"
+		"RRULE:FREQ=YEARLY;INTERVAL=2;BYMONTHDAY=1;BYMONTH=6\r\n"
+		"END:VEVENT\r\n"
+		"END:VCALENDAR\r\n";
+	ical ic;
+	if (!ic.load_from_str(std::string(input)))
+		return EXIT_FAILURE;
+	oxcical_converter cvt;
+	cvt.alloc = t_alloc;
+	cvt.get_propids = ee_get_propids;
+	cvt.id2user = [](unsigned int, std::string &) -> ec_error_t { return ecNotFound; };
+	auto mc = cvt.ical_to_mapi_single(ic);
+	if (mc == nullptr) {
+		printf("yearly: import failed\n");
+		return EXIT_FAILURE;
+	}
+
+	/* Move FirstDateTime to 1602-06, as a start in an even year has it */
+	PROPERTY_NAME name = {MNID_ID, PSETID_Appointment, PidLidAppointmentRecur};
+	const PROPNAME_ARRAY names = {1, &name};
+	PROPID_ARRAY ids;
+	if (!ee_get_propids(names, &ids) || ids.size() != 1)
+		return EXIT_FAILURE;
+	auto tag = PROP_TAG(PT_BINARY, ids[0]);
+	auto bin = mc->proplist.get<const BINARY>(tag);
+	APPOINTMENT_RECUR_PAT apr;
+	EXT_PULL ep;
+	if (bin == nullptr)
+		return EXIT_FAILURE;
+	ep.init(bin->pb, bin->cb, t_alloc, EXT_FLAG_UTF16);
+	if (ep.g_apptrecpat(&apr) != pack_result::ok ||
+	    apr.recur_pat.period != 24) {
+		printf("yearly: imported pattern is not a two-year one\n");
+		return EXIT_FAILURE;
+	}
+	apr.recur_pat.firstdatetime = 516 * 1440;
+	EXT_PUSH push;
+	if (!push.init(nullptr, 0, EXT_FLAG_UTF16) ||
+	    push.p_apptrecpat(apr) != pack_result::ok)
+		return EXIT_FAILURE;
+	BINARY nb;
+	nb.cb = push.m_offset;
+	nb.pb = push.m_udata;
+	if (mc->proplist.set(tag, &nb) != ecSuccess)
+		return EXIT_FAILURE;
+
+	ic = {};
+	std::string out;
+	if (!cvt.mapi_to_ical(*mc, ic) || ic.serialize(out) != ecSuccess) {
+		printf("yearly: export failed\n");
+		return EXIT_FAILURE;
+	}
+	if (out.find("INTERVAL=2") == std::string::npos ||
+	    out.find("BYMONTH=6") == std::string::npos) {
+		printf("yearly: wrong month in %s\n", out.c_str());
+		return EXIT_FAILURE;
+	}
 	return EXIT_SUCCESS;
 }
 
@@ -1319,6 +1492,7 @@ static int runner()
 		t_cmp_binary, t_cmp_guid, t_cmp_svreid, t_cmp_icaltime,
 		t_wildcard, t_utf8_prefix, t_eidcvt, t_cvidx, t_fwd_notif_rcpt, t_bin2cstr, t_log_escape,
 		t_string, t_midstr, t_unfold, t_time, t_tzdef, t_floating_dt, t_essdn, t_fb_recur,
+		t_fb_merged, t_yearly_period, t_yearly_export,
 		t_res_mvprop, t_srchkey_words, t_array_growth, t_rfc822_years, t_stream_skip,
 	};
 	for (auto f : fct) {

@@ -257,6 +257,7 @@ tests_ewsrules_LDADD = ${fmt_LIBS} ${libHX_LIBS} ${tinyxml2_LIBS} libgromox_comm
 tests_ewsrules_CXXFLAGS = ${AM_CXXFLAGS}
 tests_exrpctest_SOURCES = tests/exrpctest.cpp
 tests_exrpctest_LDADD = libgromox_common.la libgromox_exrpc.la libgromox_mapi.la
+EXTRA_DIST += tests/ews_golden.py
 tests_gssauth_SOURCES = tests/gssauth.cpp
 tests_gssauth_LDADD = ${libHX_LIBS} ${gss_LIBS} libgromox_common.la
 tests_gxl_383_SOURCES = tests/gxl-383.cpp

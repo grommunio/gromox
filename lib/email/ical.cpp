@@ -742,6 +742,31 @@ void ical_get_itime_from_yearday(int year, int yearday, ical_time *pitime)
 	}
 }
 
+/**
+ * Compute the month of FirstDateTime of a monthly or yearly pattern.
+ *
+ * @minutes: FirstDateTime of the recurrence pattern
+ *
+ * FirstDateTime counts minutes from 1601-01-01 and reaches into later years
+ * when the period is longer than twelve months (MS-OXOCAL).
+ * Returns the month (1 to 12).
+ */
+unsigned int ical_firstdatetime_month(uint32_t minutes)
+{
+	uint32_t days = minutes / 1440;
+	unsigned int year = 1601, month = 1;
+	while (true) {
+		auto md = ical_get_monthdays(year, month);
+		if (days < md)
+			return month;
+		days -= md;
+		if (++month > 12) {
+			month = 1;
+			++year;
+		}
+	}
+}
+
 static unsigned int ical_get_yearweeks(unsigned int year)
 {
 	auto dayofweek = ical_get_dayofweek(year, 1, 1);

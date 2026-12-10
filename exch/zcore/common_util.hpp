@@ -125,7 +125,7 @@ extern bool bounce_producer_make(bool (*)(const char *, char *, size_t), bool (*
 extern void *cu_read_storenamedprop(const char *, const GUID &, const char *, gromox::proptype_t);
 extern gromox::errno_t cu_write_storenamedprop(const char *, const GUID &, const char *, gromox::proptype_t, const void *buf, size_t);
 extern ec_error_t cu_fbdata_to_ical(const char *, const char *, time_t, time_t, const std::vector<freebusy_event> &, BINARY *);
-extern bool permrow_entryids_equal(const PERMISSION_ROW &, const uint32_t *, const BINARY *);
+extern bool permrow_entryids_equal(const PERMISSION_ROW &, const int64_t *, const BINARY *);
 
 extern size_t g_max_mail_len;
 extern unsigned int g_max_rcpt;
