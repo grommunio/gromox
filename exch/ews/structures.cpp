@@ -32,12 +32,14 @@
 #include <gromox/usercvt.hpp>
 #include "ews.hpp"
 #include "structures.hpp"
+#include "requests.hpp"
 
 using namespace gromox::EWS;
 using namespace gromox::EWS::Exceptions;
 using namespace gromox::EWS::Structures;
 using namespace std::string_literals;
-using namespace tinyxml2;
+
+#define EXT_TRY(expr) EWSContext::ext_error(expr)
 
 namespace {
 
@@ -264,57 +266,6 @@ inline C mkArray(const std::vector<T>& data)
 	if (data.size() > max_count<C>())
 		throw DispatchError(E3099);
 	return C{count_t<C>(data.size()), deconst(data.data())};
-}
-
-/**
- * @brief      Determine size of the primary property structure
- *
- * Calculates amount of memory to allocate for a given type.
- * Includes only the primary structure used for storage, i.e. the contained
- * type itself for single values and a management structure
- * (e.g. BINARY, X_ARRAY) for complex types. Does not take into account any
- * further necessary allocations.
- *
- * In case of dynamic length types (e.g. PT_UNICODE), returns 0.
- *
- * @param      type  Property type ID
- *
- * @return     Memory requirement of property type
- */
-static constexpr size_t typeWidth(proptype_t type)
-{
-	switch (type) {
-	case PT_UNSPECIFIED:  return sizeof(TYPED_PROPVAL);
-	case PT_BOOLEAN:      return 1;
-	case PT_SHORT:        return 2;
-	case PT_LONG:
-	case PT_FLOAT:
-	case PT_ERROR:        return 4;
-	case PT_DOUBLE:
-	case PT_CURRENCY:
-	case PT_APPTIME:
-	case PT_I8:
-	case PT_SYSTIME:      return 8;
-	case PT_OBJECT:
-	case PT_BINARY:       return sizeof(BINARY);
-	case PT_CLSID:        return sizeof(GUID);
-	case PT_SVREID:       return sizeof(SVREID);
-	case PT_SRESTRICTION: return sizeof(RESTRICTION);
-	case PT_ACTIONS:      return sizeof(RULE_ACTIONS);
-	case PT_MV_SHORT:     return sizeof(SHORT_ARRAY);
-	case PT_MV_LONG:      return sizeof(LONG_ARRAY);
-	case PT_MV_FLOAT:     return sizeof(FLOAT_ARRAY);
-	case PT_MV_DOUBLE:
-	case PT_MV_APPTIME:   return sizeof(DOUBLE_ARRAY);
-	case PT_MV_CURRENCY:
-	case PT_MV_I8:
-	case PT_MV_SYSTIME:   return sizeof(LONGLONG_ARRAY);
-	case PT_MV_STRING8:
-	case PT_MV_UNICODE:   return sizeof(STRING_ARRAY);
-	case PT_MV_CLSID:     return sizeof(GUID_ARRAY);
-	case PT_MV_BINARY:    return sizeof(BINARY_ARRAY);
-	default:              return 0;
-	}
 }
 
 /**
@@ -624,6 +575,14 @@ sBase64Binary::sBase64Binary(std::string &&data)
 {}
 
 /**
+ * Returns the base64-encoded form of this string object.
+ */
+std::string sBase64Binary::serialize() const
+{
+	return empty() ? std::string() : base64_encode(*this);
+}
+
+/**
  * @brief      Extract item id
  *
  * OccurrenceItemId and RecurringMasterItemId both yield the id of the
@@ -693,6 +652,20 @@ sAttachmentId::sAttachmentId(const void* data, uint64_t size)
 	ext_pull.init(data, size, EWSContext::alloc, 0);
 	TRY(ext_pull.g_msg_eid(this), E3146, "ErrorInvalidAttachmentId");
 	TRY(ext_pull.g_uint32(&attachment_num), E3147,"ErrorInvalidAttachmentId");
+}
+
+/**
+ * Returns a string containing the Id, including type marker.
+ */
+std::string sAttachmentId::serializeId() const
+{
+	char buff[128];
+	EXT_PUSH ext_push;
+	ext_push.init(buff, 128, 0, nullptr);
+	EXT_TRY(ext_push.p_msg_eid(*this));
+	EXT_TRY(ext_push.p_uint32(attachment_num));
+	EXT_TRY(ext_push.p_int8(tBaseItemId::ID_ATTACHMENT));
+	return std::string(buff, ext_push.m_offset);
 }
 
 /**
@@ -1203,6 +1176,20 @@ sOccurrenceId::sOccurrenceId(const void* data, uint64_t size)
 }
 
 /**
+ * Returns a string containing the Id, including type marker.
+ */
+std::string sOccurrenceId::serializeId() const
+{
+	char buff[128];
+	EXT_PUSH ext_push;
+	ext_push.init(buff, 128, 0, nullptr);
+	EXT_TRY(ext_push.p_msg_eid(*this));
+	EXT_TRY(ext_push.p_uint32(basedate));
+	EXT_TRY(ext_push.p_int8(tBaseItemId::ID_OCCURRENCE));
+	return std::string(buff, ext_push.m_offset);
+}
+
+/**
  * @brief     Parse entry ID from binary data
  *
  * @param     data     Buffer containing the entry ID
@@ -1258,6 +1245,20 @@ eid_t sFolderEntryId::folderId() const
 bool sFolderEntryId::isPrivate() const
 {
 	return eid_type == eitLTPrivateFolder;
+}
+
+/**
+ * Returns a b64-typed string container for this entry ID.
+ */
+sBase64Binary sFolderEntryId::serialize() const
+{
+	sBase64Binary bin;
+	bin.resize(46);
+	EXT_PUSH ext_push;
+	ext_push.init(bin.data(), 46, 0, nullptr);
+	EXT_TRY(ext_push.p_folder_eid(*this));
+	bin.resize(ext_push.m_offset);
+	return bin;
 }
 
 /**
@@ -1351,6 +1352,20 @@ sMessageEntryId& sMessageEntryId::messageId(eid_t mid)
 bool sMessageEntryId::isPrivate() const
 {
 	return eid_type == eitLTPrivateMessage;
+}
+
+/**
+ * Returns a b64-typed string container for this entry ID.
+ */
+sBase64Binary sMessageEntryId::serialize() const
+{
+	sBase64Binary bin;
+	bin.resize(70);
+	EXT_PUSH ext_push;
+	ext_push.init(bin.data(), 70, 0, nullptr);
+	EXT_TRY(ext_push.p_msg_eid(*this));
+	bin.resize(ext_push.m_offset);
+	return bin;
 }
 
 #undef TRY
@@ -1454,6 +1469,9 @@ sShape::PropInfo::PropInfo(uint8_t f, const PROPERTY_NAME* n) : name(n), flags(f
 sShape::PropInfo::PropInfo(uint8_t f, const TAGGED_PROPVAL* p) : prop(p), flags(f)
 {}
 
+sShape::sShape() = default;
+sShape::~sShape() = default;
+
 /**
  * @brief      Initialize shape from folder shape
  *
@@ -1480,6 +1498,14 @@ sShape::sShape(const tItemResponseShape& shape)
  * @param      changes  List of folder changes
  */
 sShape::sShape(const tFolderChange& changes)
+{
+	add(changes);
+}
+
+/**
+ * Add the tags from a changes list.
+ */
+void sShape::add(const tFolderChange &changes)
 {
 	for (const auto &change : changes.Updates) {
 		if (std::holds_alternative<tSetFolderField>(change))
@@ -1509,17 +1535,34 @@ sShape::sShape(const tItemChange& changes)
 }
 
 /**
- * @brief      Initialize shape properties
- *
- * Marks each property as explicitely requested as field.
- *
- * @param      tp     Array of propvals
+ * Initialize shape properties. Marks each property as explicitely requested as
+ * field.
  */
-sShape::sShape(const TPROPVAL_ARRAY& tp)
+sShape::sShape(const TPROPVAL_ARRAY &tp)
 {
 	props.reserve(tp.count);
 	for (const auto &prop : tp)
 		props.emplace(prop.proptag, PropInfo(FL_FIELD, &prop));
+}
+
+/**
+ * Get the update parts for filling. (Auto-created on first use.)
+ */
+sShapeUpdate &sShape::upd()
+{
+	if (m_upd == nullptr)
+		m_upd = std::make_unique<sShapeUpdate>();
+	return *m_upd;
+}
+
+/**
+ * @brief      Get the update parts for reading
+ *
+ * @return     Parts of the update or nullptr if none was filled
+ */
+const sShapeUpdate *sShape::updates() const
+{
+	return m_upd.get();
 }
 
 /**
@@ -2196,6 +2239,43 @@ void sSyncState::convert()
 }
 
 /**
+ * Serialize the sync state and return it as a base64-encoded string.
+ */
+std::string sSyncState::serialize()
+{
+	tpropval_array_ptr pproplist(tpropval_array_init());
+	if (!pproplist)
+		throw EWSError::NotEnoughMemory(E3035);
+	binary_ptr ser(given.serialize());
+	if (!ser || pproplist->set(MetaTagIdsetGiven1, ser.get()) == ecServerOOM)
+		throw EWSError::NotEnoughMemory(E3036);
+	ser.reset(seen.serialize());
+	if (!ser || pproplist->set(MetaTagCnsetSeen, ser.get()) == ecServerOOM)
+		throw EWSError::NotEnoughMemory(E3037);
+	ser.reset();
+	if (!seen_fai.empty()) {
+		ser.reset(seen_fai.serialize());
+		if (!ser || pproplist->set(MetaTagCnsetSeenFAI, ser.get()) == ecServerOOM)
+			throw EWSError::NotEnoughMemory(E3038);
+	}
+	if (!read.empty()) {
+		ser.reset(read.serialize());
+		if (!ser || pproplist->set(MetaTagCnsetRead, ser.get()) == ecServerOOM)
+			throw EWSError::NotEnoughMemory(E3039);
+	}
+	ser.reset();
+	if (readOffset != 0 && pproplist->set(MetaTagReadOffset, &readOffset) == ecServerOOM)
+		throw EWSError::NotEnoughMemory(E3039);
+
+	EXT_PUSH stateBuffer;
+	if (!stateBuffer.init(nullptr, 0, EXT_FLAG_WCOUNT) ||
+	    stateBuffer.p_tpropval_a(*pproplist) != pack_result::ok)
+		throw EWSError::NotEnoughMemory(E3040);
+
+	return base64_encode({stateBuffer.m_cdata, stateBuffer.m_offset});
+}
+
+/**
  * @brief     Update sync state with given and seen information
  *
  * @param     given_fids  Ids marked as given
@@ -2862,11 +2942,14 @@ RESTRICTION* tCalendarView::datefilter(const sTimePoint& time, enum relop op, co
  *
  * New restriction is stack allocated and must not be freed manually.
  *
- * @param      getId   Function to retrieve named property IDs
+ * @param      StartDate  Start of the window or nullptr
+ * @param      EndDate    End of the window or nullptr
+ * @param      getId      Function to retrieve named property IDs
  *
  * @return     Pointer to restriction or nullptr if no window is set
  */
-RESTRICTION* tCalendarView::recurfilter(const sGetNameId& getId) const
+RESTRICTION *tCalendarView::recurfilter(const sTimePoint *StartDate,
+    const sTimePoint *EndDate, const sGetNameId &getId)
 {
 	/* A day for ClipEnd granularity, a day for the zone, and some leeway */
 	static constexpr uint64_t slack = 7ULL * 86400 * 10000000;
@@ -2929,15 +3012,32 @@ RESTRICTION* tCalendarView::recurfilter(const sGetNameId& getId) const
 	       hasBlob), startsBefore), notEnded);
 }
 
-RESTRICTION* tCalendarView::restriction(const sGetNameId& getId) const
+/**
+ * Generate restriction matching the items that touch a window
+ *
+ * @start:   Start of the window or nullptr
+ * @end:     End of the window or nullptr
+ * @getId:   Function to retrieve named property IDs
+ *
+ * Returns a restriction, or nullptr if no window is set.
+ */
+RESTRICTION *tCalendarView::window(const sTimePoint *start,
+    const sTimePoint *end, const sGetNameId &getId)
 {
 	/* EndDate is exclusive, except in a zero-length view */
 	auto end_op = relop::lt;
-	if (StartDate && EndDate && StartDate->toNT() == EndDate->toNT())
+	if (start && end && start->toNT() == end->toNT())
 		end_op = relop::le;
-	auto startRes = StartDate ? datefilter(*StartDate, relop::ge, getId) : nullptr;
-	auto endRes = EndDate ? datefilter(*EndDate, end_op, getId) : nullptr;
-	return tRestriction::any(tRestriction::all(startRes, endRes), recurfilter(getId));
+	auto startRes = start ? datefilter(*start, relop::ge, getId) : nullptr;
+	auto endRes   = end   ? datefilter(*end, end_op, getId) : nullptr;
+	return tRestriction::any(tRestriction::all(startRes, endRes),
+	       recurfilter(start, end, getId));
+}
+
+RESTRICTION* tCalendarView::restriction(const sGetNameId& getId) const
+{
+	return window(StartDate ? &*StartDate : nullptr,
+	       EndDate ? &*EndDate : nullptr, getId);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -2999,434 +3099,6 @@ tFreeBusyView::tFreeBusyView(const char *username, const char *dir,
 	const auto include_details = has_calendar_details(FreeBusyViewType);
 	for (const auto &event : fb_data)
 		cal_events.emplace_back(event, include_details);
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-/**
- * Alphabetically sorted array of valid folder-related XML tags
- */
-decltype(tChangeDescription::folderTypes) tChangeDescription::folderTypes = {
-	"CalendarFolder",
-	"ContactsFolder",
-	"Folder",
-	"SearchFolder",
-	"TasksFolder"
-};
-
-/**
- * Alphabetically sorted array of valid item-related XML tags
- */
-decltype(tChangeDescription::itemTypes) tChangeDescription::itemTypes = {
-	"CalendarItem",
-	"Contact",
-	"DistributionList",
-	"Item",
-	"MeetingCancellation",
-	"MeetingMessage",
-	"MeetingRequest",
-	"MeetingResponse",
-	"Message",
-	"Network",
-	"Person",
-	"PostItem",
-	"RoleMember",
-	"SharingMessage",
-	"Task",
-};
-
-/**
- * List of field -> conversion function mapping
- */
-decltype(tChangeDescription::fields) tChangeDescription::fields = {{
-	{"ActualWork", {[](auto &&...args) STATIC_IN_CXX23 { convInt32(NtTaskActualEffort, args...); }, "Task"}},
-	{"AssistantName", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_ASSISTANT, args...); }}},
-	{"BccRecipients", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.bccRecipients = xml; }, "Message"}},
-	{"BillingInformation", {[](auto &&...args) STATIC_IN_CXX23 { convText(NtBilling, args...); }, "Task"}},
-	{"Birthday", {[](auto &&...args) STATIC_IN_CXX23 { convDate(PR_BIRTHDAY, args...); }}},
-	{"Body", {tChangeDescription::convBody}},
-	{"BusinessHomePage", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_BUSINESS_HOME_PAGE, args...); }}},
-	{"Categories", {[](auto &&...args) STATIC_IN_CXX23 { convStrArray(NtCategories, args...); }}},
-	{"CcRecipients", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.ccRecipients = xml; }, "Message"}},
-	{"Children", {[](auto &&...args) STATIC_IN_CXX23 { convStrArray(PR_CHILDRENS_NAMES, args...); }}},
-	{"Companies", {[](auto &&...args) STATIC_IN_CXX23 { convStrArray(NtCompanies, args...); }, "Task"}},
-	{"CompanyName", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_COMPANY_NAME, args...); }}},
-	{"CompleteDate", {[](auto &&...args) STATIC_IN_CXX23 { convDate(NtTaskDateCompleted, args...); }, "Task"}},
-	{"Department", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_DEPARTMENT_NAME, args...); }}},
-	{"DisplayName", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_DISPLAY_NAME, args...); }}},
-	{"DueDate", {[](auto &&...args) STATIC_IN_CXX23 { convDate(NtTaskDueDate, args...); }, "Task"}},
-	{"End", {[](auto &&...args) STATIC_IN_CXX23 { convDate(NtCommonEnd, args...); }}},
-	{"EndTimeZone", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 {
-		convTzAttr(NtCalendarTimeZone, xml, shape);
-		if (auto id = xml->Attribute("Id"); id != nullptr && *id != '\0') {
-			shape.tzWrite |= sShape::TZ_END;
-			shape.tzEndName = id;
-		}
-	}}},
-	{"EndTimeZoneId", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 {
-		convText(NtCalendarTimeZone, xml, shape);
-		if (auto id = xml->GetText(); id != nullptr && *id != '\0') {
-			shape.tzWrite |= sShape::TZ_END;
-			shape.tzEndName = id;
-		}
-	}}},
-	{"FileAs", {[](auto &&...args) STATIC_IN_CXX23 { convText(NtFileAs, args...); }}},
-	{"FileAsMapping", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 {
-		if (auto tag = shape.tag(NtFileUnderId))
-			if (auto id = tContact::fileUnderId(Enum::FileAsMappingType(znul(xml->GetText()))))
-				shape.write(mkProp(tag, *id));
-	}, "Contact"}},
-	{"Flag", {[](auto &&...args) STATIC_IN_CXX23 { convFlag(args...); }}},
-	{"Generation", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_GENERATION, args...); }}},
-	{"GivenName", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_GIVEN_NAME, args...); }}},
-	{"Importance", {[](auto &&...args) STATIC_IN_CXX23 { convEnumIndex<Enum::ImportanceChoicesType>(PR_IMPORTANCE, args...); }}},
-	{"Initials", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_INITIALS, args...); }}},
-	{"IsAllDayEvent", {[](auto &&...args) STATIC_IN_CXX23 { convBool(NtAppointmentSubType, args...); }}},
-	{"IsComplete", {[](const tinyxml2::XMLElement *, sShape &) STATIC_IN_CXX23 { throw EWSError::InvalidPropertySet(E3625); }, "Task"}},
-	{"IsDeliveryReceiptRequested", {[](auto &&...args) STATIC_IN_CXX23 { convBool(PR_ORIGINATOR_DELIVERY_REPORT_REQUESTED, args...);}}},
-	{"IsRead", {[](auto &&...args) STATIC_IN_CXX23 { convBool(PR_READ, args...); }}},
-	{"IsReadReceiptRequested", {[](auto &&...args) STATIC_IN_CXX23 { convBool(PR_READ_RECEIPT_REQUESTED, args...); }}},
-	{"JobTitle", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_TITLE, args...); }}},
-	{"LastModifiedName", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_LAST_MODIFIER_NAME, args...); }}},
-	{"Location", {[](auto &&...args) STATIC_IN_CXX23 { convText(NtLocation, args...); }, "CalendarItem"}},
-	{"Manager", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_MANAGER_NAME, args...); }}},
-	{"MiddleName", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_MIDDLE_NAME, args...); }}},
-	{"Mileage", {[](auto &&...args) STATIC_IN_CXX23 { convText(NtMileage, args...); }, "Task"}},
-	{"MimeContent", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.mimeContent = base64_decode(znul(xml->GetText())); }}},
-	{"Nickname", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_NICKNAME, args...); }}},
-	{"OfficeLocation", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_OFFICE_LOCATION, args...); }}},
-	{"OptionalAttendees", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.optionalAttendees = xml; }, "CalendarItem"}},
-	{"Owner", {[](auto &&...args) STATIC_IN_CXX23 { convText(NtTaskOwner, args...); }, "Task"}},
-	{"PercentComplete", {[](auto &&...args) STATIC_IN_CXX23 { convPercentComplete(args...); }, "Task"}},
-	{"PermissionSet", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.calendarPermissionSet = xml; }, "CalendarFolder"}},
-	{"PermissionSet", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.permissionSet = xml; }}},
-	{"PostalAddressIndex", {[](auto &&...args) STATIC_IN_CXX23 { convEnumIndex<Enum::PhysicalAddressIndexType>(NtPostalAddressIndex, args...); }}},
-	{"Profession", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_PROFESSION, args...); }}},
-	{"Recurrence", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.recurrence = xml; }, "CalendarItem"}},
-	{"ReminderDueBy", {[](auto &&...args) STATIC_IN_CXX23 { convDate(NtReminderTime, args...); }}},
-	{"ReminderIsSet", {[](auto &&...args) STATIC_IN_CXX23 { convBool(NtReminderSet, args...); }}},
-	{"ReminderMinutesBeforeStart", {[](auto &&...args) STATIC_IN_CXX23 { convInt32(NtReminderDelta, args...); }}},
-	{"RequiredAttendees", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.requiredAttendees = xml; }, "CalendarItem"}},
-	{"Resources", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.resourceAttendees = xml; }, "CalendarItem"}},
-	{"Sensitivity", {[](auto &&...args) STATIC_IN_CXX23 { convSensitivity(args...); }}},
-	{"SpouseName", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_SPOUSE_NAME, args...); }}},
-	{"Start", {[](auto &&...args) STATIC_IN_CXX23 { convDate(NtCommonStart, args...); }}},
-	{"StartDate", {[](auto &&...args) STATIC_IN_CXX23 { convDate(NtTaskStartDate, args...); }, "Task"}},
-	{"StartTimeZone", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 {
-		convTzAttr(NtCalendarTimeZone, xml, shape);
-		if (auto id = xml->Attribute("Id"); id != nullptr && *id != '\0') {
-			shape.tzWrite |= sShape::TZ_START;
-			shape.tzStartName = id;
-		}
-	}}},
-	{"StartTimeZoneId", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 {
-		convText(NtCalendarTimeZone, xml, shape);
-		if (auto id = xml->GetText(); id != nullptr && *id != '\0') {
-			shape.tzWrite |= sShape::TZ_START;
-			shape.tzStartName = id;
-		}
-	}}},
-	{"Status", {[](auto &&...args) STATIC_IN_CXX23 { convEnumIndex<Enum::TaskStatusType>(NtTaskStatus, args...); }, "Task"}},
-	{"Subject", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_SUBJECT, args...); }}},
-	{"Surname", {[](auto &&...args) STATIC_IN_CXX23 { convText(PR_SURNAME, args...); }}},
-	{"ToRecipients", {[](const tinyxml2::XMLElement *xml, sShape &shape) STATIC_IN_CXX23 { shape.toRecipients = xml; }, "Message"}},
-	{"TotalWork", {[](auto &&...args) STATIC_IN_CXX23 { convInt32(NtTaskEstimatedEffort, args...); }, "Task"}},
-	{"UID", {[](auto &&...args) STATIC_IN_CXX23 { convUID(args...); }}},
-	{"WeddingAnniversary", {[](auto &&...args) STATIC_IN_CXX23 { convDate(PR_WEDDING_ANNIVERSARY, args...); }}},
-	{"YomiCompanyName", {[](auto &&...args) STATIC_IN_CXX23 { convText(NtYomiCompanyName, args...); }}},
-}};
-
-
-/**
- * @brief      Find field information for given type/name combination
- *
- * Tries to find the best match for the type, i.e. if an exact match for the
- * given type exists, returns the corresponding field, otherwise selects the
- * generic fallback (unset type) for that field.
- *
- * This behavior is necessary because the typing is inconsistent in Outlook,
- * e.g. the item:Sensitivity URI might be given as Message::Sensitivity field.
- *
- * @param      type  Object type name
- * @param      name  Field name
- *
- * @return     Field information or nullptr if not found
- */
-const tChangeDescription::Field* tChangeDescription::find(const char* type, const char* name)
-{
-	const Field *specific = nullptr, *general = nullptr;
-	auto matches = fields.equal_range(name);
-	for (auto it = matches.first; it != matches.second; ++it) {
-		if (!it->second.type)
-			general = &it->second;
-		else if (!strcmp(it->second.type, type))
-			specific = &it->second;
-	}
-	return specific ? specific : general;
-}
-
-/**
- * @brief      Create property
- *
- * @param      tag   Tag ID
- * @param      val   Property value
- *
- * @tparam     T     Type of the contained value
- *
- * @return     Property containing a copy of the value
- */
-template<typename T>
-TAGGED_PROPVAL tChangeDescription::mkProp(proptag_t tag, const T &val)
-{
-	return TAGGED_PROPVAL{tag, EWSContext::construct<T>(val)};
-}
-
-/**
- * @brief      Convert XML object to property
- *
- * @param      type   Object name
- * @param      name   Field name
- * @param      value  Value structure
- * @param      shape  Shape to write the property to
- */
-void tChangeDescription::convProp(const char *type, const char *name, const tinyxml2::XMLElement *value, sShape &shape)
-{
-	const Field* field = find(type, name);
-	if (!field) {
-		mlog(LV_WARN, "ews: no conversion for %s::%s", type, name);
-		return;
-	}
-	field->conv(value, shape);
-}
-
-/**
- * @brief      Convert Body tag to property
- *
- * @param      xml     XML node containing the body
- * @param      shape   Shape to store the data in
- */
-void tChangeDescription::convBody(const tinyxml2::XMLElement *xml, sShape &shape)
-{
-	const char* bodyType = xml->Attribute("BodyType");
-	Enum::BodyTypeType type = bodyType ? bodyType : Enum::Text;
-	auto text = znul(xml->GetText());
-	if (type == Enum::Text) {
-		shape.write(TAGGED_PROPVAL{PR_BODY, const_cast<char*>(text)});
-		return;
-	}
-	size_t len = strlen(text);
-	if (len > UINT32_MAX)
-		throw InputError(E3256);
-	auto html = EWSContext::construct<BINARY>(BINARY{static_cast<uint32_t>(strlen(text)), {deconst(text)}});
-	shape.write(TAGGED_PROPVAL{PR_HTML, html});
-}
-
-/**
- * @brief      Property conversion function for boolean fields
- *
- * @param      tag    Tag ID
- * @param      v      XML value node
- * @param      shape  Shape to store property in
- */
-void tChangeDescription::convBool(proptag_t tag, const XMLElement *v, sShape &shape)
-{
-	bool value;
-	if (v->QueryBoolText(&value))
-		throw EWSError::InvalidExtendedPropertyValue(E3100(v->GetText() ? v->GetText() : "(nil)"));
-	shape.write(mkProp(tag, static_cast<uint8_t>(value ? TRUE : false)));
-}
-
-/**
- * @brief      Property conversion function for boolean fields
- *
- * @param      name   Tag name
- * @param      v      XML value node
- * @param      shape  Shape to store property in
- */
-void tChangeDescription::convBool(const PROPERTY_NAME &name,
-    const XMLElement *v, sShape& shape)
-{
-	auto tag = shape.tag(name);
-	if (tag)
-		convBool(tag, v, shape);
-}
-
-/**
- * @brief      Property conversion function for datetime fields
- *
- * @param      tag    Tag ID
- * @param      v      XML value node
- * @param      shape  Shape to store property in
- */
-void tChangeDescription::convDate(proptag_t tag, const XMLElement *v, sShape &shape)
-{
-	const char* text = v->GetText();
-	if (!text)
-		throw EWSError::InvalidExtendedPropertyValue(E3257);
-	shape.write(mkProp(tag, sTimePoint(text).toNT()));
-	if (strlen(text) == 19)
-		shape.offsetProps.emplace_back(tag);
-}
-
-/**
- * @brief      Property conversion function for datetime fields
- *
- * @param      name   Tag name
- * @param      v      XML value node
- * @param      shape  Shape to store property in
- */
-void tChangeDescription::convDate(const PROPERTY_NAME &name, const XMLElement *v, sShape &shape)
-{
-	auto tag = shape.tag(name);
-	if (tag)
-		convDate(tag, v, shape);
-}
-
-
-/**
- * @brief      Property coversion function for enumerations
- *
- * Converts string to corresponding index and stores it in a numeric property.
- *
- * @param      tag    Tag ID
- * @param      v      XML value node
- * @param      shape  Shape to store property in
- *
- * @tparam     ET     Enumeration type
- * @tparam     PT     Numeric property type
- */
-template<typename ET, typename PT>
-void tChangeDescription::convEnumIndex(proptag_t tag, const XMLElement *v, sShape &shape)
-{
-	shape.write(mkProp(tag, PT{ET{znul(v->GetText())}.index()}));
-}
-
-/**
- * @brief      Property coversion function for enumerations
- *
- * Converts string to corresponding index and stores it in a numeric property.
- *
- * @param      name   Property name
- * @param      v      XML value node
- * @param      shape  Shape to store property in
- *
- * @tparam     ET     Enumeration type
- * @tparam     PT     Numeric property type
- */
-template<typename ET, typename PT>
-void tChangeDescription::convEnumIndex(const PROPERTY_NAME &name, const XMLElement *v, sShape &shape)
-{
-	shape.write(mkProp(shape.tag(name), PT(ET(znul(v->GetText())).index())));
-}
-
-/**
- * @brief      Property conversion function for text fields
- *
- * @param      tag    Tag ID
- * @param      v      XML value node
- * @param      shape  Shape to store property in
- */
-void tChangeDescription::convText(proptag_t tag, const XMLElement *v, sShape &shape)
-{
-	shape.write(TAGGED_PROPVAL{tag, deconst(znul(v->GetText()))});
-}
-
-/**
- * @brief      Property conversion function for text fields
- *
- * @param      name   Tag name
- * @param      v      XML value node
- * @param      shape  Shape to store property in
- */
-void tChangeDescription::convText(const PROPERTY_NAME &name, const XMLElement *v, sShape &shape)
-{
-	auto tag = shape.tag(name);
-	if (tag)
-		convText(tag, v, shape);
-}
-
-void tChangeDescription::convTzAttr(const PROPERTY_NAME &name, const XMLElement *v, sShape &shape)
-{
-	const char *id = v->Attribute("Id");
-	if (!id || !*id)
-		return;
-	auto tag = shape.tag(name);
-	if (tag)
-		shape.write(TAGGED_PROPVAL{tag, EWSContext::cpystr(id)});
-}
-
-void tChangeDescription::convInt32(const PROPERTY_NAME &name, const XMLElement *v, sShape &shape)
-{
-	auto tag = shape.tag(name);
-	if (tag)
-		shape.write(mkProp(tag, static_cast<int32_t>(strtol(znul(v->GetText()), nullptr, 10))));
-}
-
-/**
- * @brief      Property conversion function for task:PercentComplete
- *
- * EWS uses 0 to 100, PidLidPercentComplete stores 0.0 to 1.0.
- */
-void tChangeDescription::convPercentComplete(const XMLElement *v, sShape &shape)
-{
-	double pc = strtod(znul(v->GetText()), nullptr);
-	if (!(pc >= 0 && pc <= 100))
-		throw EWSError::InvalidPercentCompleteValue(E3624);
-	auto tag = shape.tag(NtPercentComplete);
-	if (tag)
-		shape.write(TAGGED_PROPVAL{tag, EWSContext::construct<double>(pc / 100.0)});
-}
-
-/* Written by upd_flag, which needs the stored item */
-void tChangeDescription::convFlag(const XMLElement *v, sShape &shape)
-{
-	shape.flag = v;
-}
-
-void tChangeDescription::convSensitivity(const XMLElement *v, sShape &shape)
-{
-	convEnumIndex<Enum::SensitivityChoicesType>(PR_SENSITIVITY, v, shape);
-	auto tag = shape.tag(NtPrivate);
-	if (tag)
-		shape.write(mkProp(tag, static_cast<uint8_t>(
-			Enum::SensitivityChoicesType{znul(v->GetText())}.index() >= 2 ? TRUE : false)));
-}
-
-void tChangeDescription::convUID(const XMLElement *v, sShape &shape)
-{
-	const char *text = v->GetText();
-	if (!text || !*text)
-		return;
-	auto bin = gromox::hex2bin(text);
-	if (bin.empty())
-		return;
-	auto goid = EWSContext::construct<BINARY>();
-	goid->cb  = bin.size();
-	goid->pv  = EWSContext::alloc(bin.size());
-	memcpy(goid->pv, bin.data(), bin.size());
-	shape.write(NtGlobalObjectId, TAGGED_PROPVAL{PT_BINARY, goid});
-	shape.write(NtCleanGlobalObjectId, TAGGED_PROPVAL{PT_BINARY, goid});
-}
-
-void tChangeDescription::convStrArray(proptag_t tag, const XMLElement *v, sShape &shape)
-{
-	uint32_t count = 0;
-	for (const XMLElement *s = v->FirstChildElement("String"); s != nullptr;
-	     s = s->NextSiblingElement("String"))
-		++count;
-	STRING_ARRAY* categories = EWSContext::construct<STRING_ARRAY>(STRING_ARRAY{count, EWSContext::alloc<char*>(count)});
-	char** dest = categories->ppstr;
-	for (const XMLElement *s = v->FirstChildElement("String"); s != nullptr;
-	     s = s->NextSiblingElement("String"))
-		*dest++ = EWSContext::cpystr(znul(s->GetText()));
-	shape.write(TAGGED_PROPVAL{tag, categories});
-}
-
-void tChangeDescription::convStrArray(const PROPERTY_NAME &name, const XMLElement *v, sShape &shape)
-{
-	auto tag = shape.tag(name);
-	if (tag)
-		convStrArray(tag, v, shape);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -4011,172 +3683,6 @@ RESTRICTION* tRestriction::any(RESTRICTION* r1, RESTRICTION* r2)
 	return res;
 }
 
-
-/**
- * @brief      Build restriction from XML data
- *
- * Automatically tries to resolve named properties to the correct tag.
- *
- * New restriction is stack allocated and must not be freed manually.
- *
- * @param      getId     Function to resolve property name
- * @param      getEssdn  Function to resolve SMTP addresses to ESSDNs
- *
- * @return     RESTRICTION* or nullptr if empty
- */
-RESTRICTION *tRestriction::build(const sGetNameId &getId, const sGetEssdn &getEssdn) const
-{
-	if (!source)
-		return nullptr;
-	RESTRICTION* restriction = EWSContext::alloc<RESTRICTION>();
-	deserialize(*restriction, source, getId, getEssdn);
-	return restriction;
-}
-
-void tRestriction::deserialize(RESTRICTION &dst, const tinyxml2::XMLElement *src,
-    const sGetNameId &getId, const sGetEssdn &getEssdn)
-{
-	const char* name = src->Name();
-	if (!strcmp(name, "And") || !strcmp(name, "Or")) {
-		build_andor(dst, src, getId, getEssdn);
-	} else if (!strcmp(name, "Contains")) {
-		build_contains(dst, src, getId);
-		widen_addr(dst, src, getEssdn);
-	} else if (!strcmp(name, "Excludes")) {
-		build_excludes(dst, src, getId);
-	} else if (!strcmp(name, "Exists")) {
-		build_exists(dst, src, getId);
-		widen_addr(dst, src, getEssdn);
-	} else if (!strcmp(name, "Not")) {
-		build_not(dst, src, getId, getEssdn);
-	} else try {
-		build_compare(dst, src, relop(Enum::RestrictionRelop(name).index()), getId);
-		widen_addr(dst, src, getEssdn);
-	} catch (const EnumError &) {
-		/* The name of the node could not be mapped to a relop */
-		throw EWSError::InvalidRestriction(E3220(name));
-	}
-}
-
-void tRestriction::build_andor(RESTRICTION &dst, const tinyxml2::XMLElement *src,
-    const sGetNameId &getId, const sGetEssdn &getEssdn)
-{
-	dst.rt = strcmp(src->Name(), "And") ? mapi_rtype::r_or : mapi_rtype::r_and;
-	dst.andor = EWSContext::alloc<RESTRICTION_AND_OR>();
-	dst.andor->count = 0;
-	for (const tinyxml2::XMLElement *child = src->FirstChildElement();
-	     child != nullptr; child = child->NextSiblingElement())
-		++dst.andor->count;
-	RESTRICTION* res = dst.andor->pres = EWSContext::alloc<RESTRICTION>(dst.andor->count);
-	for (const tinyxml2::XMLElement *child = src->FirstChildElement();
-	     child != nullptr; child = child->NextSiblingElement())
-		deserialize(*res++, child, getId, getEssdn);
-}
-
-void tRestriction::build_compare(RESTRICTION &dst, const tinyxml2::XMLElement *src, relop op, const sGetNameId &getId)
-{
-	auto tag = getTag(src, getId);
-	const tinyxml2::XMLElement *cmptarget = src->FirstChildElement("FieldURIOrConstant");
-	if (!cmptarget)
-		throw EWSError::InvalidRestriction(E3221);
-	/* A multivalue property matches if any of its values does */
-	proptype_t ctype = PROP_TYPE(tag) & ~MV_FLAG;
-	void *constantData = loadConstant(cmptarget, ctype);
-	dst.rt = constantData ? mapi_rtype::property : mapi_rtype::propcmp;
-	if (constantData) {
-		/* Constant found and loaded -> compare to static data */
-		dst.prop = EWSContext::construct<RESTRICTION_PROPERTY>();
-		dst.prop->relop = op;
-		dst.prop->proptag = tag;
-		dst.prop->propval = TAGGED_PROPVAL{CHANGE_PROP_TYPE(tag, ctype), constantData};
-	} else {
-		dst.pcmp = EWSContext::construct<RESTRICTION_PROPCOMPARE>();
-		dst.pcmp->relop = op;
-		dst.pcmp->proptag1 = tag;
-		dst.pcmp->proptag2 = getTag(cmptarget, getId);
-		if (!dst.pcmp->comparable())
-			throw EWSError::InvalidRestriction(E3223(dst.pcmp->proptag1, dst.pcmp->proptag2));
-	}
-}
-
-void tRestriction::build_contains(RESTRICTION &dst, const tinyxml2::XMLElement *src, const sGetNameId &getId)
-{
-	dst.rt = mapi_rtype::content;
-	dst.cont = EWSContext::construct<RESTRICTION_CONTENT>();
-	if (!(dst.cont->proptag = getTag(src, getId)))
-		throw EWSError::InvalidRestriction(E3224);
-	proptype_t ctype = PROP_TYPE(dst.cont->proptag) & ~MV_FLAG;
-	dst.cont->propval.proptag = CHANGE_PROP_TYPE(dst.cont->proptag, ctype);
-	if (!dst.cont->comparable())
-			throw EWSError::InvalidRestriction(E3225);
-	if (!(dst.cont->propval.pvalue = loadConstant(src, ctype)))
-		throw EWSError::InvalidRestriction(E3226);
-	const char* mode = src->Attribute("ContainmentMode");
-	if (!mode || !strcmp(mode, "FullString"))
-		dst.cont->fuzzy_level = FL_FULLSTRING;
-	else if (!strcmp(mode, "Prefixed"))
-		dst.cont->fuzzy_level = FL_PREFIX;
-	else if (!strcmp(mode, "Substring"))
-		dst.cont->fuzzy_level = FL_SUBSTRING;
-	else if (!strcmp(mode, "PrefixOnWords"))
-		dst.cont->fuzzy_level = FL_PREFIX_ON_ANY_WORD;
-	else if (!strcmp(mode, "ExactPhrase"))
-		dst.cont->fuzzy_level = FL_PHRASE_MATCH;
-	else
-		throw EWSError::InvalidRestriction(E3227(mode));
-	const char* comp = src->Attribute("ContainmentComparison");
-	if (!comp || !strcmp(comp, "Exact"))
-		;
-	else if (!strcmp(comp, "IgnoreCase"))
-		dst.cont->fuzzy_level |= FL_IGNORECASE;
-	else if (!strcmp(comp, "IgnoreNonSpacingCharacters"))
-		dst.cont->fuzzy_level |= FL_IGNORENONSPACE;
-	else if (!strcmp(comp, "Loose"))
-		dst.cont->fuzzy_level |= FL_LOOSE;
-	else if (!strcmp(comp, "LooseAndIgnoreCase"))
-		dst.cont->fuzzy_level |= FL_LOOSE | FL_IGNORECASE;
-	else if (!strcmp(comp, "LooseAndIgnoreNonSpace"))
-		dst.cont->fuzzy_level |= FL_LOOSE | FL_IGNORENONSPACE;
-	else if (!strcmp(comp, "IgnoreCaseAndNoneSpacingCharacters"))
-		dst.cont->fuzzy_level |= FL_LOOSE | FL_IGNORECASE | FL_IGNORENONSPACE;
-	else
-		throw EWSError::InvalidRestriction(E3228(comp));
-}
-
-void tRestriction::build_excludes(RESTRICTION &dst, const tinyxml2::XMLElement *src, const sGetNameId &getId)
-{
-	dst.rt = mapi_rtype::bitmask;
-	dst.bm = EWSContext::construct<RESTRICTION_BITMASK>();
-	dst.bm->bitmask_relop = bm_relop::nez;
-	if (!(dst.bm->proptag = getTag(src, getId)))
-		throw EWSError::InvalidRestriction(E3229);
-	if (!dst.bm->comparable())
-		throw EWSError::InvalidRestriction(E3230(tExtendedFieldURI::typeName(PROP_TYPE(dst.bm->proptag)), dst.bm->proptag));
-	const tinyxml2::XMLElement *bitmask = src->FirstChildElement("BitMask");
-	if (!bitmask)
-		throw EWSError::InvalidRestriction(E3231);
-	dst.bm->mask = bitmask->UnsignedAttribute("Value");
-}
-
-void tRestriction::build_exists(RESTRICTION &dst, const tinyxml2::XMLElement *src, const sGetNameId &getId)
-{
-	dst.rt = mapi_rtype::exist;
-	dst.exist = EWSContext::construct<RESTRICTION_EXIST>();
-	if (!(dst.exist->proptag = getTag(src, getId)))
-		throw EWSError::InvalidRestriction(E3232);
-}
-
-void tRestriction::build_not(RESTRICTION &dst, const tinyxml2::XMLElement *src,
-    const sGetNameId &getId, const sGetEssdn &getEssdn)
-{
-	const tinyxml2::XMLElement *child = src->FirstChildElement();
-	if (!child)
-		throw EWSError::InvalidRestriction(E3233);
-	dst.rt = mapi_rtype::r_not;
-	dst.xnot = EWSContext::construct<RESTRICTION_NOT>();
-	deserialize(dst.xnot->res, child, getId, getEssdn);
-}
-
 /**
  * @brief      Match address fields against their SMTP address
  *
@@ -4187,10 +3693,10 @@ void tRestriction::build_not(RESTRICTION &dst, const tinyxml2::XMLElement *src,
  * such as delivered mail for ReceivedBy, are compared by ESSDN.
  *
  * @param      dst       Restriction built for the field
- * @param      src       XML node the restriction was built from
+ * @param      name      Field URI the restriction was built for
  * @param      getEssdn  Function to resolve SMTP addresses to ESSDNs
  */
-void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
+void gromox::EWS::Requests::widen_addr(RESTRICTION &dst, const char *name,
     const sGetEssdn &getEssdn)
 {
 	static constexpr struct {
@@ -4211,8 +3717,6 @@ void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
 	if (dst.rt != mapi_rtype::property && dst.rt != mapi_rtype::content &&
 	    dst.rt != mapi_rtype::exist)
 		return;
-	auto uri = src->FirstChildElement("FieldURI");
-	auto name = uri != nullptr ? uri->Attribute("FieldURI") : nullptr;
 	if (name == nullptr)
 		return;
 	auto f = std::find_if(std::begin(fields), std::end(fields),
@@ -4235,7 +3739,7 @@ void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
 		return r;
 	};
 	if (dst.rt == mapi_rtype::exist) {
-		dst = std::move(*any(exist(f->smtp), exist(f->addr)));
+		dst = std::move(*tRestriction::any(exist(f->smtp), exist(f->addr)));
 		return;
 	}
 	auto retag = [&](proptag_t tag) {
@@ -4258,7 +3762,7 @@ void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
 		r->prop->relop = RELOP_EQ;
 		r->prop->proptag = f->type;
 		r->prop->propval = TAGGED_PROPVAL{f->type, deconst(type)};
-		return all(negate(exist(f->smtp)), r);
+		return tRestriction::all(negate(exist(f->smtp)), r);
 	};
 	RESTRICTION *viaEx = nullptr;
 	if (dst.rt == mapi_rtype::property && PROP_TYPE(dst.prop->proptag) == PT_UNICODE) {
@@ -4270,84 +3774,13 @@ void tRestriction::widen_addr(RESTRICTION &dst, const tinyxml2::XMLElement *src,
 		viaEx = retag(f->addr);
 		if (!essdn.empty())
 			viaEx->prop->propval.pvalue = EWSContext::cpystr(essdn);
-		viaEx = all(useAddr("EX"), viaEx);
+		viaEx = tRestriction::all(useAddr("EX"), viaEx);
 	}
-	auto viaAddr = all(useAddr("SMTP"), retag(f->addr));
-	auto viaSmtp = all(negate(useAddr("SMTP")), retag(f->smtp));
+	auto viaAddr = tRestriction::all(useAddr("SMTP"), retag(f->addr));
+	auto viaSmtp = tRestriction::all(negate(useAddr("SMTP")), retag(f->smtp));
 	if (viaEx != nullptr)
-		viaSmtp = all(negate(useAddr("EX")), viaSmtp);
-	dst = std::move(*any(any(viaAddr, viaEx), viaSmtp));
-}
-
-void *tRestriction::loadConstant(const tinyxml2::XMLElement *parent, proptype_t type)
-{
-	const tinyxml2::XMLElement *constantNode = parent->FirstChildElement("Constant");
-	if (!constantNode)
-		return nullptr;
-	const char* value = constantNode->Attribute("Value");
-	if (!value)
-		throw EWSError::InvalidRestriction(E3234);
-	size_t allocSize = typeWidth(type);
-	auto dest = allocSize ? EWSContext::alloc(allocSize) : nullptr;
-	switch(type) {
-	case PT_SHORT:{
-		int temp;
-		XMLError res = constantNode->QueryIntAttribute("Value", &temp);
-		if (res != XML_SUCCESS || temp < SHRT_MIN || temp > USHRT_MAX)
-			throw EWSError::InvalidRestriction(E3235(value));
-		*static_cast<int16_t *>(dest) = temp;
-		break;
-	}
-	case PT_ERROR:
-	case PT_LONG:
-		if (constantNode->QueryIntAttribute("Value", static_cast<int32_t *>(dest)) != XML_SUCCESS)
-			throw EWSError::InvalidRestriction(E3236(value));
-		break;
-	case PT_FLOAT:
-		if (constantNode->QueryFloatAttribute("Value", static_cast<float*>(dest)) != XML_SUCCESS)
-			throw EWSError::InvalidRestriction(E3237(value));
-		break;
-	case PT_DOUBLE:
-	case PT_APPTIME:
-		if (constantNode->QueryDoubleAttribute("Value", static_cast<double*>(dest)) != XML_SUCCESS)
-			throw EWSError::InvalidRestriction(E3238(value));
-		break;
-	case PT_BOOLEAN:
-		if (constantNode->QueryBoolAttribute("Value", static_cast<bool*>(dest)) != XML_SUCCESS)
-			throw EWSError::InvalidRestriction(E3239(value));
-		break;
-	case PT_CURRENCY:
-	case PT_I8:
-		if (constantNode->QueryInt64Attribute("Value", static_cast<int64_t *>(dest)) != XML_SUCCESS)
-			throw EWSError::InvalidRestriction(E3240(value));
-		break;
-	case PT_SYSTIME:
-		*static_cast<uint64_t*>(dest) = sTimePoint(constantNode->Attribute("Value")).toNT(); break;
-	case PT_STRING8:
-	case PT_UNICODE: {
-		size_t len = strlen(value);
-		dest = EWSContext::alloc(len + 1);
-		memcpy(static_cast<char *>(dest), value, len + 1);
-		break;
-	}
-	case PT_BINARY: {
-		std::string_view src = value;
-		auto bin = static_cast<BINARY *>(dest);
-		bin->pv = EWSContext::alloc(src.size() + 1);
-		size_t outlen = 0;
-		if (base64nl_decode_sized(src, bin->pv, src.size() + 1, &outlen) < 0)
-			throw EWSError::InvalidRestriction(E3580(src));
-		bin->cb = outlen;
-		break;
-	}
-	case PT_CLSID:
-		if (!static_cast<GUID *>(dest)->from_str(value))
-			throw EWSError::InvalidRestriction(E3581(value));
-		break;
-	default:
-		throw EWSError::InvalidRestriction(E3241(tExtendedFieldURI::typeName(type)));
-	}
-	return dest;
+		viaSmtp = tRestriction::all(negate(useAddr("EX")), viaSmtp);
+	dst = std::move(*tRestriction::any(tRestriction::any(viaAddr, viaEx), viaSmtp));
 }
 
 /**
@@ -4499,206 +3932,6 @@ tExtendedProperty::tExtendedProperty(const TAGGED_PROPVAL& tp, const PROPERTY_NA
 	                 tExtendedFieldURI(PROP_TYPE(tp.proptag), pn)),
 	propval(tp)
 {}
-
-/**
- * @brief      Deserialize multi-value property
- *
- * @param      xml     XML values node
- * @param      type    Property type
- * @param      values  Member to write values to (&SomeType::some_member)
- *
- * @tparam     C     Container type
- * @tparam     T     Value type
- */
-template<typename C, typename T>
-void tExtendedProperty::deserializeMV(const XMLElement *xml, proptype_t type, T *C::* values)
-{
-	C* container = static_cast<C*>(propval.pvalue);
-	container->count = 0;
-	for (const XMLElement *child = xml->FirstChildElement("Value");
-	     child != nullptr; child = child->NextSiblingElement("Value"))
-		++container->count;
-	container->*values = EWSContext::alloc<T>(container->count);
-	const XMLElement *child = xml->FirstChildElement("Value");
-	for (T *value = container->*values; value < container->*values + container->count; ++value) {
-		deserialize(child, type&~MV_FLAG, value);
-		child = child->NextSiblingElement("Value");
-	}
-}
-
-/**
- * @brief      Deserialize property
- *
- * @param      xml   XML value node
- * @param      type  Property type
- * @param      dest  Value destination or nullptr to automatically allocate
- */
-void tExtendedProperty::deserialize(const XMLElement *xml, proptype_t type, void *dest)
-{
-	size_t allocSize = typeWidth(type);
-	if (!dest)
-		propval.pvalue = dest = allocSize ? EWSContext::alloc(allocSize) : nullptr;
-	const char* content = xml->GetText();
-	switch(type) {
-	case PT_SHORT:{
-		int temp;
-		XMLError res = xml->QueryIntText(&temp);
-		if (res != XML_SUCCESS || temp < SHRT_MIN || temp > USHRT_MAX)
-			/* be flexible, allow both signed and unsigned range */
-			throw EWSError::InvalidExtendedPropertyValue(E3101(content ? content : "(nil)"));
-		*static_cast<int16_t *>(dest) = temp;
-		break;
-	}
-	case PT_ERROR:
-	case PT_LONG:
-		if (xml->QueryIntText(static_cast<int32_t *>(dest)) != XML_SUCCESS)
-			throw EWSError::InvalidExtendedPropertyValue(E3102(content ? content : "(nil)"));
-		break;
-	case PT_FLOAT:
-		if (xml->QueryFloatText(static_cast<float*>(dest)) != XML_SUCCESS)
-			throw EWSError::InvalidExtendedPropertyValue(E3103(content ? content : "(nil)"));
-		break;
-	case PT_DOUBLE:
-	case PT_APPTIME:
-		if (xml->QueryDoubleText(static_cast<double*>(dest)) != XML_SUCCESS)
-			throw EWSError::InvalidExtendedPropertyValue(E3104(content ? content : "(nil)"));
-		break;
-	case PT_BOOLEAN:
-		if (xml->QueryBoolText(static_cast<bool*>(dest)) != XML_SUCCESS)
-			throw EWSError::InvalidExtendedPropertyValue(E3105(content ? content : "(nil)"));
-		break;
-	case PT_CURRENCY:
-	case PT_I8:
-		if (xml->QueryInt64Text(static_cast<int64_t *>(dest)) != XML_SUCCESS)
-			throw EWSError::InvalidExtendedPropertyValue(E3106(content ? content : "(nil)"));
-		break;
-	case PT_SYSTIME:
-		*static_cast<uint64_t*>(dest) = sTimePoint(xml->GetText()).toNT(); break;
-	case PT_STRING8:
-	case PT_UNICODE: {
-		auto src = znul(xml->GetText());
-		size_t len = strlen(src);
-		if (!dest)
-			propval.pvalue = dest = EWSContext::alloc(len + 1);
-		else
-			dest = *static_cast<char**>(dest) = EWSContext::alloc<char>(len + 1);
-		memcpy(static_cast<char*>(dest), src, len + 1);
-		break;
-	}
-	case PT_BINARY: {
-		std::string_view src = znul(content);
-		auto bin = static_cast<BINARY *>(dest);
-		bin->cb = 0;
-		bin->pv = EWSContext::alloc(src.size() + 1);
-		size_t outlen = 0;
-		if (base64nl_decode_sized(src, bin->pv, src.size() + 1, &outlen) < 0)
-			throw EWSError::InvalidExtendedPropertyValue(E3493(src));
-		bin->cb = outlen;
-		break;
-	}
-	case PT_MV_SHORT:
-		deserializeMV(xml, type, &SHORT_ARRAY::ps); break;
-	case PT_MV_LONG:
-		deserializeMV(xml, type, &LONG_ARRAY::pl); break;
-	case PT_MV_FLOAT:
-		deserializeMV(xml, type, &FLOAT_ARRAY::mval); break;
-	case PT_MV_DOUBLE:
-	case PT_MV_APPTIME:
-		deserializeMV(xml, type, &DOUBLE_ARRAY::mval); break;
-	case PT_MV_I8:
-	case PT_MV_CURRENCY:
-	case PT_MV_SYSTIME:
-		deserializeMV(xml, type, &LONGLONG_ARRAY::pll); break;
-	case PT_MV_STRING8:
-	case PT_MV_UNICODE:
-		deserializeMV(xml, type, &STRING_ARRAY::ppstr); break;
-	case PT_MV_BINARY:
-		deserializeMV(xml, type, &BINARY_ARRAY::pbin); break;
-	default:
-		throw NotImplementedError(E3107(tExtendedFieldURI::typeName(type)));
-	}
-}
-
-/**
- * @brief      Unpack multi-value property
- *
- * @param      data  Property data
- * @param      type  Property type
- * @param      xml   XML node to store values in
- * @param      value Pointer to member containing values
- *
- * @tparam     C     Structure used to hold values
- * @tparam     T     Type of the values to store
- */
-template<typename C, typename T>
-inline void tExtendedProperty::serializeMV(const void *data, proptype_t type,
-    XMLElement *xml, T *C::* value) const
-{
-	const C* content = static_cast<const C*>(data);
-	for (T *val = content->*value; val < content->*value + content->count; ++val) {
-		if constexpr (std::is_same_v<T, char*>)
-			serialize(*val, type&~MV_FLAG, xml->InsertNewChildElement("t:Value"));
-		else
-			serialize(val, type&~MV_FLAG, xml->InsertNewChildElement("t:Value"));
-	}
-}
-
-/**
- * @brief      Write property value to XML
- *
- * @param      data  Property data
- * @param      type  Property type
- * @param      xml   XML node to store value(s) in
- */
-void tExtendedProperty::serialize(const void *data, proptype_t type, XMLElement *xml) const
-{
-	switch (type) {
-	case PT_BOOLEAN:
-		return xml->SetText(bool(*(reinterpret_cast<const uint8_t*>(data))));
-	case PT_SHORT:
-		return xml->SetText(*reinterpret_cast<const int16_t *>(data));
-	case PT_LONG:
-	case PT_ERROR:
-		return xml->SetText(*reinterpret_cast<const int32_t *>(data));
-	case PT_I8:
-	case PT_CURRENCY:
-		return xml->SetText(*reinterpret_cast<const int64_t *>(data));
-	case PT_SYSTIME:
-		return sTimePoint::fromNT(*reinterpret_cast<const int64_t *>(data)).serialize(xml);
-	case PT_FLOAT:
-		return xml->SetText(*(reinterpret_cast<const float*>(data)));
-	case PT_DOUBLE:
-	case PT_APPTIME:
-		return xml->SetText(*(reinterpret_cast<const double*>(data)));
-	case PT_STRING8:
-	case PT_UNICODE: {
-		std::string filtered(reinterpret_cast<const char *>(data));
-		utf8_filter(filtered.data());
-		filtered.resize(strlen(filtered.c_str()));
-		return xml->SetText(filtered.c_str());
-	}
-	case PT_BINARY:
-		return xml->SetText(sBase64Binary(static_cast<const BINARY*>(data)).serialize().c_str());
-	case PT_MV_SHORT:
-		return serializeMV(data, type, xml, &SHORT_ARRAY::ps);
-	case PT_MV_LONG:
-		return serializeMV(data, type, xml, &LONG_ARRAY::pl);
-	case PT_MV_I8:
-	case PT_MV_CURRENCY:
-	case PT_MV_SYSTIME:
-		return serializeMV(data, type, xml, &LONGLONG_ARRAY::pll);
-	case PT_MV_FLOAT:
-		return serializeMV(data, type, xml, &FLOAT_ARRAY::mval);
-	case PT_MV_DOUBLE:
-	case PT_MV_APPTIME:
-		return serializeMV(data, type, xml, &DOUBLE_ARRAY::mval);
-	case PT_MV_STRING8:
-	case PT_MV_UNICODE:
-		return serializeMV(data, type, xml, &STRING_ARRAY::ppstr);
-	case PT_MV_BINARY:
-		return serializeMV(data, type, xml, &BINARY_ARRAY::pbin);
-	}
-}
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -4956,6 +4189,9 @@ decltype(tFieldURI::specialMap) tFieldURI::specialMap = {{
 	{"message:ToRecipients", sShape::ToRecipients},
 }};
 
+tFieldURI::tFieldURI(std::string uri) :
+	FieldURI(std::move(uri))
+{}
 
 void tFieldURI::tags(sShape& shape, bool add) const
 {
@@ -6201,71 +5437,6 @@ bool tSerializableTimeZoneTime::valid() const
 ///////////////////////////////////////////////////////////////////////////////
 
 /**
- * @brief      Write property to shape
- *
- * @param      shape  Shape to write property to
- */
-void tSetFolderField::put(sShape& shape) const
-{
-	const XMLElement *child = folder->FirstChildElement();
-	if (!child)
-		throw EWSError::InvalidExtendedPropertyValue(E3178);
-	if (!strcmp(child->Name(), "ExtendedProperty")) {
-		tExtendedProperty prop(child);
-		if (prop.ExtendedFieldURI.tag())
-			shape.write(prop.propval);
-		else
-			shape.write(prop.ExtendedFieldURI.name(), prop.propval);
-	} else {
-		convProp(folder->Name(), child->Name(), child, shape);
-	}
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-/**
- * @brief      Write property to shape
- *
- * @param      shape  Shape to write property to
- */
-void tSetItemField::put(sShape& shape) const
-{
-	const XMLElement *child = item->FirstChildElement();
-	if (!child)
-		throw EWSError::InvalidExtendedPropertyValue(E3108);
-	if (!strcmp(child->Name(), "ExtendedProperty")) {
-		tExtendedProperty prop(child);
-		if (prop.ExtendedFieldURI.tag())
-			shape.write(prop.propval);
-		else
-			shape.write(prop.ExtendedFieldURI.name(), prop.propval);
-	} else if (std::holds_alternative<tIndexedFieldURI>(fieldURI.asVariant())) {
-		const tIndexedFieldURI& uri = std::get<tIndexedFieldURI>(fieldURI.asVariant());
-		auto getId = [&shape](const PROPERTY_NAME& name){return PROP_ID(shape.tag(name));};
-		auto tag = uri.tag(getId);
-		if (!tag) {
-			mlog(LV_WARN, "ews: failed to resolve indexed property %s/%s", uri.FieldURI.c_str(), uri.FieldIndex.c_str());
-			return;
-		} else if (PROP_TYPE(tag) != PT_UNICODE) {
-			/* All currently known indexed fields are text */
-			mlog(LV_WARN, "ews: unsupported indexed property type for %s/%s", uri.FieldURI.c_str(), uri.FieldIndex.c_str());
-			return;
-		}
-		const tinyxml2::XMLElement *value = item;
-		// The value is contained in the lower most text node. The XML path is ignored.
-		for (const tinyxml2::XMLElement *temp = item->FirstChildElement();
-		     temp != nullptr; temp = temp->FirstChildElement())
-			value = temp;
-		const char*	text = value->GetText(); // Life time of the XML node exceeds shape, no need to copy value
-		shape.write(TAGGED_PROPVAL{tag, const_cast<char *>(znul(text))});
-	} else {
-		convProp(item->Name(), child->Name(), child, shape);
-	}
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-/**
  * @brief      Set the percentage, 0.0 to 1.0
  *
  * 100% completes the task and 0% resets it. Anything in between starts
@@ -6395,6 +5566,10 @@ tSubscriptionId::tSubscriptionId(time_duration t) : tsub_rawkey(++globcnt), time
 tSyncFolderHierarchyCU::tSyncFolderHierarchyCU(sFolder &&f)
     noexcept(noexcept(sFolder(std::move(f)))) :
 	folder(std::move(f))
+{}
+
+tSyncFolderHierarchyDelete::tSyncFolderHierarchyDelete(const sBase64Binary &fEntryID) :
+	FolderId(fEntryID)
 {}
 
 ///////////////////////////////////////////////////////////////////////////////

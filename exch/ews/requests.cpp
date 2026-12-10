@@ -34,6 +34,27 @@
 
 DECLARE_HPM_API(gromox::EWS, extern);
 
+namespace {
+
+struct finditem_arg {
+	const gromox::EWS::Structures::mFindItemRequest &request;
+	const gromox::EWS::Structures::tBasePagingType *paging = nullptr;
+};
+
+/**
+ * What SyncFolderItems needs beyond a sync page
+ *
+ * @fai:      Sync the associated items as well
+ * @reported: A thrown EWSError belongs into the response message
+ * @updated:  Per changed item: the client knew an older version
+ */
+struct sync_soap {
+	bool fai = false, reported = false;
+	std::vector<bool> updated;
+};
+
+}
+
 namespace gromox::EWS::Requests {
 
 using namespace gromox;
@@ -700,13 +721,12 @@ void process(mAddEntityFeedbackRequest &&request, XMLElement *response, const EW
  * @brief      Process FindPeople
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mFindPeopleRequest &&request, XMLElement *response, const EWSContext &ctx)
+mFindPeopleResponse execute(mFindPeopleRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:FindPeopleResponse");
-
 	mFindPeopleResponse data;
 	auto &msg = data;
 	const char *user = znul(ctx.auth_info().username);
@@ -815,12 +835,17 @@ void process(mFindPeopleRequest &&request, XMLElement *response, const EWSContex
 		}
 	} catch (const EWSError &err) {
 		mFindPeopleResponse errdata(err);
-		errdata.serialize(response);
-		return;
+		return errdata;
 	}
 
 	msg.success();
-	data.serialize(response);
+	return data;
+}
+
+void process(mFindPeopleRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:FindPeopleResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 void process(mGetPersonaRequest &&request, XMLElement *response, const EWSContext &ctx)
@@ -1149,13 +1174,12 @@ void process(mUpdateDelegateRequest &&request, XMLElement *response, const EWSCo
  * @brief      Process CreateFolder
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mCreateFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+mCreateFolderResponse execute(mCreateFolderRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:CreateFolderResponse");
-
 	mCreateFolderResponse data;
 
 	sFolderSpec parent = ctx.resolveFolder(request.ParentFolderId.FolderId);
@@ -1172,7 +1196,13 @@ void process(mCreateFolderRequest &&request, XMLElement *response, const EWSCont
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mCreateFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:CreateFolderResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 static void updateOccRef(const EWSContext &ctx, const tItemId &refId,
@@ -1428,13 +1458,12 @@ static const char *default_folder(const sCreateItem &item,
  * @brief      Process CreateItem
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mCreateItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+mCreateItemResponse execute(mCreateItemRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:CreateItemResponse");
-
 	mCreateItemResponse data;
 
 	std::optional<sFolderSpec> savedFolder;
@@ -1700,21 +1729,25 @@ void process(mCreateItemRequest &&request, XMLElement *response, const EWSContex
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mCreateItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:CreateItemResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
  * @brief      Process CreateAttachment
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mCreateAttachmentRequest &&request, XMLElement *response,
-    const EWSContext &ctx)
+mCreateAttachmentResponse execute(mCreateAttachmentRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:CreateAttachmentResponse");
-
 	mCreateAttachmentResponse data;
 	try {
 		ctx.assertIdType(request.ParentItemId.type, tFolderId::ID_ITEM);
@@ -1780,7 +1813,13 @@ void process(mCreateAttachmentRequest &&request, XMLElement *response,
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mCreateAttachmentRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:CreateAttachmentResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -1789,13 +1828,12 @@ void process(mCreateAttachmentRequest &&request, XMLElement *response,
  * Delete one or more attachments from existing items.
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mDeleteAttachmentRequest &&request, XMLElement *response, const EWSContext &ctx)
+mDeleteAttachmentResponse execute(mDeleteAttachmentRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:DeleteAttachmentResponse");
-
 	mDeleteAttachmentResponse data;
 	data.ResponseMessages.reserve(request.AttachmentIds.size());
 	for (const tRequestAttachmentId &raid : request.AttachmentIds) try {
@@ -1844,20 +1882,25 @@ void process(mDeleteAttachmentRequest &&request, XMLElement *response, const EWS
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mDeleteAttachmentRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:DeleteAttachmentResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
  * @brief      Process DeleteFolder
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mDeleteFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+mDeleteFolderResponse execute(mDeleteFolderRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:DeleteFolderResponse");
-
 	static constexpr proptag_t parentFidTag = PidTagParentFolderId;
 	static constexpr PROPTAG_ARRAY parentTags = {1, deconst(&parentFidTag)};
 
@@ -1904,20 +1947,25 @@ void process(mDeleteFolderRequest &&request, XMLElement *response, const EWSCont
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mDeleteFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:DeleteFolderResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
  * @brief      Process DeleteItem
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mDeleteItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+mDeleteItemResponse execute(mDeleteItemRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:DeleteItemResponse");
-
 	mDeleteItemResponse data;
 	data.ResponseMessages.reserve(request.ItemIds.size());
 	auto& exmdb = ctx.plugin().exmdb;
@@ -1984,20 +2032,25 @@ void process(mDeleteItemRequest &&request, XMLElement *response, const EWSContex
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mDeleteItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:DeleteItemResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
  * @brief      Process EmptyFolder
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mEmptyFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+mEmptyFolderResponse execute(mEmptyFolderRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:EmptyFolderResponse");
-
 	mEmptyFolderResponse data;
 	data.ResponseMessages.reserve(request.FolderIds.size());
 
@@ -2021,9 +2074,127 @@ void process(mEmptyFolderRequest &&request, XMLElement *response, const EWSConte
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
 }
 
+void process(mEmptyFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:EmptyFolderResponse");
+	execute(std::move(request), ctx).serialize(response);
+}
+
+
+/**
+ * Return a resolver object that translates SMTP addresses to ESSDNs, for use
+ * with restrictions/evaluations.
+ */
+static sGetEssdn essdnResolver(const EWSContext &ctx)
+{
+	return [&ctx](const char *addr) {
+		std::string essdn;
+		if (cvt_username_to_essdn(addr, ctx.plugin().x500_org_name.c_str(),
+		    mysql_adaptor_get_user_ids, mysql_adaptor_get_domain_ids,
+		    essdn) != ecSuccess)
+			essdn.clear();
+		return essdn;
+	};
+}
+
+/**
+ * List the subfolders of a folder.
+ *
+ * @ctx:         Request context
+ * @q:           Query
+ * @shape:       Requested folder shape
+ * @tableFlags:  Flags for the hierarchy table
+ * @paging:      SOAP paging view or nullptr
+ * @attr:        Paging attributes of the SOAP response or nullptr
+ *
+ * A SOAP paging view replaces the offset of the query, because its offset
+ * can depend on the row count. Its response attributes are filled in.
+ * Returns folders in the requested range.
+ */
+static folder_result do_find_folders(const EWSContext &ctx, const folder_query &q,
+    sShape &shape, uint8_t tableFlags, const tBasePagingType *paging,
+    tFindResponsePagingAttributes *attr)
+{
+	auto &exmdb = ctx.plugin().exmdb;
+	const sFolderSpec &folder = q.parent;
+	std::string dir = ctx.getDir(folder);
+	if (!(itemRights(ctx, dir, folder.folderId) & (frightsVisible | fbRights)))
+		throw EWSError::AccessDenied(E3218);
+
+	/* Named properties differ per store */
+	sGetNameId getId = [&](const PROPERTY_NAME &name) { return ctx.getNamedPropId(dir, name); };
+	const RESTRICTION *res = q.restriction != nullptr ?
+	                         q.restriction(q.arg, getId, {}) : nullptr;
+	uint32_t tableId = 0, rowCount = 0;
+	const char *username = ctx.effectiveUser(folder);
+	if (!exmdb.load_hierarchy_table(dir.c_str(), folder.folderId,
+	    username, tableFlags, res, &tableId, &rowCount))
+		throw EWSError::FolderPropertyRequestFailed(E3219);
+	auto unloadTable = HX::make_scope_exit([&, tableId]{exmdb.unload_table(dir.c_str(), tableId);});
+	folder_result out;
+	if (!rowCount) {
+		if (paging != nullptr)
+			paging->update(*attr, 0, 0);
+		return out;
+	}
+	ctx.getNamedTags(dir, shape);
+
+	PROPTAG_ARRAY tags = shape.proptags();
+	TARRAY_SET table{};
+	uint32_t offset  = std::min(paging != nullptr ? paging->offset(rowCount) : q.offset, rowCount);
+	uint32_t results = rowCount - offset;
+	if (q.limit)
+		results = std::min(q.limit, results);
+	if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
+	    CP_UTF8, tableId, tags, offset, results, &table))
+		throw EWSError::InternalServerError(E3608);
+	out.folders.reserve(results);
+
+	for (const TPROPVAL_ARRAY &props : table) {
+		shape.clean();
+		shape.properties(props);
+		sFolder &child = out.folders.emplace_back(tBaseFolderType::create(shape));
+		const auto &fid = std::visit([](auto &&f) STATIC_IN_CXX23 -> std::optional<tFolderId> & {
+		                  	return f.FolderId;
+		                  }, child);
+		if (shape.special && fid)
+			std::visit([&](auto &f) {
+				ctx.loadSpecial(dir, sFolderEntryId(fid->Id.data(),
+					fid->Id.size()).folderId(), f, shape.special);
+			}, child);
+	}
+	if (paging != nullptr)
+		paging->update(*attr, results, rowCount);
+	out.last  = results + offset >= rowCount;
+	out.total = rowCount;
+	return out;
+}
+
+/**
+ * List the subfolders of a folder
+ *
+ * @ctx:    Request context
+ * @q:      Query
+ * @shape:  Requested folder shape
+ *
+ * Returns folders in the requested range.
+ */
+folder_result find_folders(const EWSContext &ctx, const folder_query &q,
+    sShape &shape)
+{
+	return do_find_folders(ctx, q, shape, q.deep ? TABLE_FLAG_DEPTH : 0,
+	       nullptr, nullptr);
+}
+
+static RESTRICTION *findfolder_res(void *arg, const sGetNameId &getId,
+    const sGetEssdn &)
+{
+	auto &rq = *static_cast<const mFindFolderRequest *>(arg);
+	return rq.Restriction ? rq.Restriction->build(getId) : nullptr;
+}
 
 /**
  * @brief      Process FindFolder
@@ -2040,69 +2211,24 @@ void process(mFindFolderRequest &&request, XMLElement *response, const EWSContex
 	uint8_t tableFlags = request.Traversal == Enum::Deep ? TABLE_FLAG_DEPTH :
 	                     request.Traversal == Enum::SoftDeleted ? TABLE_FLAG_SOFTDELETES : 0;
 
-	const RESTRICTION* res = nullptr; // Must be built for every store individually (named properties)
-	std::string lastDir; // Simple restriction caching
-
-	auto& exmdb = ctx.plugin().exmdb;
 	mFindFolderResponse data;
 	data.ResponseMessages.reserve(request.ParentFolderIds.size());
 	auto paging = request.IndexedPageFolderView ? &*request.IndexedPageFolderView :
 	              request.FractionalPageFolderView ? &*request.FractionalPageFolderView :
 	              static_cast<tBasePagingType *>(nullptr);
-	uint32_t maxResults = paging && paging->MaxEntriesReturned ? *paging->MaxEntriesReturned : 0;
+	folder_query q;
+	q.restriction = findfolder_res;
+	q.arg = &request;
+	q.limit = paging && paging->MaxEntriesReturned ? *paging->MaxEntriesReturned : 0;
 
 	for (const sFolderId &folderId : request.ParentFolderIds) try {
-		sFolderSpec folder = ctx.resolveFolder(folderId);
-		std::string dir = ctx.getDir(folder);
-		if (!(itemRights(ctx, dir, folder.folderId) & (frightsVisible | fbRights)))
-			throw EWSError::AccessDenied(E3218);
-		if (dir != lastDir) {
-			auto getId = [&](const PROPERTY_NAME& name){return ctx.getNamedPropId(dir, name);};
-			res = request.Restriction ? request.Restriction->build(getId) : nullptr;
-			lastDir = dir;
-		}
-		uint32_t tableId, rowCount;
-		const char* username = ctx.effectiveUser(folder);
-		if (!exmdb.load_hierarchy_table(dir.c_str(), folder.folderId,
-		    username, tableFlags, res, &tableId, &rowCount))
-			throw EWSError::FolderPropertyRequestFailed(E3219);
-		auto unloadTable = HX::make_scope_exit([&, tableId]{exmdb.unload_table(dir.c_str(), tableId);});
-		if (!rowCount) {
-			mFindFolderResponseMessage msg;
-			msg.RootFolder.emplace();
-			if (paging)
-				paging->update(*msg.RootFolder, 0, 0);
-			msg.RootFolder->IncludesLastItemInRange = true;
-			msg.RootFolder->TotalItemsInView = 0;
-			msg.success();
-			data.ResponseMessages.emplace_back(std::move(msg));
-			continue;
-		}
-		ctx.getNamedTags(dir, shape);
-		PROPTAG_ARRAY tags = shape.proptags();
-		TARRAY_SET table;
-		uint32_t offset = paging ? std::min(paging->offset(rowCount), rowCount) : 0;
-		uint32_t results = rowCount - offset;
-		if (maxResults)
-			results = std::min(maxResults, results);
-		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
-		    CP_UTF8, tableId, tags, offset, results, &table))
-			throw EWSError::InternalServerError(E3608);
+		q.parent = ctx.resolveFolder(folderId);
 		mFindFolderResponseMessage msg;
-		msg.RootFolder.emplace().Folders.reserve(rowCount);
-		for (const TPROPVAL_ARRAY &props : table) {
-			shape.clean();
-			shape.properties(props);
-			sFolder& child = msg.RootFolder->Folders.emplace_back(tBaseFolderType::create(shape));
-			const auto &fid = std::visit([](auto &&f) STATIC_IN_CXX23 -> std::optional<tFolderId> & { return f.FolderId; }, child);
-			if (shape.special && fid)
-				std::visit([&](auto& f) {ctx.loadSpecial(dir, sFolderEntryId(fid->Id.data(), fid->Id.size()).folderId(), f,
-						                                 shape.special);}, child);
-		}
-		if (paging)
-			paging->update(*msg.RootFolder, results, rowCount);
-		msg.RootFolder->IncludesLastItemInRange = results + offset >= rowCount;
-		msg.RootFolder->TotalItemsInView = rowCount;
+		auto &root = msg.RootFolder.emplace();
+		auto found = do_find_folders(ctx, q, shape, tableFlags, paging, &root);
+		root.Folders = std::move(found.folders);
+		root.IncludesLastItemInRange = found.last;
+		root.TotalItemsInView = found.total;
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
 	} catch (const EWSError &err) {
@@ -2139,6 +2265,249 @@ static void unclamp_binaries(const EWSContext &ctx, const std::string &dir,
 }
 
 /**
+ * List the items of a folder
+ *
+ * @ctx:     Request context
+ * @q:       Query
+ * @shape:   Requested item shape
+ * @paging:  SOAP paging view or nullptr
+ * @attr:    Paging attributes of the SOAP response or nullptr
+ *
+ * A SOAP paging view replaces the offset of the query, because its offset
+ * can depend on the row count. It applies to table rows, also with a
+ * calendar view. The restriction builder of such a caller supplies the
+ * window restriction of a calendar view. The response attributes of the
+ * view are filled in. Returns items in the requested range.
+ */
+static find_result do_find_items(const EWSContext &ctx, const find_query &q,
+    sShape &shape, const tBasePagingType *paging,
+    tFindResponsePagingAttributes *attr)
+{
+	shape.special &= ~sShape::AssociatedCalendarItemId;
+	shape.x500Org  = ctx.plugin().x500_org_name.c_str();
+	auto &exmdb    = ctx.plugin().exmdb;
+	/*
+	 * A calendar view must report the individual occurrences of a series
+	 * rather than the series itself. Therefore, recurring masters are
+	 * expanded below. Other queries keep returning rows verbatim.
+	 */
+	bool calView     = q.calendar_view.has_value();
+	time_t viewStart = calView ? q.calendar_view->first : 0;
+	time_t viewEnd   = calView ? q.calendar_view->second : std::numeric_limits<time_t>::max();
+
+	const sFolderSpec &folder = q.folder;
+	std::string dir = ctx.getDir(folder);
+	auto rights = itemRights(ctx, dir, folder.folderId);
+	if (!(rights & itemReadRights))
+		throw EWSError::AccessDenied(E3244);
+
+	/* Such a table spans the store and ignores folder rights */
+	if (q.table_flags & TABLE_FLAG_CONVERSATIONMEMBERS && !ctx.actsAsOwner(dir))
+		throw EWSError::AccessDenied(E3628);
+	ctx.restrictShape(dir, folder, rights, shape);
+
+	/* Named properties differ per store */
+	sGetNameId getId = [&](const PROPERTY_NAME &name) { return ctx.getNamedPropId(dir, name); };
+	auto res = q.restriction != nullptr ?
+		q.restriction(q.arg, getId, essdnResolver(ctx)) : nullptr;
+	if (calView && paging == nullptr) {
+		/* Zero and the maximum leave that side of the window open */
+		std::optional<sTimePoint> start, end;
+		if (viewStart > 0)
+			start = sTimePoint::fromNT(rop_util_unix_to_nttime(viewStart));
+		if (viewEnd < std::numeric_limits<time_t>::max())
+			end = sTimePoint::fromNT(rop_util_unix_to_nttime(viewEnd));
+		res = tRestriction::all(res, tCalendarView::window(start ? &*start : nullptr,
+		      end ? &*end : nullptr, getId));
+	}
+	auto sort = q.sort != nullptr ? q.sort(q.arg, getId) : nullptr;
+
+	/* Table of the private items, see limitQuery */
+	const RESTRICTION *privRes = nullptr;
+	SORTORDER_SET *privSort;
+	bool split = limitQuery(shape, res, sort, privSort);
+	if (split) {
+		auto copy = res != nullptr ? EWSContext::construct<RESTRICTION>(*res) : nullptr;
+		privRes = tRestriction::all(copy, matchPrivate(true));
+		res = tRestriction::all(res, matchPrivate(false));
+	}
+
+	uint32_t tableId = 0, rowCount = 0, privTable = 0, privCount = 0;
+	if (!exmdb.load_content_table(dir.c_str(), CP_UTF8, folder.folderId,
+	    "", q.table_flags, res, sort, &tableId, &rowCount))
+		throw EWSError::ItemPropertyRequestFailed(E3245);
+	auto unloadTable = HX::make_scope_exit([&, tableId]{exmdb.unload_table(dir.c_str(), tableId);});
+	if (split && !exmdb.load_content_table(dir.c_str(), CP_UTF8,
+	    folder.folderId, "", q.table_flags, privRes, privSort,
+	    &privTable, &privCount))
+		throw EWSError::ItemPropertyRequestFailed(E3245);
+	auto unloadPriv = HX::make_scope_exit([&, privTable] {
+		if (split)
+			exmdb.unload_table(dir.c_str(), privTable);
+	});
+
+	/* Rows of the private table come after those of the other */
+	uint32_t pubCount = rowCount;
+	rowCount += privCount;
+	find_result out;
+	if (!rowCount) {
+		if (paging != nullptr)
+			paging->update(*attr, 0, 0);
+		return out;
+	}
+	ctx.getNamedTags(dir, shape);
+	/*
+	 * Expansion needs the recurrence blob and the entry id of every row.
+	 * They are appended to the query rather than to the shape, so item
+	 * construction, and therefore the response for single appointments,
+	 * stays exactly as the client requested it.
+	 */
+	std::vector<proptag_t> tagvec(shape.proptags_vec());
+	proptag_t recurTag = 0, startTag = 0;
+	if (calView) {
+		recurTag = PROP_TAG(PT_BINARY, ctx.getNamedPropId(dir, NtAppointmentRecur));
+		startTag = PROP_TAG(PT_SYSTIME, ctx.getNamedPropId(dir, NtAppointmentStartWhole));
+		for (proptag_t extra : {recurTag, startTag, proptag_t(PR_ENTRYID)})
+			if (std::find(tagvec.begin(), tagvec.end(), extra) == tagvec.end())
+				tagvec.emplace_back(extra);
+	}
+	PROPTAG_ARRAY tags = {static_cast<uint16_t>(tagvec.size()), tagvec.data()};
+	TARRAY_SET table{};
+	/* Without a SOAP view, a calendar view pages the occurrences. */
+	uint32_t offset = paging != nullptr ? std::min(paging->offset(rowCount), rowCount) :
+	                  calView ? 0 : std::min(q.offset, rowCount);
+	/*
+	 * In a calendar view, the limit counts occurrences, not rows. One row
+	 * can expand into many items, and they only come out in order once
+	 * every row has been expanded. The cap is therefore applied after
+	 * sorting, not while querying.
+	 */
+	uint32_t results = q.limit && !calView ?
+	                   std::min(q.limit, rowCount - offset) : rowCount - offset;
+	TARRAY_SET privRows{};
+	std::vector<TPROPVAL_ARRAY *> rows;
+	if (offset < pubCount)
+		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
+		    CP_UTF8, tableId, tags, offset,
+		    std::min(results, pubCount - offset), &table))
+			throw EWSError::InternalServerError(E3608);
+	if (offset + results > pubCount) {
+		uint32_t privOffset = offset > pubCount ? offset - pubCount : 0;
+		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
+		    CP_UTF8, privTable, tags, privOffset,
+		    offset + results - pubCount - privOffset, &privRows))
+			throw EWSError::InternalServerError(E3608);
+	}
+	rows.insert(rows.end(), table.pparray, table.pparray + table.count);
+	rows.insert(rows.end(), privRows.pparray, privRows.pparray + privRows.count);
+
+	auto &items = out.items;
+	items.reserve(results);
+	/* This is a calendar view. Items are keyed by start, to be ordered later. */
+	std::vector<std::pair<mapitime_t, sItem>> calItems;
+	for (auto row : rows) {
+		TPROPVAL_ARRAY &props = *row;
+		unclamp_binaries(ctx, dir, props);
+		shape.clean();
+		shape.properties(props);
+		const BINARY *recur = recurTag != 0 ? props.get<const BINARY>(recurTag)   : nullptr;
+		const BINARY *eid   = recurTag != 0 ? props.get<const BINARY>(PR_ENTRYID) : nullptr;
+
+		try {
+			if (recur != nullptr && recur->cb > 0 && eid != nullptr) {
+				/* This is a recurring master. Report its occurrences, not the series. */
+				sMessageEntryId meid(eid->pc, eid->cb);
+				for (auto &occ : ctx.expandOccurrences(dir, meid.folderId(),
+				     meid.messageId(), viewStart, viewEnd, shape)) {
+					auto &start = std::get<tCalendarItem>(occ).Start;
+					calItems.emplace_back(start ? start->toNT() : 0, std::move(occ));
+				}
+				continue;
+			}
+			sItem child = tItem::create(shape);
+			const auto &iid = std::visit([](auto &&i) STATIC_IN_CXX23 -> std::optional<tItemId> & {
+			                  	return i.ItemId;
+			                  }, child);
+			if (shape.specials() && iid) {
+				sMessageEntryId meid(iid->Id.data(), iid->Id.size());
+				std::visit([&](auto &i) {
+					ctx.loadSpecial(dir, meid.folderId(), meid.messageId(), i, shape.specials());
+				}, child);
+			}
+			if (calView) {
+				auto start = props.get<const uint64_t>(startTag);
+				calItems.emplace_back(start != nullptr ? *start : 0, std::move(child));
+			} else {
+				items.emplace_back(std::move(child));
+			}
+		} catch (const DispatchError &err) {
+			/*
+			 * An unreadable appointment, e.g. a
+			 * PidLidAppointmentRecur blob that cannot be parsed,
+			 * must not take down the response for the whole folder.
+			 */
+			mlog(LV_WARN, "ews: FindItem skipped an item in %s: %s",
+			     dir.c_str(), err.what());
+		} catch (const InputError &err) {
+			mlog(LV_WARN, "ews: FindItem skipped an item in %s: %s",
+			     dir.c_str(), err.what());
+		}
+	}
+	if (paging != nullptr)
+		paging->update(*attr, results, rowCount);
+	if (!calView) {
+		out.last  = results + offset >= rowCount;
+		out.total = rowCount;
+		return out;
+	}
+
+	size_t total = calItems.size();
+	/* Occurrences are produced per series, so order by start. */
+	std::stable_sort(calItems.begin(), calItems.end(),
+		[](const auto &a, const auto &b) { return a.first < b.first; });
+	size_t skip = paging != nullptr ? 0 : std::min<size_t>(q.offset, total);
+	calItems.erase(calItems.begin(), calItems.begin() + skip);
+	if (q.limit != 0 && calItems.size() > q.limit)
+		calItems.erase(calItems.begin() + q.limit, calItems.end());
+	for (auto &ci : calItems)
+		items.emplace_back(std::move(ci.second));
+	out.last  = skip + items.size() >= total;
+	out.total = total;
+	return out;
+}
+
+/**
+ * List the items of a folder
+ *
+ * @ctx:    Request context
+ * @q:      Query
+ * @shape:  Requested item shape
+ *
+ * Returns items in the requested range.
+ */
+find_result find_items(const EWSContext &ctx, const find_query &q, sShape &shape)
+{
+	return do_find_items(ctx, q, shape, nullptr, nullptr);
+}
+
+static RESTRICTION *finditem_res(void *arg, const sGetNameId &getId,
+    const sGetEssdn &getEssdn)
+{
+	auto &a   = *static_cast<const finditem_arg *>(arg);
+	auto res1 = a.request.Restriction ? a.request.Restriction->build(getId, getEssdn) : nullptr;
+	auto res2 = a.paging ? a.paging->restriction(getId) : nullptr;
+	return tRestriction::all(res1, res2);
+}
+
+static SORTORDER_SET *finditem_sort(void *arg, const sGetNameId &getId)
+{
+	auto &a = *static_cast<const finditem_arg *>(arg);
+	if (a.request.SortOrder)
+		return tFieldOrder::build(*a.request.SortOrder, getId);
+	return nullptr;
+}
+
+/**
  * @brief      Process FindItem
  *
  * @param      request   Request data
@@ -2150,21 +2519,6 @@ void process(mFindItemRequest &&request, XMLElement *response, const EWSContext 
 	response->SetName("m:FindItemResponse");
 
 	sShape shape(request.ItemShape);
-	shape.special &= ~sShape::AssociatedCalendarItemId;
-	shape.x500Org = ctx.plugin().x500_org_name.c_str();
-	uint8_t tableFlags = request.Traversal == Enum::SoftDeleted ? TABLE_FLAG_SOFTDELETES :
-	                     request.Traversal == Enum::Associated ? TABLE_FLAG_ASSOCIATED :
-	                     request.Traversal == Enum::Shallow ? 0 : TABLE_FLAG_DEPTH;
-	const RESTRICTION* res = nullptr; // Must be built for every store individually (named properties)
-	const SORTORDER_SET* sort = nullptr; // Lol same
-	/* Table of the private items, see limitQuery */
-	const RESTRICTION *privRes = nullptr;
-	const SORTORDER_SET *privSort = nullptr;
-	bool split = false;
-	std::string lastDir; // Simple restriction caching
-	uint32_t lastRights = 0;
-
-	auto& exmdb = ctx.plugin().exmdb;
 	mFindItemResponse data;
 	data.ResponseMessages.reserve(request.ParentFolderIds.size());
 	// Specified as variant, so as long as at most one is given everything works as expected
@@ -2173,190 +2527,33 @@ void process(mFindItemRequest &&request, XMLElement *response, const EWSContext 
 	              request.CalendarView ? &*request.CalendarView :
 	              request.ContactsView ? &*request.ContactsView :
 	              static_cast<tBasePagingType *>(nullptr);
-	uint32_t maxResults = paging && paging->MaxEntriesReturned ? *paging->MaxEntriesReturned : 0;
-	/*
-	 * A CalendarView must report the individual occurrences of a series
-	 * rather than the series itself, so recurring masters are expanded
-	 * below. Other view types keep returning rows verbatim.
-	 */
-	auto calView = request.CalendarView ? &*request.CalendarView : nullptr;
-	time_t viewStart = 0, viewEnd = std::numeric_limits<time_t>::max();
-	if (calView != nullptr) {
-		if (calView->StartDate)
-			viewStart = rop_util_nttime_to_unix(calView->StartDate->toNT());
-		if (calView->EndDate)
-			viewEnd = rop_util_nttime_to_unix(calView->EndDate->toNT());
+	finditem_arg arg{request, paging};
+	find_query q;
+	q.table_flags = request.Traversal == Enum::SoftDeleted ? TABLE_FLAG_SOFTDELETES :
+	                request.Traversal == Enum::Associated ? TABLE_FLAG_ASSOCIATED :
+	                request.Traversal == Enum::Shallow ? 0 : TABLE_FLAG_DEPTH;
+	q.restriction = finditem_res;
+	q.sort  = finditem_sort;
+	q.arg   = &arg;
+	q.limit = paging && paging->MaxEntriesReturned ? *paging->MaxEntriesReturned : 0;
+
+	if (request.CalendarView) {
+		auto &view = *request.CalendarView;
+		q.calendar_view.emplace(0, std::numeric_limits<time_t>::max());
+		if (view.StartDate)
+			q.calendar_view->first = rop_util_nttime_to_unix(view.StartDate->toNT());
+		if (view.EndDate)
+			q.calendar_view->second = rop_util_nttime_to_unix(view.EndDate->toNT());
 	}
 
 	for (const sFolderId &folderId : request.ParentFolderIds) try {
-		sFolderSpec folder = ctx.resolveFolder(folderId);
-		std::string dir = ctx.getDir(folder);
-		auto rights = itemRights(ctx, dir, folder.folderId);
-		if (!(rights & itemReadRights))
-			throw EWSError::AccessDenied(E3244);
-		ctx.restrictShape(dir, folder, rights, shape);
-		if (dir != lastDir || rights != lastRights) {
-			auto getId = [&](const PROPERTY_NAME& name){return ctx.getNamedPropId(dir, name);};
-			auto getEssdn = [&](const char *addr) {
-				std::string essdn;
-				if (cvt_username_to_essdn(addr, ctx.plugin().x500_org_name.c_str(),
-				    mysql_adaptor_get_user_ids, mysql_adaptor_get_domain_ids,
-				    essdn) != ecSuccess)
-					essdn.clear();
-				return essdn;
-			};
-			auto res1 = request.Restriction ? request.Restriction->build(getId, getEssdn) : nullptr;
-			auto res2 = paging ? paging->restriction(getId) : nullptr;
-			auto newRes = tRestriction::all(res1, res2);
-			auto newSort = request.SortOrder ? tFieldOrder::build(*request.SortOrder, getId) : nullptr;
-			SORTORDER_SET *newPrivSort;
-			split = limitQuery(shape, newRes, newSort, newPrivSort);
-			if (split) {
-				auto copy = newRes != nullptr ? EWSContext::construct<RESTRICTION>(*newRes) : nullptr;
-				privRes = tRestriction::all(copy, matchPrivate(true));
-				newRes = tRestriction::all(newRes, matchPrivate(false));
-			}
-			res = newRes;
-			sort = newSort;
-			privSort = newPrivSort;
-			lastDir = dir;
-			lastRights = rights;
-		}
-		uint32_t tableId, rowCount, privTable = 0, privCount = 0;
-		if (!exmdb.load_content_table(dir.c_str(), CP_UTF8, folder.folderId,
-		    "", tableFlags, res, sort, &tableId, &rowCount))
-			throw EWSError::ItemPropertyRequestFailed(E3245);
-		auto unloadTable = HX::make_scope_exit([&, tableId]{exmdb.unload_table(dir.c_str(), tableId);});
-		if (split && !exmdb.load_content_table(dir.c_str(), CP_UTF8,
-		    folder.folderId, "", tableFlags, privRes, privSort,
-		    &privTable, &privCount))
-			throw EWSError::ItemPropertyRequestFailed(E3245);
-		auto unloadPriv = HX::make_scope_exit([&, privTable] {
-			if (split)
-				exmdb.unload_table(dir.c_str(), privTable);
-		});
-		/* Rows of the private table come after those of the other */
-		uint32_t pubCount = rowCount;
-		rowCount += privCount;
-		if (!rowCount) {
-			mFindItemResponseMessage msg;
-			msg.RootFolder.emplace();
-			if (paging)
-				paging->update(*msg.RootFolder, 0, 0);
-			msg.RootFolder->IncludesLastItemInRange = true;
-			msg.RootFolder->TotalItemsInView = 0;
-			msg.success();
-			data.ResponseMessages.emplace_back(std::move(msg));
-			continue;
-		}
-		ctx.getNamedTags(dir, shape);
-		/*
-		 * Expansion needs the recurrence blob and the entry id of every
-		 * row. They are appended to the query rather than to the shape,
-		 * so item construction - and therefore the response for single
-		 * appointments - stays exactly as the client requested it.
-		 */
-		std::vector<proptag_t> tagvec(shape.proptags_vec());
-		proptag_t recurTag = 0, startTag = 0;
-		if (calView != nullptr) {
-			recurTag = PROP_TAG(PT_BINARY, ctx.getNamedPropId(dir, NtAppointmentRecur));
-			startTag = PROP_TAG(PT_SYSTIME, ctx.getNamedPropId(dir, NtAppointmentStartWhole));
-			for (proptag_t extra : {recurTag, startTag, proptag_t(PR_ENTRYID)})
-				if (std::find(tagvec.begin(), tagvec.end(), extra) == tagvec.end())
-					tagvec.emplace_back(extra);
-		}
-		PROPTAG_ARRAY tags = {static_cast<uint16_t>(tagvec.size()), tagvec.data()};
-		TARRAY_SET table;
-		uint32_t offset = paging ? std::min(paging->offset(rowCount), rowCount) : 0;
-		/*
-		 * MaxEntriesReturned limits occurrences, not rows: one row can
-		 * expand into many items, and they only come out in order once
-		 * every row has been expanded. The cap is therefore applied
-		 * after sorting, not while querying.
-		 */
-		uint32_t results = maxResults && calView == nullptr ?
-			std::min(maxResults, rowCount - offset) : rowCount - offset;
-		TARRAY_SET privRows;
-		std::vector<TPROPVAL_ARRAY *> rows;
-		if (offset < pubCount)
-			if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
-			    CP_UTF8, tableId, tags, offset,
-			    std::min(results, pubCount - offset), &table))
-				throw EWSError::InternalServerError(E3608);
-		if (offset + results > pubCount) {
-			uint32_t privOffset = offset > pubCount ? offset - pubCount : 0;
-			if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
-			    CP_UTF8, privTable, tags, privOffset,
-			    offset + results - pubCount - privOffset, &privRows))
-				throw EWSError::InternalServerError(E3608);
-		}
-		rows.insert(rows.end(), table.pparray, table.pparray + table.count);
-		rows.insert(rows.end(), privRows.pparray, privRows.pparray + privRows.count);
-
+		q.folder = ctx.resolveFolder(folderId);
 		mFindItemResponseMessage msg;
-		auto &items = msg.RootFolder.emplace().Items;
-		items.reserve(rowCount);
-		/* CalendarView: items keyed by start, to be ordered later */
-		std::vector<std::pair<uint64_t, sItem>> calItems;
-		for (auto row : rows) {
-			TPROPVAL_ARRAY &props = *row;
-			unclamp_binaries(ctx, dir, props);
-			shape.clean();
-			shape.properties(props);
-			const BINARY *recur = recurTag != 0 ? props.get<const BINARY>(recurTag) : nullptr;
-			const BINARY *eid = recurTag != 0 ? props.get<const BINARY>(PR_ENTRYID) : nullptr;
-			try {
-				if (recur != nullptr && recur->cb > 0 && eid != nullptr) {
-					/* Recurring master: report its occurrences, not the series */
-					sMessageEntryId meid(eid->pc, eid->cb);
-					for (auto &occ : ctx.expandOccurrences(dir, meid.folderId(),
-					     meid.messageId(), viewStart, viewEnd, shape)) {
-						auto &start = std::get<tCalendarItem>(occ).Start;
-						calItems.emplace_back(start ? start->toNT() : 0, std::move(occ));
-					}
-					continue;
-				}
-				sItem child = tItem::create(shape);
-				const auto &iid = std::visit([](auto &&i) STATIC_IN_CXX23 -> std::optional<tItemId> & { return i.ItemId; }, child);
-				if (shape.specials() && iid) {
-					sMessageEntryId meid(iid->Id.data(), iid->Id.size());
-					std::visit([&](auto& i) {ctx.loadSpecial(dir, meid.folderId(), meid.messageId(), i, shape.specials());}, child);
-				}
-				if (calView != nullptr) {
-					auto start = props.get<const uint64_t>(startTag);
-					calItems.emplace_back(start != nullptr ? *start : 0, std::move(child));
-				} else {
-					items.emplace_back(std::move(child));
-				}
-			} catch (const DispatchError &err) {
-				/*
-				 * One unreadable appointment - e.g. a
-				 * PidLidAppointmentRecur blob that cannot be parsed -
-				 * must not take down the response for the whole folder.
-				 */
-				mlog(LV_WARN, "ews: FindItem skipped an item in %s: %s",
-				     dir.c_str(), err.what());
-			} catch (const InputError &err) {
-				mlog(LV_WARN, "ews: FindItem skipped an item in %s: %s",
-				     dir.c_str(), err.what());
-			}
-		}
-		size_t total = calItems.size();
-		if (calView != nullptr) {
-			/* Occurrences are produced per series, so order by start */
-			std::stable_sort(calItems.begin(), calItems.end(),
-				[](const auto &a, const auto &b) { return a.first < b.first; });
-			if (maxResults != 0 && calItems.size() > maxResults)
-				calItems.erase(calItems.begin() + maxResults, calItems.end());
-			for (auto &ci : calItems)
-				items.emplace_back(std::move(ci.second));
-		}
-		if (paging)
-			paging->update(*msg.RootFolder, results, rowCount);
-		msg.RootFolder->IncludesLastItemInRange = calView != nullptr ?
-			items.size() >= total : results + offset >= rowCount;
-		msg.RootFolder->TotalItemsInView = calView != nullptr ?
-			total : rowCount;
+		auto &root = msg.RootFolder.emplace();
+		auto found = do_find_items(ctx, q, shape, paging, &root);
+		root.Items = std::move(found.items);
+		root.IncludesLastItemInRange = found.last;
+		root.TotalItemsInView = found.total;
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
 	} catch (const EWSError &err) {
@@ -2430,13 +2627,12 @@ void process(mGetAppMarketplaceUrlRequest &&, XMLElement *response, const EWSCon
  * @brief      Process GetAttachment
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetAttachmentRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetAttachmentResponse execute(mGetAttachmentRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:GetAttachmentResponse");
-
 	mGetAttachmentResponse data;
 	data.ResponseMessages.reserve(request.AttachmentIds.size());
 	for (const tRequestAttachmentId &raid : request.AttachmentIds) try {
@@ -2456,7 +2652,13 @@ void process(mGetAttachmentRequest &&request, XMLElement *response, const EWSCon
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetAttachmentRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetAttachmentResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -2494,13 +2696,12 @@ void process(mGetEventsRequest &&request, XMLElement *response, const EWSContext
  * Return properties of a list of folders.
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetFolderResponse execute(mGetFolderRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:GetFolderResponse");
-
 	sShape shape(request.FolderShape);
 
 	mGetFolderResponse data;
@@ -2522,7 +2723,13 @@ void process(mGetFolderRequest &&request, XMLElement *response, const EWSContext
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetFolderResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 namespace {
@@ -2841,13 +3048,12 @@ std::vector<rule_row> load_rules(const EWSContext &ctx, const std::string &dir, 
  * order. Rules that EWS cannot express come back with IsNotSupported.
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetInboxRulesRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetInboxRulesResponse execute(mGetInboxRulesRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:GetInboxRulesResponse");
-
 	mGetInboxRulesResponse data;
 	try {
 		auto [dir, user] = rules_mailbox(ctx, request.MailboxSmtpAddress);
@@ -2865,7 +3071,13 @@ void process(mGetInboxRulesRequest &&request, XMLElement *response, const EWSCon
 		data = mGetInboxRulesResponse();
 		static_cast<mResponseMessageType &>(data) = mResponseMessageType(err);
 	}
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetInboxRulesRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetInboxRulesResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 namespace {
@@ -2959,13 +3171,12 @@ void purge_templates(const EWSContext &ctx, const std::string &dir)
  * out-of-office rules keep their place in the execution order.
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mUpdateInboxRulesRequest &&request, XMLElement *response, const EWSContext &ctx)
+mUpdateInboxRulesResponse execute(mUpdateInboxRulesRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:UpdateInboxRulesResponse");
-
 	mUpdateInboxRulesResponse data;
 	std::optional<RulesEnv> env;
 	try {
@@ -3046,8 +3257,7 @@ void process(mUpdateInboxRulesRequest &&request, XMLElement *response, const EWS
 			data.error("ErrorInboxRulesValidationError",
 				"Validation error occurred during rule operation execution.");
 			data.RuleOperationErrors = std::move(errors);
-			data.serialize(response);
-			return;
+			return data;
 		}
 
 		if (remove_blob && !blobs.empty()) {
@@ -3115,7 +3325,13 @@ void process(mUpdateInboxRulesRequest &&request, XMLElement *response, const EWS
 		data = mUpdateInboxRulesResponse();
 		static_cast<mResponseMessageType &>(data) = mResponseMessageType(err);
 	}
-	data.serialize(response);
+	return data;
+}
+
+void process(mUpdateInboxRulesRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:UpdateInboxRulesResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -3157,13 +3373,12 @@ void process(mGetMailTipsRequest &&request, XMLElement *response, const EWSConte
  * @brief      Process GetServerTimeZones
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetServerTimeZonesRequest &&request, XMLElement *response, const EWSContext &)
+mGetServerTimeZonesResponse execute(mGetServerTimeZonesRequest &&request, const EWSContext &)
 {
-	response->SetName("m:GetServerTimeZonesResponse");
-
 	bool full = request.ReturnFullTimeZoneData.value_or(true);
 	std::vector<std::string_view> blobs;
 	if (request.Ids) {
@@ -3184,7 +3399,13 @@ void process(mGetServerTimeZonesRequest &&request, XMLElement *response, const E
 	msg.success();
 	mGetServerTimeZonesResponse data;
 	data.ResponseMessages.emplace_back(std::move(msg));
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetServerTimeZonesRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetServerTimeZonesResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -3294,13 +3515,12 @@ void process(mGetServiceConfigurationRequest&&, XMLElement *response, const EWSC
  * messages instead of aborting the whole SOAP request.
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetUserAvailabilityRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetUserAvailabilityResponse execute(mGetUserAvailabilityRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:GetUserAvailabilityResponse");
-
 	if (!request.FreeBusyViewOptions && !request.SuggestionsViewOptions)
 		throw EWSError::InvalidFreeBusyViewType(E3013);
 	if (!request.TimeZone) {
@@ -3317,8 +3537,7 @@ void process(mGetUserAvailabilityRequest &&request, XMLElement *response, const 
 			auto& fbr = data.FreeBusyResponseArray->emplace_back();
 			fbr.ResponseMessage.emplace(err);
 		}
-		data.serialize(response);
-		return;
+		return data;
 	}
 
 	tDuration &TimeWindow = request.FreeBusyViewOptions ?
@@ -3378,7 +3597,13 @@ void process(mGetUserAvailabilityRequest &&request, XMLElement *response, const 
 		fbr.ResponseMessage.emplace(EWSError::InternalServerError(err.what()));
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetUserAvailabilityRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetUserAvailabilityResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -3792,20 +4017,17 @@ void process(mDeleteUserConfigurationRequest &&request,
  *             (using the response message instead of SOAP faults)
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mGetUserOofSettingsRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetUserOofSettingsResponse execute(mGetUserOofSettingsRequest &&request, const EWSContext &ctx)
 {
-	//Set name of the response node
-	response->SetName("m:GetUserOofSettingsResponse");
-
 	ctx.normalize(request.Mailbox);
 	if (strcasecmp(request.Mailbox.Address.c_str(), ctx.auth_info().username)) {
 		mGetUserOofSettingsResponse data;
 		data.ResponseMessage = mResponseMessageType(EWSError::AccessDenied(E3011));
-		data.serialize(response);
-		return;
+		return data;
 	}
 
 	//Initialize response data structure
@@ -3866,7 +4088,39 @@ void process(mGetUserOofSettingsRequest &&request, XMLElement *response, const E
 
 	//Finalize response
 	data.ResponseMessage.success();
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetUserOofSettingsRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetUserOofSettingsResponse");
+	execute(std::move(request), ctx).serialize(response);
+}
+
+/**
+ * Load the organizational photo of a mailbox
+ *
+ * @ctx: Request context
+ * @dir: Store directory
+ *
+ * Returns the photo data, or nullopt if the store has none.
+ */
+std::optional<std::string> load_user_photo(const EWSContext &ctx, const std::string &dir)
+{
+	PROPERTY_NAME photo = {MNID_STRING, PSETID_Gromox, 0, deconst("photo")};
+	PROPNAME_ARRAY propNames{1, &photo};
+	PROPID_ARRAY propIds = ctx.getNamedPropIds(dir, propNames);
+	if (propIds.size() != 1)
+		throw std::runtime_error("failed to get photo property id");
+	const proptag_t tag = PROP_TAG(PT_BINARY, propIds[0]);
+	TPROPVAL_ARRAY props;
+	if (!ctx.plugin().exmdb.get_store_properties(dir.c_str(),
+	    CP_ACP, {&tag, 1}, &props))
+		throw std::runtime_error("failed to get some store property");
+	auto photodata = props.get<const BINARY>(tag);
+	if (photodata == nullptr || photodata->cb == 0)
+		return std::nullopt;
+	return std::string(*photodata);
 }
 
 /**
@@ -3881,26 +4135,17 @@ void process(mGetUserPhotoRequest &&request, XMLElement *response, EWSContext &c
 	response->SetName("m:GetUserPhotoResponse");
 
 	mGetUserPhotoResponse data;
+	std::optional<std::string> orgphoto;
 	const BINARY *photodata = nullptr;
 
 	try {
 		std::string dir = ctx.get_maildir(request.Email);
-		PROPERTY_NAME photo = {MNID_STRING, PSETID_Gromox, 0, deconst("photo")};
-		PROPNAME_ARRAY propNames{1, &photo};
-		PROPID_ARRAY propIds = ctx.getNamedPropIds(dir, propNames);
-		if (propIds.size() != 1)
-			throw std::runtime_error("failed to get photo property id");
-		const proptag_t tag = PROP_TAG(PT_BINARY, propIds[0]);
-		TPROPVAL_ARRAY props;
-		if (!ctx.plugin().exmdb.get_store_properties(dir.c_str(),
-		    CP_ACP, {&tag, 1}, &props))
-			throw std::runtime_error("failed to get some store property");
-		photodata = props.get<const BINARY>(tag);
+		orgphoto = load_user_photo(ctx, dir);
 	} catch (const std::exception &err) {
 		mlog(LV_WARN, "[ews#%d] Failed to load organizational user photo: %s", ctx.context_id(), err.what());
 	}
 
-	if (photodata == nullptr || photodata->cb == 0) {
+	if (!orgphoto) {
 		/*
 		 * Not a local mailbox user (or one without an org photo set) -
 		 * fall back to the requesting user's own saved contact for this
@@ -3914,7 +4159,9 @@ void process(mGetUserPhotoRequest &&request, XMLElement *response, EWSContext &c
 		}
 	}
 
-	if (photodata && photodata->cb)
+	if (orgphoto)
+		data.PictureData = sBase64Binary(std::move(*orgphoto));
+	else if (photodata && photodata->cb)
 		data.PictureData = photodata;
 	else
 		ctx.code(http_status::not_found);
@@ -3926,20 +4173,19 @@ void process(mGetUserPhotoRequest &&request, XMLElement *response, EWSContext &c
  * @brief      Process CopyFolder or MoveFolder
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(const mBaseMoveCopyFolder &request, XMLElement *response, const EWSContext &ctx)
+sMoveCopyFolderResponse execute(const mBaseMoveCopyFolder &request, const EWSContext &ctx)
 {
-	response->SetName(request.copy ? "m:CopyFolderResponse" : "m:MoveFolderResponse");
-
 	sFolderSpec dstFolder = ctx.resolveFolder(request.ToFolderId.FolderId);
 	std::string dir = ctx.getDir(dstFolder);
 	uint32_t accountId = ctx.getAccountId(ctx.auth_info().username, false);
 
 	bool dstAccess = ctx.permissions(dir, dstFolder.folderId);
 
-	using MCResponse = std::variant<mCopyFolderResponse, mMoveFolderResponse>;
+	using MCResponse = sMoveCopyFolderResponse;
 	auto data = request.copy ? MCResponse(std::in_place_index_t<0>{}) :
 	            MCResponse(std::in_place_index_t<1>{});
 	std::visit([&](auto& d){d.ResponseMessages.reserve(request.FolderIds.size());}, data);
@@ -3962,26 +4208,31 @@ void process(const mBaseMoveCopyFolder &request, XMLElement *response, const EWS
 		std::visit([&](auto& d){d.ResponseMessages.emplace_back(err);}, data);
 	}
 
-	std::visit([&](auto& d){d.serialize(response);}, data);
+	return data;
+}
+
+void process(const mBaseMoveCopyFolder &request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName(request.copy ? "m:CopyFolderResponse" : "m:MoveFolderResponse");
+	std::visit([&](auto &&d) { d.serialize(response); }, execute(request, ctx));
 }
 
 /**
  * @brief      Process CopyItem or MoveItem
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(const mBaseMoveCopyItem &request, XMLElement *response, const EWSContext &ctx)
+sMoveCopyItemResponse execute(const mBaseMoveCopyItem &request, const EWSContext &ctx)
 {
-	response->SetName(request.copy ? "m:CopyItemResponse" : "m:MoveItemResponse");
-
 	sFolderSpec dstFolder = ctx.resolveFolder(request.ToFolderId.FolderId);
 	std::string dir = ctx.getDir(dstFolder);
 
 	bool dstAccess = ctx.permissions(dir, dstFolder.folderId);
 
-	using MCResponse = std::variant<mCopyItemResponse, mMoveItemResponse>;
+	using MCResponse = sMoveCopyItemResponse;
 	auto data = request.copy ? MCResponse(std::in_place_index_t<0>{}) :
 	            MCResponse(std::in_place_index_t<1>{});
 	std::visit([&](auto& d){d.ResponseMessages.reserve(request.ItemIds.size());}, data);
@@ -4014,7 +4265,13 @@ void process(const mBaseMoveCopyItem &request, XMLElement *response, const EWSCo
 		std::visit([&](auto& d){d.ResponseMessages.emplace_back(err);}, data);
 	}
 
-	std::visit([&](auto& d){d.serialize(response);}, data);
+	return data;
+}
+
+void process(const mBaseMoveCopyItem &request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName(request.copy ? "m:CopyItemResponse" : "m:MoveItemResponse");
+	std::visit([&](auto &&d) { d.serialize(response); }, execute(request, ctx));
 }
 
 /**
@@ -4083,19 +4340,17 @@ void process(mMarkAsJunkRequest &&request, XMLElement *response, const EWSContex
  *             (using the response message instead of SOAP faults)
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mSetUserOofSettingsRequest &&request, XMLElement *response, const EWSContext &ctx)
+mSetUserOofSettingsResponse execute(mSetUserOofSettingsRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:SetUserOofSettingsResponse");
-
 	ctx.normalize(request.Mailbox);
 	if (strcasecmp(request.Mailbox.Address.c_str(), ctx.auth_info().username)) {
 		mSetUserOofSettingsResponse data;
 		data.ResponseMessage = mResponseMessageType(EWSError::AccessDenied(E3012));
-		data.serialize(response);
-		return;
+		return data;
 	}
 	std::string maildir = ctx.get_maildir(request.Mailbox);
 
@@ -4141,7 +4396,13 @@ void process(mSetUserOofSettingsRequest &&request, XMLElement *response, const E
 
 	mSetUserOofSettingsResponse data;
 	data.ResponseMessage.success();
-	data.serialize(response);
+	return data;
+}
+
+void process(mSetUserOofSettingsRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:SetUserOofSettingsResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -4215,11 +4476,166 @@ void process(mSyncFolderHierarchyRequest &&request, XMLElement *response, const 
 }
 
 /**
- * @brief      Process SyncFolderItems
+ * Collect the changes of a folder since a sync state
  *
- * @param      request   Request data
- * @param      response  XMLElement to store response in
- * @param      ctx       Request context
+ * @ctx:        Request context
+ * @spec:       Folder to sync
+ * @syncState:  State of the client, advanced to the page end
+ * @filter:     Builder for a filter on the items or nullptr
+ * @arg:        Argument for the builder
+ * @maxItems:   Maximum number of changes to return
+ * @shape:      Requested item shape
+ * @soap:       Extras for SyncFolderItems or nullptr
+ *
+ * Returns the changes of the page.
+ */
+static sync_page do_sync_items(const EWSContext &ctx, const sFolderSpec &spec,
+    sSyncState &syncState, res_builder filter, void *arg, uint32_t maxItems,
+    sShape &shape, sync_soap *soap)
+{
+	sFolderSpec folder = spec;
+	if (!folder.target)
+		folder.target = ctx.auth_info().username;
+	std::string dir = ctx.getDir(folder.normalize());
+
+	auto rights = itemRights(ctx, dir, folder.folderId);
+	if (!(rights & itemReadRights)) {
+		if (soap != nullptr)
+			soap->reported = true;
+		throw EWSError::AccessDenied(E3138);
+	}
+	auto& exmdb = ctx.plugin().exmdb;
+
+	shape.special &= ~sShape::AssociatedCalendarItemId;
+	ctx.restrictShape(dir, folder, rights, shape);
+	RESTRICTION *res = nullptr;
+	if (filter != nullptr) {
+		/* Named properties differ per store */
+		sGetNameId getId = [&](const PROPERTY_NAME &name) { return ctx.getNamedPropId(dir, name); };
+		res = filter(arg, getId, essdnResolver(ctx));
+		if (res != nullptr)
+			limitRestriction(shape, *res);
+	}
+
+	uint32_t fai_count, normal_count;
+	uint64_t fai_total, normal_total, last_cn, last_readcn;
+	EID_ARRAY updated_mids, chg_mids, given_mids, deleted_mids, nolonger_mids, read_mids, unread_mids;
+	bool getFai = soap != nullptr && soap->fai;
+	auto pseen_fai = getFai ? &syncState.seen_fai : nullptr;
+	if (!exmdb.get_content_sync(dir.c_str(), folder.folderId, ctx.effectiveUser(folder),
+	    &syncState.given, &syncState.seen, pseen_fai, &syncState.read,
+	    CP_ACP, res, TRUE, &fai_count, &fai_total, &normal_count,
+	    &normal_total, &updated_mids, &chg_mids, &last_cn, &given_mids,
+	    &deleted_mids, &nolonger_mids, &read_mids, &unread_mids,
+	    &last_readcn))
+		throw DispatchError(E3031);
+
+	sMailboxInfo mbinfo = ctx.getMailboxInfo(dir, folder.location == folder.PUBLIC);
+	// Generate message entry IDs on the fly as we have all necessary information
+	// Use template entry ID and fill in the message Id as needed
+	sMessageEntryId templId = ctx.plugin().mkMessageEntryId(mbinfo, folder.folderId, eid_t(1, 0));
+
+	uint32_t maxSync = ctx.plugin().max_sync_changes;
+	if (maxSync != 0 && maxItems > maxSync)
+		maxItems = maxSync;
+	bool clipped = false;
+
+	if (soap != nullptr)
+		soap->reported = true;
+	sync_page page;
+	if (deleted_mids.size() > maxItems)
+		deleted_mids.resize(maxItems);
+	maxItems -= deleted_mids.size();
+	for (auto mid : deleted_mids) {
+		page.deleted.emplace_back(templId.messageId(mid));
+		syncState.given.remove(mid);
+	}
+	clipped = clipped || nolonger_mids.size() > maxItems;
+	if (nolonger_mids.size() > maxItems)
+		nolonger_mids.resize(maxItems);
+	maxItems -= nolonger_mids.size();
+	for (auto mid : nolonger_mids) {
+		page.deleted.emplace_back(templId.messageId(mid));
+		syncState.given.remove(mid);
+	}
+	clipped = clipped || chg_mids.size() > maxItems;
+	if (chg_mids.size() > maxItems)
+		chg_mids.resize(maxItems);
+	maxItems -= chg_mids.size();
+	for (auto mid : chg_mids) {
+		auto changeNum = ctx.getItemProp<const uint64_t>(dir, mid, PidTagChangeNumber);
+		if (!changeNum)
+			continue;
+		try {
+			page.changed.emplace_back(ctx.loadItem(dir, folder.folderId, mid, shape));
+			if (soap != nullptr)
+				soap->updated.push_back(ct_contains(updated_mids, mid));
+		} catch (const std::exception &e) {
+			mlog(LV_WARN, "[ews] skipping mid %llxh in sync: %s",
+				static_cast<unsigned long long>(mid), e.what());
+		}
+		if (!syncState.given.append(mid) || !syncState.seen.append(*changeNum))
+			throw DispatchError(E3065);
+	}
+	uint32_t readSynced = syncState.readOffset;
+	uint32_t skip = std::min(static_cast<size_t>(syncState.readOffset), std::min(read_mids.size(), static_cast<size_t>(UINT32_MAX)));
+	read_mids.resize(std::min(read_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
+	maxItems -= read_mids.size() - skip;
+	clipped = clipped || read_mids.size() - skip > maxItems;
+	for (auto mid : read_mids)
+		page.read.emplace_back(templId.messageId(mid), true);
+	readSynced += read_mids.size() - skip;
+	skip = std::min(unread_mids.size(), syncState.readOffset - read_mids.size() + skip);
+	unread_mids.resize(std::min(unread_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
+	clipped = clipped || unread_mids.size() - skip > maxItems;
+	for (auto mid : unread_mids)
+		page.read.emplace_back(templId.messageId(mid), false);
+	if (!clipped) {
+		syncState.seen.clear();
+		syncState.seen_fai.clear();
+		syncState.read.clear();
+		if (last_cn) {
+			auto gc = eid_t(last_cn).gcv();
+			if (!syncState.seen.append_range(1, 1, gc) ||
+			    (getFai && !syncState.seen_fai.append_range(1, 1, gc)))
+				throw DispatchError(E3066);
+		}
+		if (last_readcn && !syncState.read.append_range(1, 1, eid_t(last_readcn).gcv()))
+			throw DispatchError(E3448);
+		syncState.readOffset = 0;
+	} else {
+		syncState.readOffset = readSynced + unread_mids.size() - skip;
+	}
+	page.last = !clipped;
+	return page;
+}
+
+/**
+ * Collect the changes of a folder since a sync state
+ *
+ * @ctx:     Request context
+ * @folder:  Folder to sync
+ * @state:   State of the client, advanced to the page end
+ * @filter:  Builder for a filter on the items or nullptr
+ * @arg:     Argument for the builder
+ * @max:     Maximum number of changes to return
+ * @shape:   Requested item shape
+ *
+ * Returns changes of the page.
+ */
+sync_page sync_items(const EWSContext &ctx, const sFolderSpec &folder,
+    sSyncState &state, res_builder filter, void *arg, uint32_t max,
+    sShape &shape)
+{
+	return do_sync_items(ctx, folder, state, filter, arg, max, shape, nullptr);
+}
+
+/**
+ * Process SyncFolderItems
+ *
+ * @request:   Request data
+ * @response:  XMLElement to store response in
+ * @ctx:       Request context
  */
 void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSContext &ctx)
 {
@@ -4232,119 +4648,32 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
 		syncState.init(*request.SyncState);
 	syncState.convert();
 
-	if (!folder.target)
-		folder.target = ctx.auth_info().username;
-	std::string dir = ctx.getDir(folder.normalize());
-
 	mSyncFolderItemsResponse data;
-	auto rights = itemRights(ctx, dir, folder.folderId);
-	if (!(rights & itemReadRights)) {
-		data.ResponseMessages.emplace_back(EWSError::AccessDenied(E3138));
-		data.serialize(response);
-		return;
-	}
-	auto& exmdb = ctx.plugin().exmdb;
-
-	uint32_t fai_count, normal_count;
-	uint64_t fai_total, normal_total, last_cn, last_readcn;
-	EID_ARRAY updated_mids, chg_mids, given_mids, deleted_mids, nolonger_mids, read_mids, unread_mids;
-	bool getFai = request.SyncScope && *request.SyncScope == Enum::NormalAndAssociatedItems;
-	auto pseen_fai = getFai ? &syncState.seen_fai : nullptr;
-	if (!exmdb.get_content_sync(dir.c_str(), folder.folderId, ctx.effectiveUser(folder),
-	    &syncState.given, &syncState.seen, pseen_fai, &syncState.read,
-	    CP_ACP, nullptr, TRUE, &fai_count, &fai_total, &normal_count,
-	    &normal_total, &updated_mids, &chg_mids, &last_cn, &given_mids,
-	    &deleted_mids, &nolonger_mids, &read_mids, &unread_mids,
-	    &last_readcn))
-		throw DispatchError(E3031);
-
 	sShape shape(request.ItemShape);
-	shape.special &= ~sShape::AssociatedCalendarItemId;
-	ctx.restrictShape(dir, folder, rights, shape);
-	sMailboxInfo mbinfo = ctx.getMailboxInfo(dir, folder.location == folder.PUBLIC);
-	// Generate message entry IDs on the fly as we have all necessary information
-	// Use template entry ID and fill in the message Id as needed
-	sMessageEntryId templId = ctx.plugin().mkMessageEntryId(mbinfo, folder.folderId, eid_t(1, 0));
-
-	uint32_t maxItems = request.MaxChangesReturned;
-	uint32_t maxSync = ctx.plugin().max_sync_changes;
-	if (maxSync != 0 && maxItems > maxSync)
-		maxItems = maxSync;
-	bool clipped = false;
-
+	sync_soap soap;
+	soap.fai = request.SyncScope && *request.SyncScope == Enum::NormalAndAssociatedItems;
 	try {
+		auto page = do_sync_items(ctx, folder, syncState, nullptr, nullptr,
+		            request.MaxChangesReturned, shape, &soap);
 		mSyncFolderItemsResponseMessage msg;
-		msg.Changes.reserve(std::min(chg_mids.size() + deleted_mids.size() +
-			read_mids.size() + unread_mids.size(), static_cast<size_t>(maxItems)));
-		if (deleted_mids.size() > maxItems)
-			deleted_mids.resize(maxItems);
-		maxItems -= deleted_mids.size();
-		for (auto mid : deleted_mids) {
-			msg.Changes.emplace_back(tSyncFolderItemsDelete(templId.messageId(mid).serialize()));
-			syncState.given.remove(mid);
-		}
-		clipped = clipped || nolonger_mids.size() > maxItems;
-		if (nolonger_mids.size() > maxItems)
-			nolonger_mids.resize(maxItems);
-		maxItems -= nolonger_mids.size();
-		for (auto mid : nolonger_mids) {
-			msg.Changes.emplace_back(tSyncFolderItemsDelete(templId.messageId(mid).serialize()));
-			syncState.given.remove(mid);
-		}
-		clipped = clipped || chg_mids.size() > maxItems;
-		if (chg_mids.size() > maxItems)
-			chg_mids.resize(maxItems);
-		maxItems -= chg_mids.size();
-		for (auto mid : chg_mids) {
-			auto changeNum = ctx.getItemProp<const uint64_t>(dir, mid, PidTagChangeNumber);
-			if (!changeNum)
-				continue;
-			try {
-				if (ct_contains(updated_mids, mid))
-					msg.Changes.emplace_back(tSyncFolderItemsUpdate{{{}, ctx.loadItem(dir, folder.folderId, mid, shape)}});
-				else
-					msg.Changes.emplace_back(tSyncFolderItemsCreate{{{}, ctx.loadItem(dir, folder.folderId, mid, shape)}});
-			} catch (const std::exception &e) {
-				mlog(LV_WARN, "[ews] skipping mid %llxh in sync: %s",
-					static_cast<unsigned long long>(mid), e.what());
-			}
-			if (!syncState.given.append(mid) || !syncState.seen.append(*changeNum))
-				throw DispatchError(E3065);
-		}
-		uint32_t readSynced = syncState.readOffset;
-		uint32_t skip = std::min(static_cast<size_t>(syncState.readOffset), std::min(read_mids.size(), static_cast<size_t>(UINT32_MAX)));
-		read_mids.resize(std::min(read_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
-		maxItems -= read_mids.size() - skip;
-		clipped = clipped || read_mids.size() - skip > maxItems;
-		for (auto mid : read_mids)
-			msg.Changes.emplace_back(tSyncFolderItemsReadFlag{{}, tItemId(templId.messageId(mid).serialize()), true});
-		readSynced += read_mids.size() - skip;
-		skip = std::min(unread_mids.size(), syncState.readOffset - read_mids.size() + skip);
-		unread_mids.resize(std::min(unread_mids.size() - skip, static_cast<size_t>(maxItems)) + skip);
-		clipped = clipped || unread_mids.size() - skip > maxItems;
-		for (auto mid : unread_mids)
-			msg.Changes.emplace_back(tSyncFolderItemsReadFlag{{}, tItemId(templId.messageId(mid).serialize()), false});
-		if (!clipped) {
-			syncState.seen.clear();
-			syncState.seen_fai.clear();
-			syncState.read.clear();
-			if (last_cn) {
-				auto gc = eid_t(last_cn).gcv();
-				if (!syncState.seen.append_range(1, 1, gc) ||
-				    (getFai && !syncState.seen_fai.append_range(1, 1, gc)))
-					throw DispatchError(E3066);
-			}
-			if (last_readcn && !syncState.read.append_range(1, 1, eid_t(last_readcn).gcv()))
-				throw DispatchError(E3448);
-			syncState.readOffset = 0;
-		} else {
-			syncState.readOffset = readSynced + unread_mids.size() - skip;
-		}
+		msg.Changes.reserve(page.deleted.size() + page.changed.size() + page.read.size());
+		for (const auto &eid : page.deleted)
+			msg.Changes.emplace_back(tSyncFolderItemsDelete(eid.serialize()));
+		for (size_t i = 0; i < page.changed.size(); ++i)
+			if (soap.updated[i])
+				msg.Changes.emplace_back(tSyncFolderItemsUpdate{{{}, std::move(page.changed[i])}});
+			else
+				msg.Changes.emplace_back(tSyncFolderItemsCreate{{{}, std::move(page.changed[i])}});
+		for (const auto &[eid, read] : page.read)
+			msg.Changes.emplace_back(tSyncFolderItemsReadFlag{{}, tItemId(eid.serialize()), read});
 		msg.SyncState = syncState.serialize();
-		msg.IncludesLastItemInRange = !clipped;
+		msg.IncludesLastItemInRange = page.last;
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
 	} catch (const EWSError &err) {
+		/* Other errors of the preparation make a SOAP fault */
+		if (!soap.reported)
+			throw;
 		data.ResponseMessages.emplace_back(err);
 	}
 	data.serialize(response);
@@ -4354,15 +4683,14 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
  * @brief      Process GetItem
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  *
  * @todo optimize shape generation
  */
-void process(mGetItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+mGetItemResponse execute(mGetItemRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:GetItemResponse");
-
 	mGetItemResponse data;
 	data.ResponseMessages.reserve(request.ItemIds.size());
 	sShape shape(request.ItemShape);
@@ -4436,7 +4764,13 @@ void process(mGetItemRequest &&request, XMLElement *response, const EWSContext &
 		data.ResponseMessages.emplace_back(EWSError::ItemCorrupt(E3303));
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mGetItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:GetItemResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
@@ -4626,28 +4960,25 @@ void process(mExpandDLRequest &&request, XMLElement *response, const EWSContext 
  * @brief      Process SendItem
  *
  * @param      request   Request data
- * @param      response  XMLElement to store response in
  * @param      ctx       Request context
+ *
+ * @return     Response data
  */
-void process(mSendItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+mSendItemResponse execute(mSendItemRequest &&request, const EWSContext &ctx)
 {
-	response->SetName("m:SendItemResponse");
-
 	mSendItemResponse data;
 
 	// Specified as explicit error in the documentation
 	if (!request.SaveItemToFolder && request.SavedItemFolderId) {
 		data.ResponseMessages.emplace_back(EWSError::InvalidSendItemSaveSettings(E3140));
-		data.serialize(response);
-		return;
+		return data;
 	}
 	sFolderSpec saveFolder = request.SavedItemFolderId ?
 		ctx.resolveFolder(request.SavedItemFolderId->FolderId) :
 		sFolderSpec(tDistinguishedFolderId(Enum::sentitems));
 	if (request.SavedItemFolderId && !(ctx.permissions(ctx.getDir(saveFolder), saveFolder.folderId) & frightsCreate)) {
 		data.ResponseMessages.emplace_back(EWSError::AccessDenied(E3141));
-		data.serialize(response);
-		return;
+		return data;
 	}
 
 	data.ResponseMessages.reserve(request.ItemIds.size());
@@ -4721,68 +5052,97 @@ void process(mSendItemRequest &&request, XMLElement *response, const EWSContext 
 		data.ResponseMessages.emplace_back(err);
 	}
 
-	data.serialize(response);
+	return data;
+}
+
+void process(mSendItemRequest &&request, XMLElement *response, const EWSContext &ctx)
+{
+	response->SetName("m:SendItemResponse");
+	execute(std::move(request), ctx).serialize(response);
 }
 
 /**
- * @brief      Process UpdateFolder
+ * @brief      Update one folder
  *
- * @param      request   Request data
- * @param      response  XMLElement to store response in
- * @param      ctx       Request context
+ * @param      ctx      Request context
+ * @param      folder   Folder to update
+ * @param      patch    Source of the changes
+ *
+ * @return     Folder with id only
  */
+sFolder update_folder(const EWSContext &ctx, const sFolderSpec &folder,
+    const folder_patch &patch)
+{
+	auto actor = ctx.actor();
+	std::string dir = ctx.getDir(folder);
+	if (!(ctx.permissions(dir, folder.folderId) & frightsEditAny))
+		throw EWSError::AccessDenied(E3174);
+	sShape shape;
+	patch.declare(patch.arg, shape);
+	ctx.getNamedTags(dir, shape, true);
+	patch.apply(patch.arg, shape);
+	const auto &upd = shape.upd();
+	bool permission_change = upd.permissionSet || upd.calendarPermissionSet;
+	TPROPVAL_ARRAY props = shape.write();
+	PROPTAG_ARRAY tagsRm = shape.remove();
+	PROBLEM_ARRAY problems;
+	if (!ctx.plugin().exmdb.set_folder_properties(dir.c_str(), CP_ACP,
+	    folder.folderId, &props, &problems))
+		throw EWSError::FolderSave(E3175);
+	if (!ctx.plugin().exmdb.remove_folder_properties(dir.c_str(),
+	    folder.folderId, tagsRm))
+		throw EWSError::FolderSave(E3176);
+	if (upd.permissionSet) {
+		upd.permissionSet.raise();
+		ctx.writePermissions(dir, folder.folderId, upd.permissionSet.value->write());
+	} else if (upd.calendarPermissionSet) {
+		upd.calendarPermissionSet.raise();
+		ctx.writePermissions(dir, folder.folderId, upd.calendarPermissionSet.value->write());
+	}
+	ctx.updated(dir, folder);
+	sShape idOnly((tFolderResponseShape()));
+	idOnly.add(PR_DISPLAY_NAME);
+	sFolder result = ctx.loadFolder(dir, folder.folderId, idOnly);
+
+	if (permission_change) {
+		auto folder_name =
+			idOnly.get<const char>(PR_DISPLAY_NAME, sShape::FL_ANY);
+
+		std::string mailbox = "public folders";
+		if (folder.location == sFolderSpec::PRIVATE)
+			mailbox = "mailbox " + *folder.target;
+
+		mlog(LV_INFO, "ews-audit: %s changed permissions on folder \"%s\" in %s",
+			znul(actor), txt2cstr(folder_name).c_str(),
+			mailbox.c_str());
+	}
+	return result;
+}
+
+static void updfolder_declare(void *arg, sShape &shape)
+{
+	shape.add(*static_cast<const tFolderChange *>(arg));
+}
+
+static void updfolder_apply(void *arg, sShape &shape)
+{
+	for (const auto &update : static_cast<const tFolderChange *>(arg)->Updates)
+		if (std::holds_alternative<tSetFolderField>(update))
+			std::get<tSetFolderField>(update).put(shape);
+}
+
 void process(mUpdateFolderRequest &&request, XMLElement *response, const EWSContext &ctx)
 {
 	response->SetName("m:UpdateFolderResponse");
 
 	mUpdateFolderResponse data;
 	data.ResponseMessages.reserve(request.FolderChanges.size());
-	sShape idOnly((tFolderResponseShape()));
-	idOnly.add(PR_DISPLAY_NAME);
-
-	auto actor = ctx.actor();
 
 	for (const auto &change : request.FolderChanges) try {
 		sFolderSpec folder = ctx.resolveFolder(change.folderId);
-		std::string dir = ctx.getDir(folder);
-		if (!(ctx.permissions(dir, folder.folderId) & frightsEditAny))
-			throw EWSError::AccessDenied(E3174);
-		sShape shape(change);
-		ctx.getNamedTags(dir, shape, true);
-		for (const auto &update : change.Updates)
-			if (std::holds_alternative<tSetFolderField>(update))
-				std::get<tSetFolderField>(update).put(shape);
-		bool permission_change = shape.permissionSet != nullptr || shape.calendarPermissionSet != nullptr;
-		TPROPVAL_ARRAY props = shape.write();
-		PROPTAG_ARRAY tagsRm = shape.remove();
-		PROBLEM_ARRAY problems;
-		if (!ctx.plugin().exmdb.set_folder_properties(dir.c_str(), CP_ACP,
-		    folder.folderId, &props, &problems))
-			throw EWSError::FolderSave(E3175);
-		if (!ctx.plugin().exmdb.remove_folder_properties(dir.c_str(),
-		    folder.folderId, tagsRm))
-			throw EWSError::FolderSave(E3176);
-		if (shape.permissionSet)
-			ctx.writePermissions(dir, folder.folderId, tPermissionSet(shape.permissionSet).write());
-		else if (shape.calendarPermissionSet)
-			ctx.writePermissions(dir, folder.folderId, tCalendarPermissionSet(shape.calendarPermissionSet).write());
-		ctx.updated(dir, folder);
+		folder_patch patch{updfolder_declare, updfolder_apply, deconst(&change)};
 		mUpdateFolderResponseMessage msg;
-		msg.Folders.emplace_back(ctx.loadFolder(dir, folder.folderId, idOnly));
-
-		if (permission_change) {
-			auto folder_name =
-				idOnly.get<const char>(PR_DISPLAY_NAME, sShape::FL_ANY);
-
-			std::string mailbox = "public folders";
-			if (folder.location == sFolderSpec::PRIVATE)
-				mailbox = "mailbox " + *folder.target;
-
-			mlog(LV_INFO, "ews-audit: %s changed permissions on folder \"%s\" in %s",
-				znul(actor), txt2cstr(folder_name).c_str(),
-				mailbox.c_str());
-		}
-
+		msg.Folders.emplace_back(update_folder(ctx, folder, patch));
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
 	} catch (const EWSError &err) {
@@ -4908,7 +5268,9 @@ static void upd_flag(const EWSContext &ctx, const std::string &dir,
 	auto subject = props.get<const char>(PR_SUBJECT);
 	if (auto w = shape.writes(PR_SUBJECT))
 		subject = static_cast<const char *>(w->pvalue);
-	EWSContext::writeFlag(tFlagType(shape.flag), shape, subject,
+	const auto &flag = shape.upd().flag;
+	flag.raise();
+	EWSContext::writeFlag(*flag.value, shape, subject,
 		flags != nullptr && *flags & MSGFLAG_UNSENT,
 		reqTag != 0 && props.has(reqTag));
 }
@@ -4922,22 +5284,24 @@ static void upd_flag(const EWSContext &ctx, const std::string &dir,
 static void delete_attendees(const sItemChangeDescription &update,
     sShape &shape)
 {
-	static const XMLElement *const empty = [] {
-		static XMLDocument doc;
-		return doc.NewElement("Attendees");
-	}();
 	auto del = std::get_if<tDeleteItemField>(&update);
 	if (del == nullptr)
 		return;
 	auto uri = std::get_if<tFieldURI>(&del->fieldURI.asVariant());
 	if (uri == nullptr)
 		return;
+	int kind;
 	if (uri->FieldURI == "calendar:RequiredAttendees")
-		shape.requiredAttendees = empty;
+		kind = 0;
 	else if (uri->FieldURI == "calendar:OptionalAttendees")
-		shape.optionalAttendees = empty;
+		kind = 1;
 	else if (uri->FieldURI == "calendar:Resources")
-		shape.resourceAttendees = empty;
+		kind = 2;
+	else
+		return;
+	auto &list = shape.upd().attendees[kind];
+	list.value.emplace();
+	list.bad = nullptr;
 }
 
 /**
@@ -5152,18 +5516,18 @@ static void upd_check_resolved(const EWSContext &ctx, const std::string &dir,
 	    CP_ACP, mid, PR_MESSAGE_CLASS, &cls) || cls == nullptr ||
 	    class_match_prefix(static_cast<const char *>(cls), "IPM.Note") != 0)
 		return;
-	const tinyxml2::XMLElement *given[] = {
-		shape.toRecipients, shape.ccRecipients, shape.bccRecipients,
-	};
-	for (auto xml : given) {
-		if (xml == nullptr)
+	static const sShapeUpdate noUpdate;
+	auto upd = shape.updates();
+	/* To, Cc and Bcc recipients */
+	auto &given = (upd != nullptr ? *upd : noUpdate).recipients;
+	for (const auto &list : given) {
+		if (!list)
 			continue;
-		for (auto e = xml->FirstChildElement("Mailbox"); e != nullptr;
-		     e = e->NextSiblingElement("Mailbox")) {
-			tEmailAddressType addr(e);
+		for (const auto &addr : *list.value)
 			if (!addr.empty() && !addr.addressable())
 				throw EWSError::InvalidRecipients(E3618(*addr.Name));
-		}
+		/* A malformed entry ends the list */
+		list.raise();
 	}
 	TARRAY_SET rows{};
 	if (!ctx.plugin().exmdb.get_message_rcpts(dir.c_str(), mid, &rows))
@@ -5173,7 +5537,7 @@ static void upd_check_resolved(const EWSContext &ctx, const std::string &dir,
 		auto flags = row.get<const uint32_t>(PR_RECIPIENT_FLAGS);
 		/* Same rows as EWSContext::send() checks */
 		if ((type != nullptr && *type >= MAPI_TO && *type <= MAPI_BCC &&
-		    given[*type - MAPI_TO] != nullptr) ||
+		    given[*type - MAPI_TO]) ||
 		    (flags != nullptr && (*flags & recipOrganizer ||
 		    !(*flags & recipSendable))) || ctx.addressable(row))
 			continue;
@@ -5476,13 +5840,16 @@ void process(mUpdateItemRequest &&request, XMLElement *response, const EWSContex
 		    (*request.MessageDisposition == Enum::SendOnly ||
 		    *request.MessageDisposition == Enum::SendAndSaveCopy))
 			upd_check_resolved(ctx, dir, mid.messageId(), shape);
-		if (shape.recurrence && change.ItemId.isOccurrence())
+		const auto &upd = shape.upd();
+		if (upd.recurrence && change.ItemId.isOccurrence())
 			throw EWSError::InvalidPropertySet(E3484);
-		if (shape.recurrence)
-			ctx.applyRecurrence(dir, mid.messageId(), shape.recurrence, shape);
-		else if (!change.ItemId.isOccurrence())
+		if (upd.recurrence) {
+			upd.recurrence.raise();
+			ctx.applyRecurrence(dir, mid.messageId(), *upd.recurrence.value, shape);
+		} else if (!change.ItemId.isOccurrence()) {
 			ctx.moveRecurrence(dir, mid.messageId(), shape);
-		if (shape.flag != nullptr)
+		}
+		if (upd.flag)
 			upd_flag(ctx, dir, mid.messageId(), shape);
 		const char* username = ctx.effectiveUser(parentFolder);
 		mUpdateItemResponseMessage msg;
@@ -5564,8 +5931,8 @@ void process(mUpdateItemRequest &&request, XMLElement *response, const EWSContex
 				throw EWSError::ItemSave(E3418);
 			msg.ConflictResults.Count = problems.size();
 			ctx.plugin().unloadMessageInstance(dir, mid.messageId());
-			if (shape.requiredAttendees || shape.optionalAttendees ||
-			    shape.resourceAttendees) {
+			if (upd.attendees[0] || upd.attendees[1] ||
+			    upd.attendees[2]) {
 				oldRcpts.emplace();
 				if (!ctx.plugin().exmdb.get_message_rcpts(
 				    dir.c_str(), mid.messageId(), &*oldRcpts))
@@ -5583,8 +5950,8 @@ void process(mUpdateItemRequest &&request, XMLElement *response, const EWSContex
 				    mid.messageId(), shape, *oldRcpts,
 				    !(ch & (BIT_CH_START | BIT_CH_END | BIT_CH_RECUR)));
 			}
-			if (shape.toRecipients || shape.ccRecipients ||
-			    shape.bccRecipients)
+			if (upd.recipients[0] || upd.recipients[1] ||
+			    upd.recipients[2])
 				ctx.updateMessageRecipients(dir, parentFolder,
 				    mid.messageId(), shape);
 		}

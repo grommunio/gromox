@@ -5,7 +5,9 @@
 #include <atomic>
 #include <chrono>
 #include <climits>
+#include <exception>
 #include <list>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -83,6 +85,7 @@ struct aMovedEvent;
 struct aNewMailEvent;
 struct aStatusEvent;
 class sShape;
+struct sShapeUpdate;
 struct sRecurrenceFrame;
 struct tAppendToItemField;
 struct tCalendarFolderType;
@@ -429,7 +432,7 @@ class sShape {
 	static constexpr uint64_t Recipients = ToRecipients | CcRecipients | BccRecipients | ReplyToRecipients;
 	static constexpr uint64_t Attendees = RequiredAttendees | OptionalAttendees | Resources;
 
-	sShape() = default;
+	sShape();
 	explicit sShape(const TPROPVAL_ARRAY&);
 	explicit sShape(const tFolderChange&);
 	explicit sShape(const tFolderResponseShape&);
@@ -441,6 +444,7 @@ class sShape {
 
 	sShape& operator=(const sShape&) = delete;
 	sShape& operator=(sShape&&) = delete;
+	~sShape();
 
 	void clean(bool = false);
 	bool namedProperties(std::span<const gromox::propid_t>);
@@ -452,6 +456,7 @@ class sShape {
 
 	sShape &add(proptag_t, uint8_t = 0);
 	sShape &add(const PROPERTY_NAME &, proptype_t, uint8_t = 0);
+	void add(const tFolderChange &);
 
 	void write(const TAGGED_PROPVAL&);
 	void write(const PROPERTY_NAME&, const TAGGED_PROPVAL&);
@@ -481,6 +486,8 @@ class sShape {
 	Query queryable(proptag_t) const;
 	void applySeriesAccess();
 	uint64_t specials() const;
+	sShapeUpdate &upd();
+	const sShapeUpdate *updates() const;
 
 	static const PROPNAME_ARRAY fbNames; ///< Names to resolve for restrict()
 
@@ -488,16 +495,6 @@ class sShape {
 	uint64_t special = 0; ///< Fields that are not directly accessible by properties
 	std::string store; ///< For which store the named properties are valid
 	std::optional<std::string> mimeContent; ///< MimeContent to write
-	const tinyxml2::XMLElement *permissionSet = nullptr; ///< PermissionSet for update
-	const tinyxml2::XMLElement *calendarPermissionSet = nullptr; ///< CalendarPermissionSet for update
-	const tinyxml2::XMLElement *recurrence = nullptr; ///< Recurrence for update
-	const tinyxml2::XMLElement *flag = nullptr; ///< Flag for update
-	const tinyxml2::XMLElement *requiredAttendees = nullptr; ///< RequiredAttendees for update
-	const tinyxml2::XMLElement *optionalAttendees = nullptr; ///< OptionalAttendees for update
-	const tinyxml2::XMLElement *resourceAttendees = nullptr; ///< Resources for update
-	const tinyxml2::XMLElement *toRecipients = nullptr; ///< ToRecipients for update
-	const tinyxml2::XMLElement *ccRecipients = nullptr; ///< CcRecipients for update
-	const tinyxml2::XMLElement *bccRecipients = nullptr; ///< BccRecipients for update
 	const char *x500Org = nullptr; ///< Organization for resolving EX addresses
 	std::vector<proptag_t> offsetProps; ///< Datetime related MAPI props which require timezone offset calculation
 	uint8_t tzWrite = 0; ///< Which calendar zone element this update named
@@ -505,6 +502,9 @@ class sShape {
 	std::string tzEndName; ///< Zone named for the end, if any
 	static constexpr uint8_t TZ_START = 1 << 0;
 	static constexpr uint8_t TZ_END = 1 << 1;
+
+	private:
+	std::unique_ptr<sShapeUpdate> m_upd; ///< Typed parts of an update
 };
 
 /**
@@ -1361,6 +1361,7 @@ struct tDelegateUser {
  * Types.xsd:6773
  */
 struct tBasePermission : public NS_EWS_Types {
+	tBasePermission() = default;
 	explicit tBasePermission(const TPROPVAL_ARRAY&);
 	explicit tBasePermission(const tinyxml2::XMLElement *);
 
@@ -1387,6 +1388,7 @@ struct tBasePermission : public NS_EWS_Types {
 struct tCalendarPermission: public tBasePermission {
 	static constexpr char NAME[] = "CalendarPermission";
 
+	tCalendarPermission() = default;
 	explicit tCalendarPermission(const TPROPVAL_ARRAY&);
 	explicit tCalendarPermission(const tinyxml2::XMLElement *);
 
@@ -1403,6 +1405,7 @@ struct tCalendarPermission: public tBasePermission {
 struct tPermission: public tBasePermission {
 	static constexpr char NAME[] = "Permission";
 
+	tPermission() = default;
 	explicit tPermission(const TPROPVAL_ARRAY&);
 	explicit tPermission(const tinyxml2::XMLElement *);
 
@@ -1417,6 +1420,7 @@ struct tPermission: public tBasePermission {
  * Types.xsd:6864
  */
 struct tCalendarPermissionSet : public NS_EWS_Types {
+	tCalendarPermissionSet() = default;
 	explicit tCalendarPermissionSet(const tinyxml2::XMLElement *);
 	explicit tCalendarPermissionSet(const TARRAY_SET&);
 
@@ -1431,6 +1435,7 @@ struct tCalendarPermissionSet : public NS_EWS_Types {
  * Types.xsd:6854
  */
 struct tPermissionSet : public NS_EWS_Types {
+	tPermissionSet() = default;
 	explicit tPermissionSet(const tinyxml2::XMLElement *);
 	explicit tPermissionSet(const TARRAY_SET&);
 
@@ -1975,6 +1980,36 @@ struct tRecurrenceType {
 };
 
 /**
+ * One part of an update that is no single property. The front end fills
+ * it before the core reads it. A front end whose input is validated
+ * where it is used does not throw while it fills: it keeps the input
+ * error in `bad`, and the core raises it at the place of use.
+ *
+ * @value: Engaged if the update names this part
+ * @bad:   Input error found while value was being filled
+ */
+template<typename T> struct sUpdatePart {
+	std::optional<T> value;
+	std::exception_ptr bad;
+
+	explicit operator bool() const { return value.has_value(); }
+	void raise() const { if (bad) std::rethrow_exception(bad); }
+};
+
+/**
+ * Parts of an update that are no single property
+ */
+struct sShapeUpdate {
+	sUpdatePart<tRecurrenceType> recurrence;
+	sUpdatePart<tFlagType> flag;
+	/* 0 required/To, 1 optional/Cc, 2 resource/Bcc. Set and empty clears. */
+	sUpdatePart<std::vector<tAttendee>> attendees[3];
+	sUpdatePart<std::vector<tEmailAddressType>> recipients[3];
+	sUpdatePart<tPermissionSet> permissionSet;
+	sUpdatePart<tCalendarPermissionSet> calendarPermissionSet;
+};
+
+/**
  * @brief      Time zone that a request expresses recurrence patterns in
  *
  * Recurrence patterns and ranges carry no time zone of their own. In a
@@ -2392,10 +2427,11 @@ struct tCalendarView final : public tBasePagingType {
 
 	RESTRICTION* restriction(const sGetNameId&) const override;
 
-	static RESTRICTION* datefilter(const sTimePoint&, enum relop, const sGetNameId&);
+	static RESTRICTION *datefilter(const sTimePoint &, enum relop, const sGetNameId &);
+	static RESTRICTION *window(const sTimePoint *, const sTimePoint *, const sGetNameId &);
 
 	private:
-	RESTRICTION* recurfilter(const sGetNameId&) const;
+	static RESTRICTION *recurfilter(const sTimePoint *, const sTimePoint *, const sGetNameId &);
 };
 
 /**
@@ -5063,6 +5099,7 @@ struct mUpdateDelegateRequest {
  * Messages.xsg:2935
  */
 struct mGetInboxRulesRequest {
+	mGetInboxRulesRequest() = default;
 	explicit mGetInboxRulesRequest(const tinyxml2::XMLElement *);
 
 	std::optional<std::string> MailboxSmtpAddress;
@@ -5090,6 +5127,7 @@ struct mGetInboxRulesResponse : public mResponseMessageType {
  * MS-OXWSRULES v9.0 §3.1.4.2.3.1
  */
 struct mUpdateInboxRulesRequest {
+	mUpdateInboxRulesRequest() = default;
 	explicit mUpdateInboxRulesRequest(const tinyxml2::XMLElement *);
 
 	std::optional<std::string> MailboxSmtpAddress;

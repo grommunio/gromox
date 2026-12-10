@@ -11,7 +11,7 @@
 #include <gromox/mapidefs.h>
 #include <gromox/mapitags.hpp>
 #include <gromox/rop_util.hpp>
-#include "../exch/ews/rules.hpp"
+#include "../exch/ews/rules_xml.hpp"
 
 using namespace gromox;
 using namespace gromox::EWS::Rules;
