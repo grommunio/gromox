@@ -1493,7 +1493,7 @@ struct GX_EXPORT tCalendarFolderType : public tBaseFolderType {
  */
 struct GX_EXPORT tChangeDescription {
 	struct GX_EXPORT Field {
-		using FieldConv = std::function<void(const tinyxml2::XMLElement *, sShape &)>;
+		using FieldConv = void (*)(const tinyxml2::XMLElement *, sShape &);
 
 		FieldConv conv;
 		const char* type = nullptr;
