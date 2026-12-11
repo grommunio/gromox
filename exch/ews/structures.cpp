@@ -1042,6 +1042,19 @@ void sCalendarMeetingRequestCommon::update(const sShape &shape)
 	}
 	if ((u32 = shape.get<uint32_t>(NtResponseStatus)))
 		MyResponseType.emplace(respstatus_to_resptype(*u32));
+	/* Exchange stores these on every item, some clients need them */
+	if (!IsCancelled && shape.requested(shape.tag(NtAppointmentStateFlags)))
+		IsCancelled = false;
+	if (!LegacyFreeBusyStatus && shape.requested(shape.tag(NtBusyStatus)))
+		LegacyFreeBusyStatus = Enum::Tentative;
+	if (!MyResponseType && shape.requested(shape.tag(NtResponseStatus))) {
+		/* Not received means organized by the owner */
+		auto st = shape.get<uint32_t>(NtAppointmentStateFlags,
+		          sShape::FL_ANY);
+		bool rcvd = st != nullptr && *st & asfReceived;
+		MyResponseType = respstatus_to_resptype(rcvd ?
+		                 respNotResponded : respOrganized);
+	}
 
 	const uint64_t* u64;
 	if ((u64 = shape.get<uint64_t>(NtAppointmentReplyTime)))
@@ -1053,6 +1066,10 @@ void sCalendarMeetingRequestCommon::update(const sShape &shape)
 	if ((u64 = shape.get<uint64_t>(NtCommonStart)) ||
 	    (u64 = shape.get<uint64_t>(NtAppointmentStartWhole)))
 		Start.emplace(rop_util_nttime_to_unix2(*u64));
+	if (!Duration && Start && End &&
+	    shape.requested(shape.tag(NtAppointmentDuration)))
+		Duration.emplace(fmt::format("PT{}M",
+			(End->time - Start->time) / std::chrono::minutes(1)));
 
 	auto tzstart = binary_to_tzdef(shape.get<BINARY>(
 	               NtAppointmentTimeZoneDefinitionStartDisplay));
@@ -5477,6 +5494,20 @@ void tItem::update(const sShape& shape)
 		ReminderDueBy.emplace(rop_util_nttime_to_unix2(*v64));
 	fromProp(shape.get(NtReminderSet), ReminderIsSet);
 	fromProp(shape.get(NtReminderDelta), ReminderMinutesBeforeStart);
+	/* Exchange stores these on every item, some clients need them */
+	if (!DateTimeSent && shape.requested(PR_CLIENT_SUBMIT_TIME))
+		fromProp(shape.get(PR_CREATION_TIME, sShape::FL_ANY),
+		         DateTimeSent);
+	if (!Importance && shape.requested(PR_IMPORTANCE))
+		Importance = Enum::Normal;
+	if (!ReminderDueBy && shape.requested(shape.tag(NtReminderTime)) &&
+	    (v64 = shape.get<const uint64_t>(NtCommonStart, sShape::FL_ANY)))
+		ReminderDueBy.emplace(rop_util_nttime_to_unix2(*v64));
+	if (!ReminderIsSet && shape.requested(shape.tag(NtReminderSet)))
+		ReminderIsSet = false;
+	if (!ReminderMinutesBeforeStart &&
+	    shape.requested(shape.tag(NtReminderDelta)))
+		ReminderMinutesBeforeStart = 0;
 
 	v32 = shape.get<const uint32_t>(PR_FLAG_STATUS);
 	if (v32 != nullptr) {
@@ -5667,15 +5698,18 @@ void tItemResponseShape::tags(sShape& shape) const
 	/* Fallback for a missing PR_CREATION_TIME, see tItem::update */
 	if (shape.requested(PR_CREATION_TIME))
 		shape.add(PR_LOCAL_COMMIT_TIME);
+	if (shape.requested(PR_CLIENT_SUBMIT_TIME))
+		shape.add(PR_CREATION_TIME);
 	/*
 	 * The UTC fallback zone of all-day items needs these. Added last so
 	 * that a field request made above keeps its flags.
 	 */
 	shape.add(NtAppointmentSubType, PT_BOOLEAN);
 	shape.add(NtCommonStart, PT_SYSTIME);
+	/* IsOrganizer and the MyResponseType fallback need the state */
+	shape.add(NtAppointmentStateFlags, PT_LONG);
 	if (shape.special & sShape::IsOrganizer)
-		shape.add(NtCalendarIsOrganizer, PT_BOOLEAN)
-		     .add(NtAppointmentStateFlags, PT_LONG);
+		shape.add(NtCalendarIsOrganizer, PT_BOOLEAN);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
