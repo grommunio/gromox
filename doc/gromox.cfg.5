@@ -89,6 +89,28 @@ local.
 .br
 Default: \fIoff\fP
 .TP
+\fBexmdb_client_connect_timeout\fP
+Upper bound for establishing a connection to an exmdb server (TCP connect plus
+the connect/listen handshake). After a failed connection, or after an RPC
+failed because the server stopped answering at the TCP level, the client fails
+fast (returns an error without network I/O) for this same period, and then
+lets a single caller probe the server again. This keeps one unreachable server
+from tying up all worker threads of a daemon such as delivery(8gx). The special
+value 0 restores the previous behavior (kernel connect timeout, 60s handshake,
+no fail-fast).
+.br
+Default: \fI5s\fP
+.TP
+\fBexmdb_client_dead_peer_timeout\fP
+Sets TCP_USER_TIMEOUT and TCP keepalive on client connections, so that a
+connection whose peer has become unreachable is aborted after about this time,
+instead of after the kernel retransmission timeout (about 15 minutes). A server
+that is merely busy keeps acknowledging at the TCP level and is not affected,
+even by long-running RPCs. On systems without TCP_USER_TIMEOUT, only keepalive
+is enabled. The special value 0 disables this.
+.br
+Default: \fI10s\fP
+.TP
 \fBexmdb_client_rpc_timeout\fP
 If the execution of an RPC takes longer than the specified time, the client
 will sever the connection and return an error to the calling program. The
