@@ -9,14 +9,18 @@
 #include <csignal>
 #include <cstdint>
 #include <cstring>
+#include <fcntl.h>
 #include <list>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <optional>
 #include <poll.h>
 #include <pthread.h>
 #include <string>
+#include <sys/socket.h>
 #include <unordered_map>
 #include <libHX/io.h>
 #include <libHX/scope.hpp>
@@ -185,6 +189,9 @@ class locator {
 	void stop_async_listeners();
 	size_t bump_active_count() { return ++m_active; }
 	size_t drop_active_count();
+	bool may_connect(const srv_ident &);
+	void mark_down(const srv_ident &);
+	void mark_up(const srv_ident &);
 
 	private:
 	srv_ident try_emplace_dir(const char *, bool sharable = false);
@@ -199,6 +206,10 @@ class locator {
 	std::map<srv_ident, std::shared_ptr<srv_entry>> name_to_srv;
 	std::unordered_map<std::string, std::pair<srv_ident, gromox::time_point>> dir_to_srv;
 	std::mutex dts_lock, nts_lock, maker_lock;
+	/* Fail-fast state per host:port; srv_ident is per mailbox directory */
+	std::mutex down_lock;
+	std::map<std::pair<std::string, uint16_t>, gromox::time_point> m_down;
+	std::atomic<size_t> m_down_num{0};
 	gromox::time_point m_last_dts_purge{}, m_last_nts_purge{};
 
 	/* time after which mysql_adaptor_get_homeserver() should be called again */
@@ -214,12 +225,58 @@ class locator {
 using namespace exmdb_client_impl;
 
 static constexpr cfg_directive exmdb_client_dflt[] = {
+	{"exmdb_client_connect_timeout", "5s", CFG_TIME, "0", "1h"},
+	{"exmdb_client_dead_peer_timeout", "10s", CFG_TIME, "0", "1h"},
 	{"exmdb_client_rpc_timeout", "0", CFG_TIME, "0"},
 	CFG_TABLE_END,
 };
 
 namespace gromox {
 std::optional<exmdb_client_remote> exmdb_client;
+}
+
+/**
+ * Connect to @host:@port, waiting at most @timeout_ms (<= 0: blocking connect,
+ * as before). @dead_ms > 0 arms keepalive and TCP_USER_TIMEOUT, so that a
+ * connection whose peer went mute (powered off, no RST) fails after about
+ * @dead_ms; a peer that is only busy keeps ACKing.
+ *
+ * Returns the fd, or -errno.
+ */
+static int exmdb_connect_bounded(const char *host, uint16_t port,
+    int timeout_ms, int dead_ms)
+{
+	wrapfd fd = HX_inet_connect(host, port, timeout_ms > 0 ? O_NONBLOCK : 0);
+	if (fd.get() < 0)
+		return fd.get();
+	if (timeout_ms > 0) {
+		struct pollfd pfd = {fd.get(), POLLOUT};
+		int err = 0;
+		socklen_t sl = sizeof(err);
+		auto r = poll(&pfd, 1, timeout_ms);
+		if (r == 0)
+			return -ETIMEDOUT;
+		if (r < 0 || getsockopt(fd.get(), SOL_SOCKET, SO_ERROR, &err, &sl) != 0)
+			return -errno;
+		if (err != 0)
+			return -err;
+		fcntl(fd.get(), F_SETFL, fcntl(fd.get(), F_GETFL) & ~O_NONBLOCK);
+	}
+	if (dead_ms > 0) {
+		/* The BSDs lack some of these and keep their defaults */
+		int on = 1;
+		setsockopt(fd.get(), SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+#ifdef TCP_USER_TIMEOUT
+		unsigned int ut = dead_ms;
+		setsockopt(fd.get(), IPPROTO_TCP, TCP_USER_TIMEOUT, &ut, sizeof(ut));
+#endif
+#if defined(TCP_KEEPIDLE) && defined(TCP_KEEPINTVL)
+		int ka = std::max(1, dead_ms / 3000);
+		setsockopt(fd.get(), IPPROTO_TCP, TCP_KEEPIDLE, &ka, sizeof(ka));
+		setsockopt(fd.get(), IPPROTO_TCP, TCP_KEEPINTVL, &ka, sizeof(ka));
+#endif
+	}
+	return fd.release();
 }
 
 /**
@@ -230,20 +287,21 @@ std::optional<exmdb_client_remote> exmdb_client;
  * @b_listen: true if the connection should switch into becoming
  *            an async notify listener
  *
- * Returns the file descriptor number, or -2 on connection problems,
- * or -1 on data exchange problems.
+ * Returns the file descriptor number, or -2 on connection problems
+ * (including a mute or failing handshake), or -1 on protocol problems.
  */
 static wrapfd make_exmdb_connection(const srv_ident &ident, const char *dir,
     bool b_listen, exmdb_client_remote *bp_client)
 {
-	wrapfd fd = HX_inet_connect(ident.host.c_str(), ident.port, 0);
+	wrapfd fd = exmdb_connect_bounded(ident.host.c_str(), ident.port,
+	            bp_client->m_connect_timeout, bp_client->m_dead_peer_timeout);
 	if (fd.get() < 0) {
 		static std::atomic<decltype(tp_now())> mdcl_lastwarn_time;
 		auto prev = mdcl_lastwarn_time.load();
 		auto next = prev + std::chrono::minutes(1);
 		auto now = tp_now();
 		if (next <= now && mdcl_lastwarn_time.compare_exchange_strong(prev, now))
-			mlog(LV_ERR, "exmdb_client: HX_inet_connect to [%s]:%hu: %s",
+			mlog(LV_ERR, "exmdb_client: connect to [%s]:%hu: %s",
 				ident.host.c_str(), ident.port, strerror(-fd.get()));
 		return -2;
 	}
@@ -265,18 +323,20 @@ static wrapfd make_exmdb_connection(const srv_ident &ident, const char *dir,
 		if (exmdb_ext_push_request(rqc, &bin) != pack_result::ok)
 			return -1;
 	}
-	if (!exmdb_client_write_socket(fd.get(), bin, SOCKET_TIMEOUT * 1000)) {
+	/* Bounded handshake: a mute server must not park the caller */
+	long hs_timeout = bp_client->m_connect_timeout > 0 ?
+	                  bp_client->m_connect_timeout : SOCKET_TIMEOUT * 1000;
+	if (!exmdb_client_write_socket(fd.get(), bin, hs_timeout)) {
 		free(bin.pb);
-		return -1;
+		return -2;
 	}
 	free(bin.pb);
 	bin.pb = nullptr;
 
 	std::string rsp_bin;
-	/* Bounded read: a mute server must not park the handshake forever */
-	if (!exmdb_client_read_socket(fd.get(), rsp_bin, SOCKET_TIMEOUT * 1000) ||
+	if (!exmdb_client_read_socket(fd.get(), rsp_bin, hs_timeout) ||
 	    rsp_bin.empty())
-		return -1;
+		return -2;
 	auto response_code = static_cast<exmdb_response>(rsp_bin[0]);
 	if (response_code != exmdb_response::success) {
 		mlog(LV_ERR, "exmdb_client: Failed to connect to [%s]:%hu: %s",
@@ -593,6 +653,58 @@ srv_conn_ref srv_entry::extract_one_connection()
 }
 
 /**
+ * Fail-fast gate. While the server of @id is marked down, return false, except
+ * for one caller per connect timeout, which gets to probe the server.
+ */
+bool locator::may_connect(const srv_ident &id)
+{
+	if (m_down_num == 0)
+		return true;
+	std::lock_guard hold(down_lock);
+	auto it = m_down.find({id.host, id.port});
+	if (it == m_down.end())
+		return true;
+	auto now = tp_now();
+	if (now < it->second)
+		return false;
+	/* covers the probe's own connect timeout, keeping it the only one */
+	it->second = now + 2 * std::chrono::milliseconds(m_client->m_connect_timeout);
+	return true;
+}
+
+/**
+ * Record a transport failure: callers fail fast for the connect timeout.
+ */
+void locator::mark_down(const srv_ident &id)
+{
+	std::chrono::milliseconds hold(m_client->m_connect_timeout);
+	if (hold.count() <= 0)
+		return;
+	{
+		std::lock_guard dhold(down_lock);
+		auto [it, added] = m_down.insert_or_assign({id.host, id.port}, tp_now() + hold);
+		if (!added)
+			return;
+		++m_down_num;
+	}
+	mlog(LV_WARN, "exmdb_client: [%s]:%hu unreachable, failing fast for %lld ms between probes",
+		id.host.c_str(), id.port, static_cast<long long>(hold.count()));
+}
+
+void locator::mark_up(const srv_ident &id)
+{
+	if (m_down_num == 0)
+		return;
+	{
+		std::lock_guard hold(down_lock);
+		if (m_down.erase({id.host, id.port}) == 0)
+			return;
+		--m_down_num;
+	}
+	mlog(LV_NOTICE, "exmdb_client: [%s]:%hu reachable again", id.host.c_str(), id.port);
+}
+
+/**
  * Launch an async notification listening thread for this srv_entry,
  * provided notifications are not globally disabled.
  *
@@ -801,6 +913,8 @@ srv_conn_ref locator::get_connection(const char *dir) try
 	auto ident = try_emplace_dir(dir);
 	if (ident.type == srv_type::undef)
 		return {};
+	if (!may_connect(ident))
+		return {};
 	auto srv = try_emplace_server(ident);
 	if (srv == nullptr)
 		return {};
@@ -827,6 +941,8 @@ srv_conn_ref locator::get_connection(const char *dir) try
 		mlog(LV_ERR, "exmdb_client: protocol error connecting to [%s]:%hu/%s",
 		        ident.host.c_str(), ident.port, dir);
 	if (cref->m_fd.get() < 0) {
+		if (cref->m_fd.get() == -2)
+			mark_down(ident);
 		expire_dir(dir, ident, srv.get());
 		return {};
 	}
@@ -877,6 +993,8 @@ exmdb_client_remote::exmdb_client_remote(unsigned int conn_max)
 		mlog(LV_ERR, "exmdb_provider: config_file_initd gromox.cfg: %s",
 			strerror(errno));
 	} else {
+		m_connect_timeout   = cfg->get_ll("exmdb_client_connect_timeout") * 1000;
+		m_dead_peer_timeout = cfg->get_ll("exmdb_client_dead_peer_timeout") * 1000;
 		m_rpc_timeout = cfg->get_ll("exmdb_client_rpc_timeout");
 		if (m_rpc_timeout <= 0)
 			m_rpc_timeout = -1; /* explicitly disabled */
@@ -950,6 +1068,17 @@ bool exmdb_client_can_use_lpc(const char *prefix, const char *ourhost,
 	return false;
 }
 
+/*
+ * A pooled connection whose peer went mute fails with ETIMEDOUT (dead-peer
+ * timeout) or EHOSTUNREACH: treat the whole server as down. A poll timeout
+ * (busy server) or a reset (restarting server) leaves it up.
+ */
+static void rpc_transport_failed(locator *loc, const srv_ident &id, int err)
+{
+	if (err == ETIMEDOUT || err == EHOSTUNREACH || err == ENETUNREACH)
+		loc->mark_down(id);
+}
+
 bool exmdb_client_do_rpc(const exreq &req, exresp *rsp)
 {
 	BINARY bin;
@@ -966,8 +1095,10 @@ bool exmdb_client_do_rpc(const exreq &req, exresp *rsp)
 		auto srv = cref.m_pool.lock();
 		loc->expire_dir(req.dir, cref->m_ident, srv.get());
 	});
+	errno = 0;
 	if (!exmdb_client_write_socket(cref->m_fd.get(), bin,
 	    SOCKET_TIMEOUT * 1000)) {
+		rpc_transport_failed(loc, cref->m_ident, errno);
 		free(bin.pb);
 		return false;
 	}
@@ -975,11 +1106,15 @@ bool exmdb_client_do_rpc(const exreq &req, exresp *rsp)
 	bin.pb = nullptr;
 
 	std::string rsp_bin;
-	if (!exmdb_client_read_socket(cref->m_fd.get(), rsp_bin, exmdb_client->m_rpc_timeout))
+	errno = 0;
+	if (!exmdb_client_read_socket(cref->m_fd.get(), rsp_bin, exmdb_client->m_rpc_timeout)) {
+		rpc_transport_failed(loc, cref->m_ident, errno);
 		return false;
+	}
 	if (rsp_bin.empty())
 		return false;
 	cl_0.release();
+	loc->mark_up(cref->m_ident);
 	if (rsp_bin.size() == 1) {
 		/* Connection is still good in principle. */
 		cref.putback();
