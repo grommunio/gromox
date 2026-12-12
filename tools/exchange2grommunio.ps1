@@ -342,6 +342,7 @@ $Exchange_Newer_2016_CU6 = $true
 #[string] $IgnoreMboxes = ''
 #$IgnoreFile = "exchange2grommunio.ignore"
 #$IgnoreFile = "exchange2grommunio.done"
+#$ArchiveExport = $false
 #$DeletePST = $true
 #$WaitAfterImport = $true
 #$StopOnError = $true
