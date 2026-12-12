@@ -191,6 +191,12 @@ $LinuxUser = "root"
 # $LinuxUserSSHKey = "C:\grommunio\exch.ppk"
 # $UsePageant = $true
 
+# ArchiveExport or not
+# The Archive folders of a user mailbox is not included in the normal export, 
+# so to export these two passes are needed, one with $ArchiveExport false (default value - all current items), 
+# one pass with $ArchiveExport true (all archived items for mailbox)
+$ArchiveExport = $false
+
 # Import only these mailboxes, an array of mail addresses, case insensitive,
 # $IgnoreMboxes will be honored.
 # To import all mailboxes leave empty, to import only some mailboxes, populate
@@ -336,6 +342,7 @@ $Exchange_Newer_2016_CU6 = $true
 #[string] $IgnoreMboxes = ''
 #$IgnoreFile = "exchange2grommunio.ignore"
 #$IgnoreFile = "exchange2grommunio.done"
+#$ArchiveExport = $false
 #$DeletePST = $true
 #$WaitAfterImport = $true
 #$StopOnError = $true
@@ -814,12 +821,27 @@ function Start-Mailbox
 
 	# Create a .pst file for every mailbox found on system.
 	#
-	Write-MLog "Exporting mailbox $MigMBox to file $MigMBox.pst..." green
+	$exportType = if ($ArchiveExport) { "archive mailbox" } else { "primary mailbox" }
+	Write-MLog "Exporting $exportType $MigMBox to file $MigMBox.pst..." green
 
 	# Exchange 2010 only supports "Normal, High" for the -Priority parameter
 	#
 	$Job.ExportStart = (GET-DATE)
-	$expRequest = New-MailboxExportRequest -Mailbox $Job.ExportMbox -Name $ExportRequestName -FilePath $Job.Pst -Priority $MigrationPriority -ExcludeDumpster -BadItemLimit $BadItemLimit
+	# Define base parameters
+	$exportParams = @{
+		Mailbox         = $Job.ExportMbox
+		Name            = $ExportRequestName
+		FilePath        = $Job.Pst
+		Priority        = $MigrationPriority
+		ExcludeDumpster = $true
+		BadItemLimit    = $BadItemLimit
+	}
+	# Add -IsArchive only if $ArchiveExport is $true
+	if ($ArchiveExport) {
+		$exportParams['IsArchive'] = $true
+	}	
+
+	$expRequest = New-MailboxExportRequest @exportParams
 	$expRequest | Format-Table -HideTableHeaders | Out-Host
 	if (!$expRequest) {
 		# Give up at once in Step-Export
