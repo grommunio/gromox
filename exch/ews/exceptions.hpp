@@ -23,20 +23,6 @@ class DeserializationError : public InputError {
 };
 
 /**
- * @brief      SOAP protocol error
- */
-class SOAPError : public InputError {
-	using InputError::InputError;
-};
-
-/**
- * @brief      Unknown request (no handler defined)
- */
-class UnknownRequestError : public std::runtime_error {
-	using std::runtime_error::runtime_error;
-};
-
-/**
  * @brief      Generic error during request processing
  */
 class DispatchError : public std::runtime_error {
