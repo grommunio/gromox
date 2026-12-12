@@ -30,7 +30,8 @@
 #include <gromox/util.hpp>
 #include <gromox/textmaps.hpp>
 #include <gromox/usercvt.hpp>
-#include "ews.hpp"
+#include "context.hpp"
+#include "plugin.hpp"
 #include "structures.hpp"
 #include "ops.hpp"
 
@@ -39,7 +40,7 @@ using namespace gromox::EWS::Exceptions;
 using namespace gromox::EWS::Structures;
 using namespace std::string_literals;
 
-#define EXT_TRY(expr) EWSContext::ext_error(expr)
+#define EXT_TRY(expr) context::ext_error(expr)
 
 namespace {
 
@@ -54,7 +55,7 @@ std::string goid_to_uid(const BINARY &goid_bin)
 	GLOBALOBJECTID goid;
 	EXT_PULL ep;
 	ep.init(goid_bin.pb, goid_bin.cb,
-	    EWSContext::alloc, 0);
+	    context::alloc, 0);
 	if (ep.g_goid(&goid) == pack_result::ok) {
 		auto tp_uid = goid.third_party_uid();
 		if (!tp_uid.empty())
@@ -627,7 +628,7 @@ bool sBaseItemId::isOccurrence() const
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-#define TRY(expr, msg, rc) EWSContext::ext_error(expr, msg, rc)
+#define TRY(expr, msg, rc) context::ext_error(expr, msg, rc)
 
 /**
  * @brief      Create attachment ID from message entry ID and index
@@ -649,7 +650,7 @@ sAttachmentId::sAttachmentId(const void* data, uint64_t size)
 	EXT_PULL ext_pull;
 	if (size > UINT32_MAX)
 		throw EWSError::InvalidAttachmentId(E3081);
-	ext_pull.init(data, size, EWSContext::alloc, 0);
+	ext_pull.init(data, size, context::alloc, 0);
 	TRY(ext_pull.g_msg_eid(this), E3146, "ErrorInvalidAttachmentId");
 	TRY(ext_pull.g_uint32(&attachment_num), E3147,"ErrorInvalidAttachmentId");
 }
@@ -1168,7 +1169,7 @@ sOccurrenceId::sOccurrenceId(const void* data, uint64_t size)
 	EXT_PULL ext_pull;
 	if (size > UINT32_MAX)
 		throw EWSError::InvalidOccurrenceId(E3205);
-	ext_pull.init(data, size, EWSContext::alloc, 0);
+	ext_pull.init(data, size, context::alloc, 0);
 	TRY(ext_pull.g_msg_eid(this), E3206, "ErrorInvalidOccurrenceId");
 	TRY(ext_pull.g_uint32(&basedate), E3207, "ErrorInvalidOccurrenceId");
 	/* Ids from ModifiedOccurrences used to carry the start time */
@@ -1213,7 +1214,7 @@ void sFolderEntryId::init(const void* data, uint64_t size)
 		throw EWSError::InvalidFolderId(E3050);
 	if (data == nullptr)
 		return;
-	ext_pull.init(data, size, EWSContext::alloc, 0);
+	ext_pull.init(data, size, context::alloc, 0);
 	TRY(ext_pull.g_folder_eid(this), E3148, "ErrorInvalidFolderId");
 }
 
@@ -1297,7 +1298,7 @@ void sMessageEntryId::init(const void* data, uint64_t size)
 		throw EWSError::InvalidId(E3050);
 	if (data == nullptr)
 		return;
-	ext_pull.init(data, size, EWSContext::alloc, 0);
+	ext_pull.init(data, size, context::alloc, 0);
 	TRY(ext_pull.g_msg_eid(this), E3149, "ErrorInvalidId");
 }
 
@@ -1660,7 +1661,7 @@ bool sShape::requested(proptag_t tag, uint8_t mask) const
 void sShape::write(const TAGGED_PROPVAL& tp)
 {
 	/* Currently not needed, but I'll leave this here in case it becomes necessary
-    TAGGED_PROPVAL* prop = EWSContext::alloc<TAGGED_PROPVAL>();
+	TAGGED_PROPVAL *prop = context::alloc<TAGGED_PROPVAL>();
 	*prop = tp;
 	props[tp.proptag].prop = prop; */
 	auto it = std::find_if(wProps.begin(), wProps.end(), [&](const TAGGED_PROPVAL& t){return t.proptag == tp.proptag;});
@@ -2200,7 +2201,7 @@ void sSyncState::init(const std::string& data64)
 		return;
 	if (data.size() > UINT32_MAX)
 		throw EWSError::InvalidSyncStateData(E3052);
-	ext_pull.init(data.data(), data.size(), EWSContext::alloc, EXT_FLAG_WCOUNT);
+	ext_pull.init(data.data(), data.size(), context::alloc, EXT_FLAG_WCOUNT);
 	if (ext_pull.g_tpropval_a(&propvals) != pack_result::ok)
 		return;
 	for (const auto &pv : propvals) {
@@ -2709,7 +2710,7 @@ void tCalendarItem::setDatetimeFields(sShape& shape)
 		size_t len = buf->size();
 		if (len > UINT32_MAX)
 			throw InputError(E3293);
-		BINARY *tmp_bin = EWSContext::construct<BINARY>(BINARY{static_cast<uint32_t>(buf->size()),
+		BINARY *tmp_bin = context::construct<BINARY>(BINARY{static_cast<uint32_t>(buf->size()),
 			{deconst(buf->data())}});
 		bool to_start = blobs & sShape::TZ_START;
 		bool to_end = blobs & sShape::TZ_END;
@@ -2738,13 +2739,13 @@ void tCalendarItem::setDatetimeFields(sShape& shape)
 			tzs.daylightdate = rule.daylightdate;
 			tzs.standardyear = tzs.standarddate.year;
 			tzs.daylightyear = tzs.daylightdate.year;
-			auto tzdata = EWSContext::alloc<char>(48);
+			auto tzdata = context::alloc<char>(48);
 			EXT_PUSH ep;
 			if (ep.init(tzdata, 48, 0) &&
 			    ep.p_tzstruct(tzs) == pack_result::ok)
 				shape.write(NtTimeZoneStruct,
 					TAGGED_PROPVAL{PT_BINARY,
-					EWSContext::construct<BINARY>(
+					context::construct<BINARY>(
 					BINARY{ep.m_offset, {tzdata}})});
 		}
 		auto& op = shape.offsetProps;
@@ -2782,13 +2783,13 @@ void tCalendarItem::setDatetimeFields(sShape& shape)
 	/* Minutes to NT ticks in 64 bits: 32 are full after 214 seconds */
 	static constexpr int64_t ticks_per_minute = 600000000;
 	if (startTime.has_value()) {
-		auto start = EWSContext::construct<uint64_t>(*startTime + startOffset * ticks_per_minute);
+		auto start = context::construct<uint64_t>(*startTime + startOffset * ticks_per_minute);
 		shape.write(NtCommonStart, TAGGED_PROPVAL{PT_SYSTIME, start});
 		shape.write(NtAppointmentStartWhole, TAGGED_PROPVAL{PT_SYSTIME, start});
 		shape.write(TAGGED_PROPVAL{PR_START_DATE, start});
 	}
 	if (endTime.has_value()) {
-		auto end = EWSContext::construct<uint64_t>(*endTime + endOffset * ticks_per_minute);
+		auto end = context::construct<uint64_t>(*endTime + endOffset * ticks_per_minute);
 		shape.write(NtCommonEnd, TAGGED_PROPVAL{PT_SYSTIME, end});
 		shape.write(NtAppointmentEndWhole, TAGGED_PROPVAL{PT_SYSTIME, end});
 		shape.write(TAGGED_PROPVAL{PR_END_DATE, end});
@@ -2902,12 +2903,12 @@ RESTRICTION* tCalendarView::datefilter(const sTimePoint& time, enum relop op, co
 	// Counterintuitive: the window start is tested against the end of
 	// the event and vice versa
 	const PROPERTY_NAME &tagName = op == relop::ge ? endName : startName;
-	RESTRICTION* res = EWSContext::construct<RESTRICTION>();
+	RESTRICTION *res = context::construct<RESTRICTION>();
 	res->rt = mapi_rtype::property;
-	res->prop = EWSContext::construct<RESTRICTION_PROPERTY>();
+	res->prop = context::construct<RESTRICTION_PROPERTY>();
 	res->prop->relop = op;
 	res->prop->proptag = res->prop->propval.proptag = PROP_TAG(PT_SYSTIME, getId(tagName));
-	res->prop->propval.pvalue = EWSContext::construct<uint64_t>(time.toNT());
+	res->prop->propval.pvalue = context::construct<uint64_t>(time.toNT());
 	return res;
 }
 
@@ -2962,48 +2963,48 @@ RESTRICTION *tCalendarView::recurfilter(const sTimePoint *StartDate,
 
 	/* recurring == 1 */
 	auto recurTag = PROP_TAG(PT_BOOLEAN, getId(recurName));
-	auto isRecur = EWSContext::construct<RESTRICTION>();
+	auto isRecur = context::construct<RESTRICTION>();
 	isRecur->rt = mapi_rtype::property;
-	isRecur->prop = EWSContext::construct<RESTRICTION_PROPERTY>();
+	isRecur->prop = context::construct<RESTRICTION_PROPERTY>();
 	isRecur->prop->relop = relop::eq;
 	isRecur->prop->proptag = isRecur->prop->propval.proptag = recurTag;
-	isRecur->prop->propval.pvalue = EWSContext::construct<uint8_t>(1);
-	auto hasBlob = EWSContext::construct<RESTRICTION>();
+	isRecur->prop->propval.pvalue = context::construct<uint8_t>(1);
+	auto hasBlob = context::construct<RESTRICTION>();
 	hasBlob->rt = mapi_rtype::exist;
-	hasBlob->exist = EWSContext::construct<RESTRICTION_EXIST>();
+	hasBlob->exist = context::construct<RESTRICTION_EXIST>();
 	hasBlob->exist->proptag = PROP_TAG(PT_BINARY, getId(blobName));
 
 	/* apptstartwhole <= windowEnd (first occurrence starts before view ends) */
 	RESTRICTION *startsBefore = nullptr;
 	if (EndDate) {
-		startsBefore = EWSContext::construct<RESTRICTION>();
+		startsBefore = context::construct<RESTRICTION>();
 		startsBefore->rt = mapi_rtype::property;
-		startsBefore->prop = EWSContext::construct<RESTRICTION_PROPERTY>();
+		startsBefore->prop = context::construct<RESTRICTION_PROPERTY>();
 		startsBefore->prop->relop = relop::le;
 		startsBefore->prop->proptag = startsBefore->prop->propval.proptag =
 			PROP_TAG(PT_SYSTIME, getId(startName));
-		startsBefore->prop->propval.pvalue = EWSContext::construct<uint64_t>(EndDate->toNT() + slack);
+		startsBefore->prop->propval.pvalue = context::construct<uint64_t>(EndDate->toNT() + slack);
 	}
 
 	/* !exist(clipend) || clipend >= windowStart */
 	RESTRICTION *notEnded = nullptr;
 	if (StartDate) {
 		auto clipTag = PROP_TAG(PT_SYSTIME, getId(clipEndName));
-		auto hasClip = EWSContext::construct<RESTRICTION>();
+		auto hasClip = context::construct<RESTRICTION>();
 		hasClip->rt = mapi_rtype::exist;
-		hasClip->exist = EWSContext::construct<RESTRICTION_EXIST>();
+		hasClip->exist = context::construct<RESTRICTION_EXIST>();
 		hasClip->exist->proptag = clipTag;
-		auto noClip = EWSContext::construct<RESTRICTION>();
+		auto noClip = context::construct<RESTRICTION>();
 		noClip->rt = mapi_rtype::r_not;
-		noClip->xnot = EWSContext::construct<RESTRICTION_NOT>();
+		noClip->xnot = context::construct<RESTRICTION_NOT>();
 		noClip->xnot->res = std::move(*hasClip);
 
-		auto clipLate = EWSContext::construct<RESTRICTION>();
+		auto clipLate = context::construct<RESTRICTION>();
 		clipLate->rt = mapi_rtype::property;
-		clipLate->prop = EWSContext::construct<RESTRICTION_PROPERTY>();
+		clipLate->prop = context::construct<RESTRICTION_PROPERTY>();
 		clipLate->prop->relop = relop::ge;
 		clipLate->prop->proptag = clipLate->prop->propval.proptag = clipTag;
-		clipLate->prop->propval.pvalue = EWSContext::construct<uint64_t>(
+		clipLate->prop->propval.pvalue = context::construct<uint64_t>(
 			StartDate->toNT() > slack ? StartDate->toNT() - slack : 0);
 		notEnded = tRestriction::any(noClip, clipLate);
 	}
@@ -3126,7 +3127,7 @@ void tContact::genFields(sShape& shape)
 		fromProp(shape.writes(NtBusinessAddressPostalCode), postal);
 		if (street || city || state || country || postal) {
 			std::string addr = mkAddress(street, city, state, postal, country);
-			shape.write(TAGGED_PROPVAL{tag, EWSContext::cpystr(addr)});
+			shape.write(TAGGED_PROPVAL{tag, context::cpystr(addr)});
 			street.reset(), city.reset(), state.reset(), country.reset(), postal.reset();
 		}
 	}
@@ -3138,7 +3139,7 @@ void tContact::genFields(sShape& shape)
 		fromProp(shape.writes(PR_HOME_ADDRESS_POSTAL_CODE), postal);
 		if (street || city || state || country || postal) {
 			std::string addr = mkAddress(street, city, state, postal, country);
-			shape.write(TAGGED_PROPVAL{tag, EWSContext::cpystr(addr)});
+			shape.write(TAGGED_PROPVAL{tag, context::cpystr(addr)});
 			street.reset(), city.reset(), state.reset(), country.reset(), postal.reset();
 		}
 	}
@@ -3150,7 +3151,7 @@ void tContact::genFields(sShape& shape)
 		fromProp(shape.writes(PR_OTHER_ADDRESS_POSTAL_CODE), postal);
 		if (street || city || state || country || postal) {
 			std::string addr = mkAddress(street, city, state, postal, country);
-			shape.write(TAGGED_PROPVAL{tag, EWSContext::cpystr(addr)});
+			shape.write(TAGGED_PROPVAL{tag, context::cpystr(addr)});
 		}
 	}
 
@@ -3412,12 +3413,12 @@ void tContact::update(const sShape& shape)
  */
 RESTRICTION* tContactsView::namefilter(const std::string& name, relop op)
 {
-	RESTRICTION* res = EWSContext::construct<RESTRICTION>();
+	RESTRICTION *res = context::construct<RESTRICTION>();
 	res->rt = mapi_rtype::property;
-	res->prop = EWSContext::alloc<RESTRICTION_PROPERTY>();
+	res->prop = context::alloc<RESTRICTION_PROPERTY>();
 	res->prop->relop = op;
 	res->prop->propval.proptag = res->prop->proptag = PR_DISPLAY_NAME;
-	res->prop->propval.pvalue = EWSContext::alloc(name.size()+1);
+	res->prop->propval.pvalue = context::alloc(name.size()+1);
 	strcpy(static_cast<char*>(res->prop->propval.pvalue), name.c_str());
 	return res;
 }
@@ -3650,11 +3651,11 @@ RESTRICTION* tRestriction::all(RESTRICTION* r1, RESTRICTION* r2)
 {
 	if (!r1 || !r2)
 		return r1 ? r1 : r2;
-	RESTRICTION* res = EWSContext::construct<RESTRICTION>();
+	RESTRICTION *res = context::construct<RESTRICTION>();
 	res->rt = mapi_rtype::r_and;
-	res->andor = EWSContext::construct<RESTRICTION_AND_OR>();
+	res->andor = context::construct<RESTRICTION_AND_OR>();
 	res->andor->count = 2;
-	res->andor->pres = EWSContext::alloc<RESTRICTION>(2);
+	res->andor->pres = context::alloc<RESTRICTION>(2);
 	res->andor->pres[0] = std::move(*r1);
 	res->andor->pres[1] = std::move(*r2);
 	return res;
@@ -3673,11 +3674,11 @@ RESTRICTION* tRestriction::any(RESTRICTION* r1, RESTRICTION* r2)
 {
 	if (!r1 || !r2)
 		return r1 ? r1 : r2;
-	RESTRICTION* res = EWSContext::construct<RESTRICTION>();
+	RESTRICTION *res = context::construct<RESTRICTION>();
 	res->rt = mapi_rtype::r_or;
-	res->andor = EWSContext::construct<RESTRICTION_AND_OR>();
+	res->andor = context::construct<RESTRICTION_AND_OR>();
 	res->andor->count = 2;
-	res->andor->pres = EWSContext::alloc<RESTRICTION>(2);
+	res->andor->pres = context::alloc<RESTRICTION>(2);
 	res->andor->pres[0] = std::move(*r1);
 	res->andor->pres[1] = std::move(*r2);
 	return res;
@@ -3725,16 +3726,16 @@ void gromox::EWS::Requests::widen_addr(RESTRICTION &dst, const char *name,
 		return;
 
 	auto exist = [](proptag_t tag) {
-		auto r = EWSContext::construct<RESTRICTION>();
+		auto r = context::construct<RESTRICTION>();
 		r->rt = mapi_rtype::exist;
-		r->exist = EWSContext::construct<RESTRICTION_EXIST>();
+		r->exist = context::construct<RESTRICTION_EXIST>();
 		r->exist->proptag = tag;
 		return r;
 	};
 	auto negate = [](RESTRICTION *in) {
-		auto r = EWSContext::construct<RESTRICTION>();
+		auto r = context::construct<RESTRICTION>();
 		r->rt = mapi_rtype::r_not;
-		r->xnot = EWSContext::construct<RESTRICTION_NOT>();
+		r->xnot = context::construct<RESTRICTION_NOT>();
 		r->xnot->res = std::move(*in);
 		return r;
 	};
@@ -3743,22 +3744,22 @@ void gromox::EWS::Requests::widen_addr(RESTRICTION &dst, const char *name,
 		return;
 	}
 	auto retag = [&](proptag_t tag) {
-		auto r = EWSContext::construct<RESTRICTION>();
+		auto r = context::construct<RESTRICTION>();
 		r->rt = dst.rt;
 		if (dst.rt == mapi_rtype::property) {
-			r->prop = EWSContext::construct<RESTRICTION_PROPERTY>(*dst.prop);
+			r->prop = context::construct<RESTRICTION_PROPERTY>(*dst.prop);
 			r->prop->proptag = r->prop->propval.proptag = tag;
 		} else {
-			r->cont = EWSContext::construct<RESTRICTION_CONTENT>(*dst.cont);
+			r->cont = context::construct<RESTRICTION_CONTENT>(*dst.cont);
 			r->cont->proptag = r->cont->propval.proptag = tag;
 		}
 		return r;
 	};
 	/* No SMTP property, but the given address type */
 	auto useAddr = [&](const char *type) {
-		auto r = EWSContext::construct<RESTRICTION>();
+		auto r = context::construct<RESTRICTION>();
 		r->rt = mapi_rtype::property;
-		r->prop = EWSContext::construct<RESTRICTION_PROPERTY>();
+		r->prop = context::construct<RESTRICTION_PROPERTY>();
 		r->prop->relop = RELOP_EQ;
 		r->prop->proptag = f->type;
 		r->prop->propval = TAGGED_PROPVAL{f->type, deconst(type)};
@@ -3773,7 +3774,7 @@ void gromox::EWS::Requests::widen_addr(RESTRICTION &dst, const char *name,
 			essdn = getEssdn(addr);
 		viaEx = retag(f->addr);
 		if (!essdn.empty())
-			viaEx->prop->propval.pvalue = EWSContext::cpystr(essdn);
+			viaEx->prop->propval.pvalue = context::cpystr(essdn);
 		viaEx = tRestriction::all(useAddr("EX"), viaEx);
 	}
 	auto viaAddr = tRestriction::all(useAddr("SMTP"), retag(f->addr));
@@ -3951,10 +3952,10 @@ SORTORDER_SET* tFieldOrder::build(const std::vector<tFieldOrder>& sorts, const s
 		return nullptr;
 	if (sorts.size() > UINT16_MAX)
 		throw InputError(E3247);
-	SORTORDER_SET* sset = EWSContext::construct<SORTORDER_SET>();
+	SORTORDER_SET *sset = context::construct<SORTORDER_SET>();
 	sset->count = sorts.size();
 	sset->ccategories = sset->cexpanded = 0;
-	sset->psort = EWSContext::alloc<SORT_ORDER>(sset->count);
+	sset->psort = context::alloc<SORT_ORDER>(sset->count);
 	SORT_ORDER* current = sset->psort;
 	for (const tFieldOrder& sort : sorts) {
 		auto tag = sort.fieldURI.tag(getId);
@@ -4287,15 +4288,15 @@ std::vector<TAGGED_PROPVAL> tFileAttachment::props() const
 {
 	std::vector<TAGGED_PROPVAL> props;
 	if (Name) {
-		auto name = EWSContext::cpystr(*Name);
+		auto name = context::cpystr(*Name);
 		props.emplace_back(PR_ATTACH_LONG_FILENAME, name);
 		props.emplace_back(PR_ATTACH_FILENAME, name);
 		props.emplace_back(PR_DISPLAY_NAME, name);
 	}
 	if (ContentType)
-		props.emplace_back(PR_ATTACH_MIME_TAG, EWSContext::cpystr(*ContentType));
+		props.emplace_back(PR_ATTACH_MIME_TAG, context::cpystr(*ContentType));
 	if (ContentId)
-		props.emplace_back(PR_ATTACH_CONTENT_ID, EWSContext::cpystr(*ContentId));
+		props.emplace_back(PR_ATTACH_CONTENT_ID, context::cpystr(*ContentId));
 	static constexpr uint32_t method = ATTACH_BY_VALUE;
 	props.emplace_back(PR_ATTACH_METHOD, deconst(&method));
 	if (IsInline && *IsInline) {
@@ -4305,10 +4306,10 @@ std::vector<TAGGED_PROPVAL> tFileAttachment::props() const
 	if (IsContactPhoto && *IsContactPhoto)
 		props.emplace_back(PR_ATTACHMENT_CONTACTPHOTO, deconst(&byte_value_one));
 	if (Content) {
-		auto bin = EWSContext::construct<BINARY>(BINARY{static_cast<uint32_t>(Content->size()), {EWSContext::alloc<char>(Content->size())}});
+		auto bin = context::construct<BINARY>(BINARY{static_cast<uint32_t>(Content->size()), {context::alloc<char>(Content->size())}});
 		memcpy(bin->pc, Content->data(), bin->cb);
 		props.emplace_back(PR_ATTACH_DATA_BIN, bin);
-		props.emplace_back(PR_ATTACH_SIZE, EWSContext::construct<int32_t>(bin->cb));
+		props.emplace_back(PR_ATTACH_SIZE, context::construct<int32_t>(bin->cb));
 	}
 	return props;
 }
@@ -5176,18 +5177,18 @@ PERMISSION_DATA tBasePermission::write(uint32_t rights) const
 		          *DeleteItems == Enum::Owned ? frightsDeleteOwned : 0;
 
 	PERMISSION_DATA perm{UserId.DistinguishedUser ? ROW_MODIFY : ROW_ADD,
-		                 TPROPVAL_ARRAY{0, EWSContext::alloc<TAGGED_PROPVAL>(3)}};
+	                     TPROPVAL_ARRAY{0, context::alloc<TAGGED_PROPVAL>(3)}};
 	uint16_t& count = perm.propvals.count;
-	perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_RIGHTS, EWSContext::construct<uint32_t>(rights)};
+	perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_RIGHTS, context::construct<uint32_t>(rights)};
 	if (UserId.DistinguishedUser) {
 		auto memberId = *UserId.DistinguishedUser == Enum::Anonymous ? &U_ANON : &U_DEFAULT;
 		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_ID, deconst(memberId)};
 		return perm;
 	}
 	if (UserId.DisplayName)
-		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_NAME, EWSContext::cpystr(*UserId.DisplayName)};
+		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_MEMBER_NAME, context::cpystr(*UserId.DisplayName)};
 	if (UserId.PrimarySmtpAddress)
-		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_SMTP_ADDRESS, EWSContext::cpystr(*UserId.PrimarySmtpAddress)};
+		perm.propvals.ppropval[count++] = TAGGED_PROPVAL{PR_SMTP_ADDRESS, context::cpystr(*UserId.PrimarySmtpAddress)};
 	return perm;
 }
 
@@ -5499,14 +5500,14 @@ void sTaskState::settle()
 void sTaskState::write(sShape &shape) const
 {
 	shape.write(NtTaskStatus, TAGGED_PROPVAL{PT_LONG,
-		EWSContext::construct<uint32_t>(status)});
+		context::construct<uint32_t>(status)});
 	shape.write(NtPercentComplete, TAGGED_PROPVAL{PT_DOUBLE,
-		EWSContext::construct<double>(percent)});
+		context::construct<double>(percent)});
 	shape.write(NtTaskComplete, TAGGED_PROPVAL{PT_BOOLEAN,
-		EWSContext::construct<uint8_t>(status == tsvComplete)});
+		context::construct<uint8_t>(status == tsvComplete)});
 	if (completed)
 		shape.write(NtTaskDateCompleted, TAGGED_PROPVAL{PT_SYSTIME,
-			EWSContext::construct<uint64_t>(*completed)});
+			context::construct<uint64_t>(*completed)});
 	else if (auto tag = shape.tag(NtTaskDateCompleted))
 		shape.remove(tag);
 }

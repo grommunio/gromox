@@ -36,7 +36,8 @@ using SubscriptionKey = uint32_t;
 
 }
 
-class EWSContext;
+class context;
+
 /**
  * @brief      System clock with mapitime_t resolution
  *

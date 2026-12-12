@@ -88,61 +88,6 @@ static inline std::string &tolower_inplace(std::string &str)
 	return str;
 }
 
-} // anonymous namespace
-
-/**
- * @brief      Derive timezone information from request headers
- *
- * Attempts to construct a SerializableTimeZone from the SOAP TimeZoneContext
- * header. The header layout is simplified to a single Period definition by
- * Exchange clients and the Bias is expressed as an ISO-8601 duration string.
- *
- * @param      req   Request envelope
- *
- * @return     Populated timezone on success, empty optional otherwise
- */
-std::optional<tSerializableTimeZone> timezone_from_context(const SOAP::Envelope &req)
-{
-	const tinyxml2::XMLElement *tag = req.header;
-	if (tag == nullptr)
-		return std::nullopt;
-	/* SOAP::Envelope::clean() strips namespace prefixes from element names */
-	tag = tag->FirstChildElement("TimeZoneContext");
-	if (tag == nullptr)
-		return std::nullopt;
-	tag = tag->FirstChildElement("TimeZoneDefinition");
-	if (tag == nullptr)
-		return std::nullopt;
-	tag = tag->FirstChildElement("Periods");
-	if (tag == nullptr)
-		return std::nullopt;
-	tag = tag->FirstChildElement("Period");
-	if (tag == nullptr)
-		return std::nullopt;
-	const char* bias = tag->Attribute("Bias");
-	if (bias == nullptr || *bias == '\0')
-		return std::nullopt;
-
-	bool negative = false;
-	const char* cursor = bias;
-	if (*cursor == '-' || *cursor == '+') {
-		negative = *cursor == '-';
-		++cursor;
-	}
-
-	char* end = nullptr;
-	auto seconds = HX_strtoull8601p_sec(cursor, &end);
-	if (end == nullptr || end == cursor)
-		return std::nullopt;
-
-	auto minutes = static_cast<int32_t>(seconds / 60);
-	if (negative)
-		minutes = -minutes;
-	return tSerializableTimeZone(minutes);
-}
-
-namespace {
-
 static std::string extract_domain(const char *address)
 {
 	if (address == nullptr)
