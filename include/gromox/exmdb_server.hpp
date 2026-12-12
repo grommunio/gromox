@@ -34,6 +34,9 @@ extern const GUID *get_handle();
  */
 extern void register_proc(void *);
 extern void event_proc(const char *dir, BOOL is_table, uint32_t notify_id, const DB_NOTIFY *);
+/* Same void* convention, for void (*)(const char *dir) rearm handlers */
+extern void register_rearm(void *);
+extern void rearm_proc(const char *dir);
 
 #define IDLOUT
 #define EXMIDL(n, p) extern GX_WUR EXMIDL_RETTYPE n p;

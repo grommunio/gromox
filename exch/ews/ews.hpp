@@ -2,11 +2,14 @@
 // SPDX-FileCopyrightText: 2022–2026 grommunio GmbH
 // This file is part of Gromox.
 #pragma once
+#include <condition_variable>
 #include <cstdint>
 #include <list>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <thread>
 #include <variant>
 #include <vector>
 #include <gromox/clock.hpp>
@@ -101,6 +104,7 @@ class EWSPlugin {
 	#undef IDLOUT
 		bool get_message_property(const char*, const char*, cpid_t, uint64_t, uint32_t, void **ppval) const;
 		void (*register_proc)(void*);
+		void (*register_rearm)(void *) = nullptr;
 	} exmdb;
 
 	struct ExmdbInstance {
@@ -121,15 +125,16 @@ class EWSPlugin {
 	 * @brief      Subscription management struct
 	 */
 	struct SubManager {
-		SubManager(const char *, const EWSPlugin &);
+		SubManager(const char *, const EWSPlugin &, detail::SubscriptionKey);
 		~SubManager();
 		NOMOVE(SubManager);
 
 		const EWSPlugin& ews; ///< Parent plugin
+		detail::SubscriptionKey key; ///< Own key in the plugin cache
 		std::string username; ///< Name of the user who created the subscription
 		Structures::sMailboxInfo mailboxInfo; ///< Target mailbox metadata
 		std::mutex lock; ///< I/O mutex
-		std::vector<detail::ExmdbSubscriptionKey> inner_subs; ///< Exmdb subscription keys
+		std::vector<detail::ExmdbSubscriptionKey> inner_subs; ///< Exmdb subscription keys (guarded by EWSPlugin::subscriptionLock)
 		std::unordered_set<uint64_t> folders; ///< Subscribed folder GC values, empty for all
 		std::list<Structures::sNotificationEvent> events; ///< Events that occurred since last check
 		detail::ContextKey waitingContext = -1; ///< ID of context waiting for events
@@ -147,13 +152,14 @@ class EWSPlugin {
 	Structures::sFolderEntryId mkFolderEntryId(const Structures::sMailboxInfo&, uint64_t) const;
 	Structures::sMessageEntryId mkMessageEntryId(const Structures::sMailboxInfo&, uint64_t, uint64_t) const;
 	std::shared_ptr<SubManager> make_submgr(const Structures::tSubscriptionId &, const char *) const;
-	detail::ExmdbSubscriptionKey subscribe(const std::string&, uint16_t, bool, uint64_t, detail::SubscriptionKey) const;
+	void subscribe(const std::string &, uint16_t, bool, uint64_t, SubManager &) const;
 	std::shared_ptr<SubManager> get_submgr(detail::SubscriptionKey, gromox::time_duration) const;
 	std::string timestamp() const;
 	void unlinkSubscription(detail::ContextKey) const;
 	void detachSubscription(const Structures::tSubscriptionId &, detail::ContextKey) const;
 	bool unsubscribe(detail::SubscriptionKey, const char*) const;
-	void unsubscribe(const detail::ExmdbSubscriptionKey&) const;
+	void unsubscribe(const detail::ExmdbSubscriptionKey &, detail::SubscriptionKey) const;
+	void rearm(const char *) const;
 	void wakeContext(int, gromox::time_duration) const;
 
 	inline const SOAP::VersionInfo& server_version() const {return m_server_version;}
@@ -197,8 +203,28 @@ class EWSPlugin {
 
 	static http_status fault(detail::ContextKey, http_status, const std::string_view);
 
+	/**
+	 * @brief      Parameters of an exmdb subscription, kept so that it can
+	 *             be renewed when the notify channel was re-established
+	 */
+	struct ExmdbSub {
+		detail::SubscriptionKey parent; ///< Owning SubManager
+		uint16_t flags = 0;
+		bool all = false;
+		uint64_t folder = 0;
+	};
+	using ExmdbSubList = std::vector<std::pair<detail::ExmdbSubscriptionKey, ExmdbSub>>;
+
+	void register_sub_locked(const detail::ExmdbSubscriptionKey &, const ExmdbSub &) const;
+	bool resubscribe(const detail::ExmdbSubscriptionKey &, const ExmdbSub &) const;
+	void rearm_work() const;
+
 	mutable std::mutex subscriptionLock;
-	mutable std::unordered_map<detail::ExmdbSubscriptionKey, detail::SubscriptionKey> subscriptions;
+	mutable std::unordered_map<detail::ExmdbSubscriptionKey, ExmdbSub> subscriptions;
+	mutable ExmdbSubList rearm_pending; ///< Subscriptions to renew (guarded by subscriptionLock)
+	mutable std::condition_variable rearm_cv;
+	mutable bool rearm_stop = false;
+	std::thread rearm_thread;
 
 	std::vector<std::unique_ptr<EWSContext>> contexts;
 

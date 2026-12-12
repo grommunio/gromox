@@ -301,6 +301,7 @@ bool SVC_exmdb_provider(enum plugin_op reason, const struct dlfuncs &ppdata)
 #undef EXMIDU
 #undef IDLOUT
 		register_service("exmdb_client_register_proc", exmdb_server::register_proc);
+		register_service("exmdb_client_register_rearm", exmdb_server::register_rearm);
 		register_service("pass_service", common_util_pass_service);
 		register_service("exmdb_pickup_run", exmdb_pickup_run);
 		register_service("exmdb_pickup_running", exmdb_pickup_running);
@@ -353,8 +354,10 @@ static thread_local std::optional<std::string> g_public_username_key;
 namespace exmdb_server {
 
 using evproc_t = void (*)(const char *, BOOL, uint32_t, const DB_NOTIFY *);
+using rearm_t = void (*)(const char *);
 static thread_local std::unique_ptr<env_context> g_env_key;
 static std::vector<evproc_t> event_proc_handlers;
+static std::vector<rearm_t> rearm_handlers;
 
 void build_env(unsigned int flags, const char *dir) try
 {
@@ -466,6 +469,30 @@ void event_proc(const char *dir, BOOL is_table,
 {
 	for (auto f : event_proc_handlers)
 		f(dir, is_table, notify_id, datagram);
+}
+
+/**
+ * Plugins that keep notification subscriptions register here to be told
+ * when the notify channel for a store was re-established (e.g. after a
+ * restart of a standalone istore), so they can renew their subscriptions.
+ * The handlers run in the listener thread and must not issue EXRPCs.
+ */
+void register_rearm(void *f)
+{
+	/* Startup only, like register_proc, so rearm_proc can run lock-free. */
+	rearm_handlers.emplace_back(reinterpret_cast<rearm_t>(f));
+	/*
+	 * Only hook up once someone listens, so that a process without any
+	 * rearm-capable plugin still logs that its subscriptions went stale.
+	 */
+	if (exmdb_client.has_value())
+		exmdb_client->set_async_rearm(rearm_proc);
+}
+
+void rearm_proc(const char *dir)
+{
+	for (auto f : rearm_handlers)
+		f(dir);
 }
 
 }
