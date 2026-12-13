@@ -14,9 +14,9 @@
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/util.hpp>
 #include "plugin.hpp"
-#include "exceptions.hpp"
+#include "soaperror.hpp"
 #include "soaputil.hpp"
-#include "structures.hpp"
+#include "../wsbase/structures.hpp"
 
 DECLARE_HPM_API(gromox::EWS, extern);
 

@@ -1,8 +1,11 @@
 #pragma once
 #include <stdexcept>
-#include "exceptions.hpp"
+#include "../wsbase/exceptions.hpp"
 
 namespace gromox::EWS::Exceptions {
+
+using namespace wsbase::Exceptions;
+using EWSError = wsbase::Exceptions::mb_error;
 
 /**
  * @brief      SOAP protocol error

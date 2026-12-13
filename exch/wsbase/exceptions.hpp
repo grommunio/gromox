@@ -6,45 +6,45 @@
 #include <fmt/format.h>
 #include <gromox/mapidefs.h>
 
-namespace gromox::EWS::Exceptions {
+namespace gromox::wsbase::Exceptions {
 
 /**
- * @brief      Base class for EWS request errors
+ * @brief      Base class for request errors
  */
-class InputError : public std::runtime_error {
+class GX_EXPORT InputError : public std::runtime_error {
 	using std::runtime_error::runtime_error;
 };
 
 /**
  * @brief      Deserialization of request data failed
  */
-class DeserializationError : public InputError {
+class GX_EXPORT DeserializationError : public InputError {
 	using InputError::InputError;
 };
 
 /**
  * @brief      Generic error during request processing
  */
-class DispatchError : public std::runtime_error {
+class GX_EXPORT DispatchError : public std::runtime_error {
 	using std::runtime_error::runtime_error;
 };
 
 /**
- * @brief      Specific EWS error class
+ * @brief      Error with a response code
  *
- * Provides a mechanism to signal specific error codes, as defined in the EWS
- * specification (Messages.xsd:11).
+ * Provides a mechanism to signal specific error codes. The names are the
+ * response codes of Exchange, which every front end can map.
  *
- * EWSErrors should be converted into error response messages instead of a
- * SOAP client or server error.
+ * A front end converts it into an error response message, not into a
+ * protocol level client or server error.
  */
-class EWSError : public DispatchError {
+class GX_EXPORT mb_error : public DispatchError {
 	public:
-	EWSError(const char*, const std::string&);
+	mb_error(const char *, const std::string &);
 
 	std::string type;
 
-#define ERR(name) static inline EWSError name(const std::string& m) {return EWSError("Error" #name, m);}
+#define ERR(name) static inline mb_error name(const std::string &m) { return mb_error("Error" #name, m); }
 	ERR(AccessDenied) ///< Calling account does not have necessary rights
 	ERR(CalendarCannotMoveOrCopyOccurrence) ///< Move/Copy of a single occurrence
 	ERR(CalendarCannotUseIdForOccurrenceId) ///< Id does not refer to an occurrence
@@ -119,14 +119,14 @@ class EWSError : public DispatchError {
  *
  * Provides an easily searchable marker.
  */
-class NotImplementedError : public std::runtime_error {
+class GX_EXPORT NotImplementedError : public std::runtime_error {
 	using std::runtime_error::runtime_error;
 };
 
 /**
  * @brief      An invalid value was assigned to an StrEnum
  */
-class EnumError : public std::runtime_error {
+class GX_EXPORT EnumError : public std::runtime_error {
 	using std::runtime_error::runtime_error;
 };
 
@@ -693,6 +693,11 @@ E(3625, "IsComplete is read-only, set Status or PercentComplete instead");
 E(3626, "tasks and calendar items cannot be flagged");
 E(3627, "insufficient access rights for free/busy data");
 E(3628, "conversations can only be listed by the store owner");
+E(3629, "too many strings in a list");
+E(3630, "only messages of a private store can be sent later");
+E(3631, "the message was submitted before");
+E(3632, "failed to write the sender of the message to send later");
+E(3633, "failed to submit the message for a later send");
 
 #undef E
 }

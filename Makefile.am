@@ -9,7 +9,7 @@ AM_DISTCHECK_CONFIGURE_FLAGS = --with-dcprefix='$${prefix}'
 AM_TESTS_ENVIRONMENT = export LSAN_OPTIONS=exitcode=0 TEST_PATH=${top_srcdir}/data;
 
 # lib_LTL must be dependency-ordered, or make install fails
-lib_LTLIBRARIES = libgromox_common.la libgromox_dbop.la libgromox_mapi.la libgxs_mysql_adaptor.la libgromox_exrpc.la libgxs_ruleproc.la libgromox_ndr.la libgromox_abtree.la libgromox_auth.la libgromox_authz.la libgxm_alias_resolve.la libgxm_exmdb_local.la libgromox_ews.la libgromox_mh_emsmdb.la libgromox_mh_nsp.la libgromox_oab.la libgromox_oxdisco.la libgromox_emsmdb.la libgromox_nsp.la libgromox_rfr.la libgxs_exmdb_provider.la libgxs_event_proxy.la libgxs_event_stub.la libgxs_midb_agent.la
+lib_LTLIBRARIES = libgromox_common.la libgromox_dbop.la libgromox_mapi.la libgxs_mysql_adaptor.la libgromox_exrpc.la libgxs_ruleproc.la libgromox_ndr.la libgromox_abtree.la libgromox_auth.la libgromox_authz.la libgxm_alias_resolve.la libgxm_exmdb_local.la libgromox_wsbase.la libgromox_ews.la libgromox_mh_emsmdb.la libgromox_mh_nsp.la libgromox_oab.la libgromox_oxdisco.la libgromox_emsmdb.la libgromox_nsp.la libgromox_rfr.la libgxs_exmdb_provider.la libgxs_event_proxy.la libgxs_event_stub.la libgxs_midb_agent.la
 
 pkglibexec_PROGRAMS = delivery delivery-queue event gromox-snapshot http imap istore lda midb oab oxdisco pop3 zcore tools/authtry tools/ddbg tools/shmget
 if WITH_GNU_LD
@@ -116,7 +116,7 @@ http_SOURCES = exch/http/auth_policy.hpp exch/http/cache.cpp exch/http/cache.hpp
 if ENABLE_RPCNTLM
 http_SOURCES += exch/http/ntlmssp.cpp exch/http/ntlmssp.hpp
 endif
-http_LDADD = -lpthread ${libcrypto_LIBS} ${libcurl_LIBS} ${fmt_LIBS} ${gss_LIBS} ${iconv_LIBS} ${jsoncpp_LIBS} ${libHX_LIBS} ${libssl_LIBS} ${zlib_LIBS} libgromox_auth.la libgromox_authz.la libgromox_common.la libgromox_ndr.la libgromox_mapi.la libgromox_ews.la libgromox_mh_emsmdb.la libgromox_mh_nsp.la libgromox_oab.la libgromox_oxdisco.la libgromox_emsmdb.la libgromox_nsp.la libgromox_rfr.la libgxs_exmdb_provider.la libgxs_mysql_adaptor.la
+http_LDADD = -lpthread ${libcrypto_LIBS} ${libcurl_LIBS} ${fmt_LIBS} ${gss_LIBS} ${iconv_LIBS} ${jsoncpp_LIBS} ${libHX_LIBS} ${libssl_LIBS} ${zlib_LIBS} libgromox_auth.la libgromox_authz.la libgromox_common.la libgromox_ndr.la libgromox_mapi.la libgromox_wsbase.la libgromox_ews.la libgromox_mh_emsmdb.la libgromox_mh_nsp.la libgromox_oab.la libgromox_oxdisco.la libgromox_emsmdb.la libgromox_nsp.la libgromox_rfr.la libgxs_exmdb_provider.la libgxs_mysql_adaptor.la
 oab_SOURCES = exch/fcgid.cpp
 oab_CPPFLAGS = ${AM_CPPFLAGS} -DENTRYPOINT=HPM_oab
 oab_LDADD = -lpthread ${libHX_LIBS} libgromox_common.la libgromox_mapi.la libgxs_mysql_adaptor.la libgromox_oab.la
@@ -147,9 +147,11 @@ libgromox_rfr_la_SOURCES = exch/rfr.cpp
 libgromox_rfr_la_LDFLAGS = ${default_SYFLAGS}
 libgromox_rfr_la_LIBADD = ${fmt_LIBS} ${libHX_LIBS} libgromox_common.la libgromox_ndr.la libgxs_mysql_adaptor.la
 EXTRA_libgromox_rfr_la_DEPENDENCIES = default.sym
-libgromox_ews_la_SOURCES = exch/ews/context.cpp exch/ews/context.hpp exch/ews/enums.hpp exch/ews/ews.cpp exch/ews/ews.hpp exch/ews/ewsctx.cpp exch/ews/exceptions.hpp exch/ews/hash.hpp exch/ews/ops.cpp exch/ews/ops.hpp exch/ews/plugin.cpp exch/ews/plugin.hpp exch/ews/requests.cpp exch/ews/requests.hpp exch/ews/rules.cpp exch/ews/rules.hpp exch/ews/rules_xml.cpp exch/ews/rules_xml.hpp exch/ews/serialization.cpp exch/ews/soaperror.hpp exch/ews/serialization.hpp exch/ews/soaputil.cpp exch/ews/soaputil.hpp exch/ews/structures.cpp exch/ews/structures.hpp exch/ews/structures_xml.cpp
+libgromox_wsbase_la_SOURCES = exch/wsbase/backend.cpp exch/wsbase/backend.hpp exch/wsbase/context.cpp exch/wsbase/context.hpp exch/wsbase/enums.hpp exch/wsbase/exceptions.hpp exch/wsbase/hash.hpp exch/wsbase/ops.cpp exch/wsbase/ops.hpp exch/wsbase/rules.cpp exch/wsbase/rules.hpp exch/wsbase/structures.cpp exch/wsbase/structures.hpp
+libgromox_wsbase_la_LIBADD = ${libHX_LIBS} ${fmt_LIBS} ${jsoncpp_LIBS} ${vmime_LIBS} libgromox_abtree.la libgromox_common.la libgromox_mapi.la libgromox_exrpc.la libgxs_mysql_adaptor.la
+libgromox_ews_la_SOURCES = exch/ews/ewsctx.cpp exch/ews/plugin.cpp exch/ews/plugin.hpp exch/ews/requests.cpp exch/ews/requests.hpp exch/ews/rules_xml.cpp exch/ews/rules_xml.hpp exch/ews/serialization.cpp exch/ews/serialization.hpp exch/ews/soaperror.hpp exch/ews/soaputil.cpp exch/ews/soaputil.hpp exch/ews/structures_xml.cpp
 libgromox_ews_la_LDFLAGS = ${default_SYFLAGS}
-libgromox_ews_la_LIBADD = ${libHX_LIBS} ${fmt_LIBS} ${tinyxml2_LIBS} ${vmime_LIBS} libgromox_abtree.la libgromox_common.la libgromox_mapi.la libgromox_exrpc.la libgxs_mysql_adaptor.la
+libgromox_ews_la_LIBADD = ${libHX_LIBS} ${fmt_LIBS} ${tinyxml2_LIBS} ${vmime_LIBS} libgromox_wsbase.la libgromox_abtree.la libgromox_common.la libgromox_mapi.la libgromox_exrpc.la libgxs_mysql_adaptor.la
 EXTRA_libgromox_ews_la_DEPENDENCIES = default.sym
 libgromox_mh_emsmdb_la_SOURCES = exch/mh/emsmdb.cpp exch/mh/mh_common.cpp exch/mh/mh_common.hpp
 libgromox_mh_emsmdb_la_LDFLAGS = ${default_SYFLAGS}
@@ -252,7 +254,7 @@ tests_dnsbl_check_SOURCES = tests/dnsbl_check.cpp
 tests_dnsbl_check_LDADD = libgromox_authz.la libgromox_common.la
 tests_epv_unpack_SOURCES = tests/epv_unpack.cpp tools/edb_pack.cpp tools/edb_pack.hpp
 tests_epv_unpack_LDADD = ${libesedb_LIBS} ${libHX_LIBS} libgromox_common.la libgromox_mapi.la
-tests_ewsrules_SOURCES = tests/ewsrules.cpp exch/ews/rules.cpp exch/ews/rules.hpp exch/ews/rules_xml.cpp exch/ews/rules_xml.hpp
+tests_ewsrules_SOURCES = tests/ewsrules.cpp exch/wsbase/rules.cpp exch/wsbase/rules.hpp exch/ews/rules_xml.cpp exch/ews/rules_xml.hpp
 tests_ewsrules_LDADD = ${fmt_LIBS} ${libHX_LIBS} ${tinyxml2_LIBS} libgromox_common.la libgromox_mapi.la
 tests_ewsrules_CXXFLAGS = ${AM_CXXFLAGS}
 tests_exrpctest_SOURCES = tests/exrpctest.cpp

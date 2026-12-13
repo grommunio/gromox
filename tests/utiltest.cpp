@@ -923,6 +923,57 @@ static int t_tzdef()
 	int32_t ofs = 0;
 	if (!tz_to_offset(d, 369 * 86400, ofs))
 		return EXIT_FAILURE;
+
+	/* UTC instants around the changes, north and south of the equator */
+	TZDEF ny, syd;
+	auto &n = ny.rules.emplace_back();
+	n.flags = TZRULE_FLAG_EFFECTIVE_TZREG;
+	n.year  = 2007;
+	n.bias  = 300;
+	n.daylightbias       = -60;
+	n.daylightdate.month = 3;
+	n.daylightdate.day   = 2;
+	n.daylightdate.hour  = 2;
+	n.standarddate.month = 11;
+	n.standarddate.day   = 1;
+	n.standarddate.hour  = 2;
+	auto &s = syd.rules.emplace_back();
+	s.flags = TZRULE_FLAG_EFFECTIVE_TZREG;
+	s.year = 2008;
+	s.bias = -600;
+	s.daylightbias = -60;
+	s.daylightdate.month = 10;
+	s.daylightdate.day   = 1;
+	s.daylightdate.hour  = 2;
+	s.standarddate.month = 4;
+	s.standarddate.day   = 1;
+	s.standarddate.hour  = 3;
+	static constexpr struct {
+		bool south;
+		time_t utc;
+		int32_t bias;
+	} cases[] = {
+		{false, 1772951400, 300}, /* 2026-03-08T06:30Z, 01:30 EST */
+		{false, 1772953199, 300},
+		{false, 1772953200, 240}, /* 07:00Z, 03:00 EDT */
+		{false, 1793511000, 240}, /* 2026-11-01T05:30Z, 01:30 EDT */
+		{false, 1793512800, 300}, /* 06:00Z, 01:00 EST */
+		{false, 1793514600, 300},
+		{false, 1767232800, 300}, /* 2026-01-01T02:00Z, still 2025 */
+		{true, 1775318399, -660}, /* 2026-04-04T15:59:59Z */
+		{true, 1775318400, -600}, /* 16:00Z, 02:00 AEST */
+		{true, 1791043199, -600}, /* 2026-10-03T15:59:59Z */
+		{true, 1791043200, -660}, /* 16:00Z, 03:00 AEDT */
+		{true, 1767189600, -660}, /* 2025-12-31T14:00Z, 2026 there */
+	};
+	for (const auto &c : cases) {
+		if (!tz_utc_to_offset(c.south ? syd : ny, c.utc, ofs) ||
+		    ofs != c.bias) {
+			printf("tzdef: bias %d at %lld, expected %d\n", ofs,
+			       static_cast<long long>(c.utc), c.bias);
+			return EXIT_FAILURE;
+		}
+	}
 	return EXIT_SUCCESS;
 }
 

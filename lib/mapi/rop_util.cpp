@@ -341,4 +341,40 @@ bool tz_to_offset(const TZDEF &tzdef, time_t start_time, int32_t &offset)
 	return true;
 }
 
+/**
+ * Calculate the offset from UTC at a UTC instant
+ *
+ * tz_to_offset takes local wall clock time. This one takes UTC, so the
+ * hour around a change needs no guess: daylight time starts at the rule's
+ * time in standard time, standard time at the rule's time in daylight
+ * time.
+ */
+bool tz_utc_to_offset(const TZDEF &tzdef, time_t utc, int32_t &offset)
+{
+	struct tm tm;
+	if (gmtime_r(&utc, &tm) == nullptr)
+		return false;
+	auto rule = active_rule_for_year(tzdef, tm.tm_year + 1900);
+	if (rule == nullptr)
+		return false;
+	/* The rules are per local year */
+	time_t local = utc - static_cast<time_t>(rule->bias) * 60;
+	if (gmtime_r(&local, &tm) == nullptr)
+		return false;
+	rule = active_rule_for_year(tzdef, tm.tm_year + 1900);
+	if (rule == nullptr)
+		return false;
+	offset = rule->bias;
+	if (rule->standarddate.month == 0 || rule->daylightdate.month == 0)
+		return true;
+	time_t dst_start = timegm_dststd_start(tm.tm_year, &rule->daylightdate) +
+	                   static_cast<time_t>(rule->bias) * 60;
+	time_t std_start = timegm_dststd_start(tm.tm_year, &rule->standarddate) +
+	                   static_cast<time_t>(rule->bias + rule->daylightbias) * 60;
+	if (dst_start <= std_start ? utc >= dst_start && utc < std_start :
+	    utc < std_start || utc >= dst_start)
+		offset += rule->daylightbias;
+	return true;
+}
+
 }

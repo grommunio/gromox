@@ -22,25 +22,25 @@
 #include <gromox/rop_util.hpp>
 #include <gromox/svc_loader.hpp>
 #include <gromox/util.hpp>
-#include "ews.hpp"
+#include "backend.hpp"
 #include "exceptions.hpp"
 #include "hash.hpp"
 
-namespace gromox::EWS::Exceptions {
+namespace gromox::wsbase::Exceptions {
 
 /**
- * @brief      Initialize EWSError
+ * @brief      Initialize mb_error
  *
- * @param t    EWS ResponseCode
+ * @param t    Response code
  * @param m    Error message
  */
-EWSError::EWSError(const char* t, const std::string& m) : DispatchError(m), type(t)
+mb_error::mb_error(const char* t, const std::string& m) : DispatchError(m), type(t)
 {}
 
-} // gromox::EWS::Exceptions
+} // gromox::wsbase::Exceptions
 
 using namespace gromox;
-using namespace gromox::EWS;
+using namespace gromox::wsbase;
 
 using Exceptions::DispatchError;
 
@@ -61,7 +61,7 @@ decltype(dlfuncs::get_data_path) g_data_path;
  *
  * @return    Replica GUID
  */
-GUID replid_to_replguid(const gromox::EWS::Structures::sMailboxInfo& mbinfo, uint16_t replid)
+GUID replid_to_replguid(const gromox::wsbase::Structures::sMailboxInfo& mbinfo, uint16_t replid)
 {
 	GUID guid;
 	if (replid == 1)
@@ -82,14 +82,14 @@ GUID replid_to_replguid(const gromox::EWS::Structures::sMailboxInfo& mbinfo, uin
 } // anonymous namespace
 
 /* Binds the host functions the backend calls. */
-void gromox::EWS::link_api(const dlfuncs &f)
+void gromox::wsbase::link_api(const dlfuncs &f)
 {
 	g_stack_alloc = f.ndr_stack_alloc;
 	g_config_path = f.get_config_path;
 	g_data_path   = f.get_data_path;
 }
 
-void *gromox::EWS::detail::stack_alloc(size_t size)
+void *gromox::wsbase::detail::stack_alloc(size_t size)
 {
 	/* 0 is NDR_STACK_IN, which only the plugin headers define */
 	return g_stack_alloc(0, size);
@@ -318,7 +318,7 @@ void backend::event(const char* dir, BOOL, uint32_t ID, const DB_NOTIFY *notific
 	if (max_pending_events != 0 && mgr->events.size() >= max_pending_events) {
 		mgr->overflow = true;
 		mgr->events.clear();
-		mlog(LV_DEBUG, "[%s] %s: streaming event backlog exceeded ews_max_pending_events=%u; signalling resync",
+		mlog(LV_DEBUG, "[%s] %s: streaming event backlog exceeded max_pending_events=%u; signalling resync",
 			tag, mgr->username.c_str(), max_pending_events);
 		return;
 	}
@@ -567,7 +567,7 @@ backend::loadCurrentMessageInstance(const std::string &dir, uint64_t fid,
 	auto fresh = std::make_shared<ExmdbInstance>(*this, dir, instanceId);
 	if (keepIds && !same_numbering(*this, dir, cached->instanceId,
 	    fresh->instanceId))
-		throw Exceptions::EWSError::ItemNotFound(Exceptions::E3585);
+		throw Exceptions::mb_error::ItemNotFound(Exceptions::E3585);
 	unloadMessageInstance(dir, mid);
 	if (!cache.emplace(cache_message_instance_lifetime, mkey, fresh))
 		return loadMessageInstance(dir, fid, mid);
@@ -661,7 +661,7 @@ backend::loadAttachmentInstance(const std::string &dir, uint64_t fid,
 		throw DispatchError(Exceptions::E3078);
 	/* exmdb reports "no such attachment" as success with instance 0 */
 	if (instanceId == 0)
-		throw Exceptions::EWSError::ItemNotFound(Exceptions::E3078);
+		throw Exceptions::mb_error::ItemNotFound(Exceptions::E3078);
 	auto instance = std::make_shared<ExmdbInstance>(*this, dir,
 	                instanceId, std::move(messageInstance));
 	cache.emplace(cache_attachment_instance_lifetime, akey, instance);
@@ -699,7 +699,7 @@ backend::make_submgr(const Structures::tSubscriptionId &ID,
  */
 detail::ExmdbSubscriptionKey backend::subscribe(const std::string &maildir,
     uint16_t flags, bool all, uint64_t folderId,
-    gromox::EWS::detail::SubscriptionKey parent) const
+    gromox::wsbase::detail::SubscriptionKey parent) const
 {
 	detail::ExmdbSubscriptionKey key{maildir, 0};
 	if (!exmdb.subscribe_notification(maildir.c_str(), flags,
@@ -848,7 +848,7 @@ void backend::wakeContext(detail::ContextKey ID, time_duration timeout) const
  *
  * @return     Folder entry ID
  */
-gromox::EWS::Structures::sFolderEntryId
+gromox::wsbase::Structures::sFolderEntryId
 backend::mkFolderEntryId(const Structures::sMailboxInfo &mbinfo, uint64_t fid) const
 {
 	Structures::sFolderEntryId feid{};

@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: 2022–2026 grommunio GmbH
 // This file is part of Gromox.
 /**
- * @brief      Implementation of EWS structure methods
+ * @brief      Implementation of the mailbox structure methods
  *
- * This file only contains data type logic, the implementation
- * of (de-)serialization functions was moved to serialization.cpp.
+ * This file only contains data type logic. The front ends hold the
+ * (de-)serialization functions.
  */
 #include <algorithm>
 #include <climits>
@@ -22,6 +22,7 @@
 #include <gromox/fileio.h>
 #include <gromox/freebusy.hpp>
 #include <gromox/ical.hpp>
+#include <gromox/mail_func.hpp>
 #include <gromox/mapi_types.hpp>
 #include <gromox/mysql_adaptor.hpp>
 #include <gromox/namedtags.hpp>
@@ -30,14 +31,14 @@
 #include <gromox/util.hpp>
 #include <gromox/textmaps.hpp>
 #include <gromox/usercvt.hpp>
+#include "backend.hpp"
 #include "context.hpp"
-#include "plugin.hpp"
 #include "structures.hpp"
 #include "ops.hpp"
 
-using namespace gromox::EWS;
-using namespace gromox::EWS::Exceptions;
-using namespace gromox::EWS::Structures;
+using namespace gromox::wsbase;
+using namespace gromox::wsbase::Exceptions;
+using namespace gromox::wsbase::Structures;
 using namespace std::string_literals;
 
 #define EXT_TRY(expr) context::ext_error(expr)
@@ -419,7 +420,7 @@ tRecurrenceRange get_recurrence_range(const RECURRENCE_PATTERN& recur_pat)
 	}
 }
 
-static inline EWS::time_point
+static inline wsbase::time_point
 rtime_to_tp(const TZDEF *tz, std::chrono::seconds tz_offset, uint32_t rtime)
 {
 	int32_t off = 0;
@@ -600,7 +601,7 @@ tItemId sBaseItemId::itemId() const
 		const auto& ocid = std::get<tOccurrenceItemId>(base);
 		tItemId itemId(ocid.RecurringMasterId, tItemId::ID_GUESS);
 		if (itemId.type != tItemId::ID_ITEM)
-			throw EWSError::CalendarCannotUseIdForRecurringMasterId(E3478);
+			throw mb_error::CalendarCannotUseIdForRecurringMasterId(E3478);
 		itemId.ChangeKey = ocid.ChangeKey;
 		return itemId;
 	}
@@ -608,7 +609,7 @@ tItemId sBaseItemId::itemId() const
 	const auto& rmid = std::get<tRecurringMasterItemId>(base);
 	tItemId itemId(rmid.OccurrenceId, tItemId::ID_GUESS);
 	if (itemId.type != tItemId::ID_OCCURRENCE)
-		throw EWSError::CalendarCannotUseIdForOccurrenceId(E3479);
+		throw mb_error::CalendarCannotUseIdForOccurrenceId(E3479);
 	itemId.Id.resize(itemId.Id.size() - sizeof(uint32_t));
 	itemId.type = tItemId::ID_ITEM;
 	itemId.ChangeKey = rmid.ChangeKey;
@@ -649,7 +650,7 @@ sAttachmentId::sAttachmentId(const void* data, uint64_t size)
 {
 	EXT_PULL ext_pull;
 	if (size > UINT32_MAX)
-		throw EWSError::InvalidAttachmentId(E3081);
+		throw mb_error::InvalidAttachmentId(E3081);
 	ext_pull.init(data, size, context::alloc, 0);
 	TRY(ext_pull.g_msg_eid(this), E3146, "ErrorInvalidAttachmentId");
 	TRY(ext_pull.g_uint32(&attachment_num), E3147,"ErrorInvalidAttachmentId");
@@ -1168,7 +1169,7 @@ sOccurrenceId::sOccurrenceId(const void* data, uint64_t size)
 {
 	EXT_PULL ext_pull;
 	if (size > UINT32_MAX)
-		throw EWSError::InvalidOccurrenceId(E3205);
+		throw mb_error::InvalidOccurrenceId(E3205);
 	ext_pull.init(data, size, context::alloc, 0);
 	TRY(ext_pull.g_msg_eid(this), E3206, "ErrorInvalidOccurrenceId");
 	TRY(ext_pull.g_uint32(&basedate), E3207, "ErrorInvalidOccurrenceId");
@@ -1211,7 +1212,7 @@ void sFolderEntryId::init(const void* data, uint64_t size)
 {
 	EXT_PULL ext_pull;
 	if (size > UINT32_MAX || (data == nullptr && size > 0))
-		throw EWSError::InvalidFolderId(E3050);
+		throw mb_error::InvalidFolderId(E3050);
 	if (data == nullptr)
 		return;
 	ext_pull.init(data, size, context::alloc, 0);
@@ -1295,7 +1296,7 @@ void sMessageEntryId::init(const void* data, uint64_t size)
 {
 	EXT_PULL ext_pull;
 	if (size > UINT32_MAX || (data == nullptr && size > 0))
-		throw EWSError::InvalidId(E3050);
+		throw mb_error::InvalidId(E3050);
 	if (data == nullptr)
 		return;
 	ext_pull.init(data, size, context::alloc, 0);
@@ -1415,7 +1416,7 @@ sFolderSpec::sFolderSpec(const tDistinguishedFolderId& folder)
 	auto it = std::find_if(distNameInfo.begin(), distNameInfo.end(),
 	          [&](const DistNameInfo &elem) { return folder.Id == elem.name; });
 	if (it == distNameInfo.end())
-		throw EWSError::FolderNotFound(E3051(folder.Id));
+		throw mb_error::FolderNotFound(E3051(folder.Id));
 	folderId = eid_t(1, it->id);
 	location = it->isPrivate ? PRIVATE : PUBLIC;
 	if (folder.Mailbox)
@@ -1514,7 +1515,7 @@ void sShape::add(const tFolderChange &changes)
 		else if (std::holds_alternative<tDeleteFolderField>(change))
 			std::get<tDeleteFolderField>(change).fieldURI.tags(*this, false);
 		else
-			mlog(LV_WARN, "[ews] AppendToFolderField not implemented - ignoring");
+			mlog(LV_WARN, "wsbase: AppendToFolderField not implemented - ignoring");
 	}
 }
 
@@ -1531,7 +1532,7 @@ sShape::sShape(const tItemChange& changes)
 		else if (std::holds_alternative<tDeleteItemField>(change))
 			std::get<tDeleteItemField>(change).fieldURI.tags(*this, false);
 		else
-			mlog(LV_WARN, "[ews] AppendToItemField not implemented - ignoring");
+			mlog(LV_WARN, "wsbase: AppendToItemField not implemented - ignoring");
 	}
 }
 
@@ -1589,6 +1590,26 @@ sShape &sShape::add(proptag_t tag, uint8_t flags)
 }
 
 /**
+ * Make room for one more name
+ *
+ * The properties of a shape with known ids point at their names, so
+ * they follow a list that moves.
+ */
+void sShape::growNames()
+{
+	if (names.size() < names.capacity())
+		return;
+	std::vector<PROPERTY_NAME> grown;
+	grown.reserve(std::max<size_t>(8, 2 * names.size()));
+	grown.assign(names.begin(), names.end());
+	for (auto &entry : props)
+		if (entry.second.name != nullptr)
+			entry.second.name = grown.data() +
+			                    (entry.second.name - names.data());
+	names = std::move(grown);
+}
+
+/**
  * @brief      Add named property to the shape
  *
  * @param      name   Property name
@@ -1599,6 +1620,7 @@ sShape &sShape::add(proptag_t tag, uint8_t flags)
  */
 sShape &sShape::add(const PROPERTY_NAME &name, proptype_t type, uint8_t flags)
 {
+	growNames();
 	names.emplace_back(name);
 	namedTags.emplace_back(type);
 	nameMeta.emplace_back(flags);
@@ -1686,6 +1708,7 @@ void sShape::write(const PROPERTY_NAME& name, const TAGGED_PROPVAL& tp)
 	if (it == names.end()) {
 		namedTags.emplace_back(tp.proptag);
 		nameMeta.emplace_back(0);
+		growNames();
 		names.emplace_back(name);
 		namedCache.emplace_back(tp);
 		return;
@@ -2200,7 +2223,7 @@ void sSyncState::init(const std::string& data64)
 	if (data.size() <= 16)
 		return;
 	if (data.size() > UINT32_MAX)
-		throw EWSError::InvalidSyncStateData(E3052);
+		throw mb_error::InvalidSyncStateData(E3052);
 	ext_pull.init(data.data(), data.size(), context::alloc, EXT_FLAG_WCOUNT);
 	if (ext_pull.g_tpropval_a(&propvals) != pack_result::ok)
 		return;
@@ -2208,19 +2231,19 @@ void sSyncState::init(const std::string& data64)
 		switch (pv.proptag) {
 		case MetaTagIdsetGiven1:
 			if (!given.deserialize(*static_cast<const BINARY *>(pv.pvalue)))
-				throw EWSError::InvalidSyncStateData(E3053);
+				throw mb_error::InvalidSyncStateData(E3053);
 			break;
 		case MetaTagCnsetSeen:
 			if (!seen.deserialize(*static_cast<const BINARY *>(pv.pvalue)))
-				throw EWSError::InvalidSyncStateData(E3054);
+				throw mb_error::InvalidSyncStateData(E3054);
 			break;
 		case MetaTagCnsetRead:
 			if (!read.deserialize(*static_cast<const BINARY *>(pv.pvalue)))
-				throw EWSError::InvalidSyncStateData(E3055);
+				throw mb_error::InvalidSyncStateData(E3055);
 			break;
 		case MetaTagCnsetSeenFAI:
 			if (!seen_fai.deserialize(*static_cast<const BINARY *>(pv.pvalue)))
-				throw EWSError::InvalidSyncStateData(E3056);
+				throw mb_error::InvalidSyncStateData(E3056);
 			break;
 		case MetaTagReadOffset:
 			/* PR_READ, but with long type -> number of read states already delivered */
@@ -2246,32 +2269,32 @@ std::string sSyncState::serialize()
 {
 	tpropval_array_ptr pproplist(tpropval_array_init());
 	if (!pproplist)
-		throw EWSError::NotEnoughMemory(E3035);
+		throw mb_error::NotEnoughMemory(E3035);
 	binary_ptr ser(given.serialize());
 	if (!ser || pproplist->set(MetaTagIdsetGiven1, ser.get()) == ecServerOOM)
-		throw EWSError::NotEnoughMemory(E3036);
+		throw mb_error::NotEnoughMemory(E3036);
 	ser.reset(seen.serialize());
 	if (!ser || pproplist->set(MetaTagCnsetSeen, ser.get()) == ecServerOOM)
-		throw EWSError::NotEnoughMemory(E3037);
+		throw mb_error::NotEnoughMemory(E3037);
 	ser.reset();
 	if (!seen_fai.empty()) {
 		ser.reset(seen_fai.serialize());
 		if (!ser || pproplist->set(MetaTagCnsetSeenFAI, ser.get()) == ecServerOOM)
-			throw EWSError::NotEnoughMemory(E3038);
+			throw mb_error::NotEnoughMemory(E3038);
 	}
 	if (!read.empty()) {
 		ser.reset(read.serialize());
 		if (!ser || pproplist->set(MetaTagCnsetRead, ser.get()) == ecServerOOM)
-			throw EWSError::NotEnoughMemory(E3039);
+			throw mb_error::NotEnoughMemory(E3039);
 	}
 	ser.reset();
 	if (readOffset != 0 && pproplist->set(MetaTagReadOffset, &readOffset) == ecServerOOM)
-		throw EWSError::NotEnoughMemory(E3039);
+		throw mb_error::NotEnoughMemory(E3039);
 
 	EXT_PUSH stateBuffer;
 	if (!stateBuffer.init(nullptr, 0, EXT_FLAG_WCOUNT) ||
 	    stateBuffer.p_tpropval_a(*pproplist) != pack_result::ok)
-		throw EWSError::NotEnoughMemory(E3040);
+		throw mb_error::NotEnoughMemory(E3040);
 
 	return base64_encode({stateBuffer.m_cdata, stateBuffer.m_offset});
 }
@@ -2332,7 +2355,7 @@ sTimePoint::sTimePoint(time_point tp, const tSerializableTimeZone& tz) :
 sTimePoint::sTimePoint(const char* dtstr)
 {
 	if (!dtstr)
-		throw EWSError::SchemaValidation(E3150);
+		throw mb_error::SchemaValidation(E3150);
 	tm t{};
 	double seconds = 0;
 	int tz_hour = 0, tz_min = 0;
@@ -2340,12 +2363,12 @@ sTimePoint::sTimePoint(const char* dtstr)
 	if (sscanf(dtstr, "%4d-%02d-%02dT%02d:%02d:%lf%03d:%02d", &t.tm_year,
 	    &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min, &seconds, &tz_hour,
 	    &tz_min) < 6)
-		throw EWSError::SchemaValidation(E3151);
+		throw mb_error::SchemaValidation(E3151);
 	t.tm_year -= 1900;
 	t.tm_mon -= 1;
 	auto timestamp = timegm(&t);
 	if (timestamp == static_cast<time_t>(-1))
-		throw EWSError::ValueOutOfRange(E3152);
+		throw mb_error::ValueOutOfRange(E3152);
 	time = clock::from_time_t(timestamp);
 	time += std::chrono::duration_cast<time_point::duration>(std::chrono::duration<double>(seconds)); /* LIBCXX-GRANULARITY */
 	offset = std::chrono::minutes(60 * (-tz_hour) + (tz_hour > 0 ? -tz_min : tz_min));
@@ -2725,7 +2748,7 @@ void tCalendarItem::setDatetimeFields(sShape& shape)
 				TAGGED_PROPVAL{PT_BINARY, tmp_bin});
 		auto tzdef = EXT_PULL::bin_to_tzdef(*buf);
 		if (!tzdef)
-			throw EWSError::InternalServerError(E3294);
+			throw mb_error::InternalServerError(E3294);
 		/*
 		 * Write PidLidTimeZoneStruct for freebusy and
 		 * recurrence expansion code.
@@ -3073,9 +3096,9 @@ tFreeBusyView::tFreeBusyView(const char *username, const char *dir,
 	std::vector<freebusy_event> fb_data;
 	auto err = get_freebusy(username, dir, org, start_time, end_time, fb_data);
 	if (err == ecAccessDenied)
-		throw EWSError::NoFreeBusyAccess(E3627);
+		throw mb_error::NoFreeBusyAccess(E3627);
 	if (err != ecSuccess)
-		throw EWSError::FreeBusyGenerationFailed(E3144);
+		throw mb_error::FreeBusyGenerationFailed(E3144);
 
 	bool detailed = std::all_of(fb_data.cbegin(), fb_data.cend(),
 		[](const freebusy_event &fb_event) STATIC_IN_CXX23 {
@@ -3566,16 +3589,16 @@ void tEmailAddressType::unresolved()
 void tEmailAddressType::mkRecipient(TPROPVAL_ARRAY* rcpt, uint32_t type) const
 {
 	if (rcpt == nullptr)
-		throw EWSError::NotEnoughMemory(E3289);
+		throw mb_error::NotEnoughMemory(E3289);
 	if (!addressable()) {
 		/* An unresolved recipient keeps only its name */
 		if (empty())
-			throw EWSError::InvalidRecipients(E3290);
+			throw mb_error::InvalidRecipients(E3290);
 		auto name = Name->c_str();
 		if (rcpt->set(PR_DISPLAY_NAME, name) == ecServerOOM ||
 		    rcpt->set(PR_TRANSMITABLE_DISPLAY_NAME, name) == ecServerOOM ||
 		    rcpt->set(PR_RECIPIENT_TYPE, &type) == ecServerOOM)
-			throw EWSError::NotEnoughMemory(E3291);
+			throw mb_error::NotEnoughMemory(E3291);
 		return;
 	}
 	auto displayname = Name ? Name->c_str() : EmailAddress->c_str();
@@ -3584,7 +3607,7 @@ void tEmailAddressType::mkRecipient(TPROPVAL_ARRAY* rcpt, uint32_t type) const
 	    rcpt->set(PR_ADDRTYPE, RoutingType ? RoutingType->c_str() : "SMTP") == ecServerOOM ||
 	    rcpt->set(PR_EMAIL_ADDRESS, EmailAddress->c_str()) == ecServerOOM ||
 	    rcpt->set(PR_RECIPIENT_TYPE, &type) == ecServerOOM)
-		throw EWSError::NotEnoughMemory(E3291);
+		throw mb_error::NotEnoughMemory(E3291);
 }
 
 tAttendee::tAttendee(const TPROPVAL_ARRAY& tps)
@@ -3697,7 +3720,7 @@ RESTRICTION* tRestriction::any(RESTRICTION* r1, RESTRICTION* r2)
  * @param      name      Field URI the restriction was built for
  * @param      getEssdn  Function to resolve SMTP addresses to ESSDNs
  */
-void gromox::EWS::Requests::widen_addr(RESTRICTION &dst, const char *name,
+void gromox::wsbase::Requests::widen_addr(RESTRICTION &dst, const char *name,
     const sGetEssdn &getEssdn)
 {
 	static constexpr struct {
@@ -4232,9 +4255,9 @@ void tFieldURI::tags(sShape& shape, bool add) const
 		return;
 	if (FieldURI == "item:WebClientReadFormQueryString" ||
 	    FieldURI == "item:WebClientEditFormQueryString")
-		mlog(LV_DEBUG, "ews: unsupported field URI '%s' (ignored)", FieldURI.c_str());
+		mlog(LV_DEBUG, "wsbase: unsupported field URI '%s' (ignored)", FieldURI.c_str());
 	else
-		mlog(LV_NOTICE, "ews: unknown field URI '%s' (ignored)", FieldURI.c_str());
+		mlog(LV_NOTICE, "wsbase: unknown field URI '%s' (ignored)", FieldURI.c_str());
 }
 
 /**
@@ -5395,7 +5418,7 @@ std::chrono::minutes tSerializableTimeZone::offset(time_point tp) const
  *
  * @return     Adjusted time point
  */
-EWS::time_point tSerializableTimeZone::apply(EWS::time_point tp) const
+wsbase::time_point tSerializableTimeZone::apply(wsbase::time_point tp) const
 {
 	return tp + offset(tp);
 }
@@ -5407,7 +5430,7 @@ EWS::time_point tSerializableTimeZone::apply(EWS::time_point tp) const
  *
  * @return     Adjusted time point
  */
-EWS::time_point tSerializableTimeZone::remove(EWS::time_point tp) const
+wsbase::time_point tSerializableTimeZone::remove(wsbase::time_point tp) const
 {
 	return tp - offset(tp);
 }
@@ -5433,6 +5456,137 @@ bool tSerializableTimeZoneTime::valid() const
 {
 	return Time.hour < 24 && Time.minute < 60 && Time.second < 60 && DayOrder >= 1 && DayOrder <= 5 &&
 	       Month >= 1 && Month <= 12;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+namespace gromox::wsbase::Structures {
+
+/*
+ * Here are a few typed writers for an update. They hold the rules
+ * that go beyond one property write. Values are copied. A named
+ * property must be registered in the shape and resolved.
+ */
+
+/**
+ * Write the text form of an HTML body
+ *
+ * @html:   Body in UTF-8
+ * @shape:  Shape to store the properties in
+ *
+ * The store derives no PR_BODY for a message that is written as a whole
+ * or by properties, and the preview and a body search read only that.
+ * The text is made in the process: a renderer program per write is too
+ * much for the request thread. Nothing is written if the conversion
+ * fails.
+ */
+void putBodyText(std::string_view html, sShape &shape)
+{
+	std::string plain;
+	if (html_to_plain(html, CP_UTF8, plain) < 0)
+		return;
+	shape.write(TAGGED_PROPVAL{PR_BODY, context::cpystr(plain)});
+	shape.write(TAGGED_PROPVAL{PR_RTF_IN_SYNC, context::construct<uint8_t>(0)});
+}
+
+/**
+ * Write the body of an item
+ *
+ * @type:       Format of the text
+ * @text:       Body, nullptr for an empty one
+ * @shape:      Shape to store the property in
+ * @text_form:  Whether HTML is also stored as text
+ *
+ * An HTML body is taken as UTF-8. Its text form is stored with it if
+ * the caller asks for that.
+ */
+void putBody(const Enum::BodyTypeType &type, const char *text, sShape &shape,
+    bool text_form)
+{
+	text = znul(text);
+	size_t len = strlen(text);
+	if (type != Enum::Text && len > UINT32_MAX)
+		throw InputError(E3256);
+	auto copy = context::cpystr(text);
+	if (type == Enum::Text) {
+		shape.write(TAGGED_PROPVAL{PR_BODY, copy});
+		return;
+	}
+	auto html = context::construct<BINARY>(BINARY{static_cast<uint32_t>(len), {copy}});
+	shape.write(TAGGED_PROPVAL{PR_HTML, html});
+	if (text_form)
+		putBodyText({copy, len}, shape);
+}
+
+/**
+ * Write the sensitivity of an item
+ *
+ * @idx:    Index in Enum::SensitivityChoicesType
+ * @shape:  Shape to store the properties in
+ *
+ * Private and confidential items are also marked private for the
+ * calendar.
+ */
+void putSensitivity(uint32_t idx, sShape &shape)
+{
+	shape.write(TAGGED_PROPVAL{PR_SENSITIVITY, context::construct<uint32_t>(idx)});
+	auto tag = shape.tag(NtPrivate);
+	if (tag)
+		shape.write(TAGGED_PROPVAL{tag, context::construct<uint8_t>(
+			idx >= SENSITIVITY_PRIVATE ? TRUE : false)});
+}
+
+/**
+ * Write a point in time
+ *
+ * @tag:    Tag ID
+ * @time:   Time to write
+ * @local:  Whether the time came without an offset
+ * @shape:  Shape to store the property in
+ */
+void putDate(proptag_t tag, time_point time, bool local, sShape &shape)
+{
+	shape.write(TAGGED_PROPVAL{tag, context::construct<uint64_t>(
+		sTimePoint(time).toNT())});
+	if (local)
+		shape.offsetProps.emplace_back(tag);
+}
+
+/**
+ * Write the completion of a task
+ *
+ * @pc:     Percentage, 0 to 100
+ * @shape:  Shape to store the property in
+ */
+void putPercentComplete(double pc, sShape &shape)
+{
+	if (!(pc >= 0 && pc <= 100))
+		throw mb_error::InvalidPercentCompleteValue(E3624);
+	auto tag = shape.tag(NtPercentComplete);
+	if (tag)
+		shape.write(TAGGED_PROPVAL{tag, context::construct<double>(pc / 100.0)});
+}
+
+/**
+ * Write a list of strings
+ *
+ * @tag:     Tag ID
+ * @values;  Strings to write
+ * @shape:   Shape to store the property in
+ */
+void putStrArray(proptag_t tag, const std::vector<std::string> &values,
+    sShape &shape)
+{
+	if (values.size() > UINT32_MAX)
+		throw InputError(E3629);
+	auto count = static_cast<uint32_t>(values.size());
+	auto arr = context::construct<STRING_ARRAY>(STRING_ARRAY{count,
+	           context::alloc<char *>(count)});
+	for (uint32_t i = 0; i < count; ++i)
+		arr->ppstr[i] = context::cpystr(values[i]);
+	shape.write(TAGGED_PROPVAL{tag, arr});
+}
+
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -5598,7 +5752,7 @@ mFreeBusyResponse::mFreeBusyResponse(tFreeBusyView &&fbv)
  * @brief      Initialize response message
  *
  * @param      rclass  Response class, either "Success", "Error" or "Warning"
- * @param      rcode   EWS Error code
+ * @param      rcode   Error code
  * @param      mt      Error message text
  */
 mResponseMessageType::mResponseMessageType(const std::string& rclass,
@@ -5609,11 +5763,11 @@ mResponseMessageType::mResponseMessageType(const std::string& rclass,
 {}
 
 /**
- * @brief      Convert EWSError to response message
+ * @brief      Convert mb_error to response message
  *
- * @param      err   Original EWS error
+ * @param      err   Original error
  */
-mResponseMessageType::mResponseMessageType(const EWSError& err) :
+mResponseMessageType::mResponseMessageType(const mb_error &err) :
 	ResponseClass("Error"),
 	MessageText(err.what()),
 	ResponseCode(err.type),
@@ -5635,7 +5789,7 @@ mResponseMessageType& mResponseMessageType::success()
 /**
  * @brief      Set response message to warning state
  *
- * @param      rcode   EWS Error code
+ * @param      rcode   Error code
  * @param      mt      Warning message text
  *
  * @return     *this
@@ -5652,7 +5806,7 @@ mResponseMessageType& mResponseMessageType::warning(const std::string& rcode, co
 /**
  * @brief      Set response message to error state
  *
- * @param      rcode   EWS Error code
+ * @param      rcode   Error code
  * @param      mt      Error message text
  *
  * @return     *this

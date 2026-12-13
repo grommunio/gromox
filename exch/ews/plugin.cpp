@@ -22,7 +22,7 @@
 #include <gromox/propval.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/svc_loader.hpp>
-#include "hash.hpp"
+#include "../wsbase/hash.hpp"
 #include "requests.hpp"
 #include "soaperror.hpp"
 #include "soaputil.hpp"
@@ -352,8 +352,8 @@ http_status EWSPlugin::dispatch(detail::ContextKey ctx_id, HTTP_AUTH_INFO &auth_
 		     len > INT_MAX ? INT_MAX : static_cast<int>(len), static_cast<const char *>(data));
 
 	XMLElement *responseContainer = context.response().body->InsertNewChildElement(request->Name());
-	responseContainer->SetAttribute("xmlns:m", Structures::NS_EWS_Messages::NS_URL);
-	responseContainer->SetAttribute("xmlns:t", Structures::NS_EWS_Types::NS_URL);
+	responseContainer->SetAttribute("xmlns:m", Structures::NS_Messages::NS_URL);
+	responseContainer->SetAttribute("xmlns:t", Structures::NS_Types::NS_URL);
 	if (enableLog && request_logging)
 		mlog(LV_DEBUG, "[ews#%d]%s Processing %s", ctx_id, timestamp().c_str(), request->Name());
 	auto handler = requestMap.find(request->Name());
@@ -525,7 +525,7 @@ static std::unique_ptr<EWSPlugin> g_ews_plugin; ///< Current plugin
  */
 static BOOL ews_init(const struct dlfuncs &apidata)
 {
-	link_api(apidata);
+	wsbase::link_api(apidata);
 	LINK_HPM_API(apidata)
 	HPM_INTERFACE ifc{};
 	ifc.preproc = &EWSPlugin::preproc;
@@ -614,8 +614,8 @@ int EWSContext::notify()
 	mGetStreamingEventsResponseMessage& msg = data.ResponseMessages.emplace_back();
 	SOAP::Envelope envelope(plugin().server_version(), SOAP::Envelope::WITHOUT_DECL);
 	tinyxml2::XMLElement *response = envelope.body->InsertNewChildElement("m:GetStreamingEventsResponse");
-	response->SetAttribute("xmlns:m", Structures::NS_EWS_Messages::NS_URL);
-	response->SetAttribute("xmlns:t", Structures::NS_EWS_Types::NS_URL);
+	response->SetAttribute("xmlns:m", Structures::NS_Messages::NS_URL);
+	response->SetAttribute("xmlns:t", Structures::NS_Types::NS_URL);
 	auto flush = [&]() {
 		data.serialize(response);
 		envelope.doc.Print(&printer);

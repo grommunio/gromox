@@ -26,9 +26,9 @@
 
 struct DB_NOTIFY;
 
-namespace gromox::EWS::detail {
+namespace gromox::wsbase::detail {
 
-struct AttachmentInstanceKey {
+struct GX_EXPORT AttachmentInstanceKey {
 	std::string dir;
 	uint64_t mid;
 	uint32_t aid;
@@ -37,7 +37,7 @@ struct AttachmentInstanceKey {
 	{return mid == o.mid && aid == o.aid && dir == o.dir;}
 };
 
-struct MessageInstanceKey {
+struct GX_EXPORT MessageInstanceKey {
 	std::string dir;
 	uint64_t mid;
 
@@ -48,7 +48,7 @@ struct MessageInstanceKey {
 using ExmdbSubscriptionKey = std::pair<std::string, uint32_t>;
 using ContextKey = int;
 
-struct EmbeddedInstanceKey {
+struct GX_EXPORT EmbeddedInstanceKey {
 	std::string dir;
 	uint32_t aid;
 
@@ -56,29 +56,29 @@ struct EmbeddedInstanceKey {
 	{ return aid == o.aid && dir == o.dir; }
 };
 
-extern void *stack_alloc(size_t);
+extern GX_EXPORT void *stack_alloc(size_t);
 
-} // namespace gromox::EWS::detail
+} // namespace gromox::wsbase::detail
 
-template<> struct std::hash<gromox::EWS::detail::AttachmentInstanceKey> {
-	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::AttachmentInstanceKey &) CONST_BEFORE_CXX23 noexcept;
+template<> struct GX_EXPORT std::hash<gromox::wsbase::detail::AttachmentInstanceKey> {
+	STATIC_IN_CXX23 size_t operator()(const gromox::wsbase::detail::AttachmentInstanceKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
-template<> struct std::hash<gromox::EWS::detail::ExmdbSubscriptionKey> {
-	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::ExmdbSubscriptionKey &) CONST_BEFORE_CXX23 noexcept;
+template<> struct GX_EXPORT std::hash<gromox::wsbase::detail::ExmdbSubscriptionKey> {
+	STATIC_IN_CXX23 size_t operator()(const gromox::wsbase::detail::ExmdbSubscriptionKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
-template<> struct std::hash<gromox::EWS::detail::MessageInstanceKey> {
-	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::MessageInstanceKey &) CONST_BEFORE_CXX23 noexcept;
+template<> struct GX_EXPORT std::hash<gromox::wsbase::detail::MessageInstanceKey> {
+	STATIC_IN_CXX23 size_t operator()(const gromox::wsbase::detail::MessageInstanceKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
-template<> struct std::hash<gromox::EWS::detail::EmbeddedInstanceKey> {
-	STATIC_IN_CXX23 size_t operator()(const gromox::EWS::detail::EmbeddedInstanceKey &) CONST_BEFORE_CXX23 noexcept;
+template<> struct GX_EXPORT std::hash<gromox::wsbase::detail::EmbeddedInstanceKey> {
+	STATIC_IN_CXX23 size_t operator()(const gromox::wsbase::detail::EmbeddedInstanceKey &) CONST_BEFORE_CXX23 noexcept;
 };
 
-namespace gromox::EWS {
+namespace gromox::wsbase {
 
-extern void link_api(const dlfuncs &);
+extern GX_EXPORT void link_api(const dlfuncs &);
 
 /**
  * Mailbox backend of one front end
@@ -88,11 +88,10 @@ extern void link_api(const dlfuncs &);
  * @timestampFormat:     Format specification for log timestamps or empty to
  *                       disable timestamps
  * @lenient_change_keys: Accept UpdateItem without the current change key
- * @max_sync_changes:    SyncFolderItems items per page. Clamps client
- *                       MaxChangesReturned, 0=unlimited. Matches EXC's
- *                       512 limit.
- * @max_get_items:       Optional GetItem batch cap, 0=unlimited (EXC does not
- *                       cap this. On overflow, yields ErrorServerBusy).
+ * @max_sync_changes:    Changes per page of a folder synchronization. Clamps
+ *                       what the client asks for, 0=unlimited. EXC has 512.
+ * @max_get_items:       Optional cap on the items of one get_items call.
+ *                       0=unlimited. On overflow, yields ErrorServerBusy.
  * @max_pending_events:  Per-subscription undelivered streaming-event cap,
  *                       0=unlimited. Backlog past this faults the subscription
  *                       out so the client re-subscribes and resyncs, instead
@@ -105,16 +104,16 @@ extern void link_api(const dlfuncs &);
  * Holds the exmdb function table, the instance cache, the subscription
  * bookkeeping and the tunables.
  */
-class backend {
+class GX_EXPORT backend {
 	public:
-	struct no_services_t {};
+	struct GX_EXPORT no_services_t {};
 
 	explicit backend(const char *tag);
 	backend(const char *tag, no_services_t);
 	virtual ~backend();
 	NOMOVE(backend);
 
-	struct _exmdb {
+	struct GX_EXPORT _exmdb {
 		explicit _exmdb(const char *tag);
 		explicit _exmdb(no_services_t) {}
 
@@ -129,7 +128,7 @@ class backend {
 		void (*register_proc)(void *) = nullptr;
 	} exmdb;
 
-	struct ExmdbInstance {
+	struct GX_EXPORT ExmdbInstance {
 		const backend &plugin; ///< Backend used to release the instance
 		std::string dir; ///< Home directory of domain or user
 		uint32_t instanceId; ///< Instance ID
@@ -146,7 +145,7 @@ class backend {
 	/**
 	 * @brief      Subscription management struct
 	 */
-	struct SubManager {
+	struct GX_EXPORT SubManager {
 		SubManager(const char *, const backend &);
 		~SubManager();
 		NOMOVE(SubManager);
@@ -159,7 +158,7 @@ class backend {
 		std::unordered_set<uint64_t> folders; ///< Subscribed folder GC values, empty for all
 		std::list<Structures::sNotificationEvent> events; ///< Events that occurred since last check
 		detail::ContextKey waitingContext = -1; ///< ID of context waiting for events
-		bool overflow = false; ///< Backlog hit ews_max_pending_events; faulted out so the client re-subscribes and resyncs
+		bool overflow = false; ///< Backlog hit max_pending_events; faulted out so the client re-subscribes and resyncs
 	};
 
 	void start(void (*)(const char *, BOOL, uint32_t, const DB_NOTIFY *));
@@ -204,7 +203,7 @@ class backend {
 	private:
 	template<typename T> using sptr = std::shared_ptr<T>;
 
-	struct WakeupNotify {
+	struct GX_EXPORT WakeupNotify {
 		inline WakeupNotify(const backend &b, detail::ContextKey id) : be(b), ctx_id(id) {}
 		const backend &be;
 		detail::ContextKey ctx_id;
@@ -226,7 +225,7 @@ class backend {
 	 * Once stored, only copies of the stored elements can be retrieved to avoid
 	 * asynchronous destruction during access (use std::shared_ptr).
 	 */
-	class ObjectCache {
+	class GX_EXPORT ObjectCache {
 		private:
 		mutable std::mutex objectLock; ///< Mutex to protect object map
 		using Container = std::pair<gromox::time_point, CacheObj>;

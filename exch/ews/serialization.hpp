@@ -19,8 +19,10 @@
 #include <fmt/format.h>
 #include <gromox/clock.hpp>
 #include <gromox/util.hpp>
-#include "exceptions.hpp"
-#include "structures.hpp"
+#include "../wsbase/exceptions.hpp"
+#include "plugin.hpp"
+#include "../wsbase/structures.hpp"
+#include "soaperror.hpp"
 
 namespace gromox::EWS::Serialization {
 

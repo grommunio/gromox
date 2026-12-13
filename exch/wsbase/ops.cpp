@@ -32,11 +32,11 @@
 #include "exceptions.hpp"
 #include "ops.hpp"
 
-namespace gromox::EWS::Requests {
+namespace gromox::wsbase::Requests {
 
 using namespace gromox;
-using namespace gromox::EWS::Exceptions;
-using namespace gromox::EWS::Structures;
+using namespace gromox::wsbase::Exceptions;
+using namespace gromox::wsbase::Structures;
 
 static inline std::string &tolower_inplace(std::string &str)
 {
@@ -137,7 +137,7 @@ static RESTRICTION copyLeaf(const RESTRICTION &r)
  * Private items have PR_SENSITIVITY set to SENSITIVITY_PRIVATE, public
  * items are all others.
  */
-RESTRICTION *matchPrivate(bool priv)
+static RESTRICTION *matchPrivate(bool priv)
 {
 	auto eq = context::construct<RESTRICTION_PROPERTY>();
 	eq->relop = priv ? relop::eq : relop::ne;
@@ -162,9 +162,9 @@ RESTRICTION *matchPrivate(bool priv)
  *   node0 that property has ID 0.
  * - A node that tests no single property is replaced by RES_EXIST on
  *   property ID 0, which matches no item, unless the reader may read
- *   every property of every item. EWS builds no such nodes.
+ *   every property of every item. tRestriction builds no such nodes.
  */
-void limitRestriction(const sShape &shape, RESTRICTION &r)
+static void limitRestriction(const sShape &shape, RESTRICTION &r)
 {
 	switch (r.rt) {
 	case mapi_rtype::r_and:
@@ -229,7 +229,7 @@ void limitRestriction(const sShape &shape, RESTRICTION &r)
  *
  * @return     Whether private items need a table of their own
  */
-bool limitQuery(const sShape &shape, RESTRICTION *&res,
+static bool limitQuery(const sShape &shape, RESTRICTION *&res,
     SORTORDER_SET *&sort, SORTORDER_SET *&privSort)
 {
 	privSort = nullptr;
@@ -347,7 +347,7 @@ void findpeople_search_recipient_history(const context &ctx,
  * substring, using the same restriction as g-web's own ResolveNamesModule::
  * searchContactsFolders()/getAmbigiousContactRestriction().
  */
-void findpeople_search_contacts(const context &ctx,
+static void findpeople_search_contacts(const context &ctx,
     const std::string &query, std::vector<tPersona> &out) try
 {
 	if (query.empty())
@@ -561,7 +561,7 @@ mFindPeopleResponse execute(mFindPeopleRequest &&request, const context &ctx)
 			msg.FirstMatchingRowIndex = 0;
 			msg.FirstLoadedRowIndex = 0;
 		}
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		mFindPeopleResponse errdata(err);
 		return errdata;
 	}
@@ -588,11 +588,11 @@ mCreateFolderResponse execute(mCreateFolderRequest &&request, const context &ctx
 
 	for (const sFolder &folder : request.Folders) try {
 		if (!hasAccess)
-			throw EWSError::AccessDenied(E3191);
+			throw mb_error::AccessDenied(E3191);
 		mCreateFolderResponseMessage msg;
 		msg.Folders.emplace_back(ctx.create(dir, parent, folder));
 		data.ResponseMessages.emplace_back(std::move(msg)).success();
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
 
@@ -608,16 +608,16 @@ static void updateOccRef(const context &ctx, const tItemId &refId,
 	ctx.validate(rdir, oid);
 	auto rights = ctx.permissions(rdir, pf.folderId);
 	if (!(rights & frightsEditAny))
-		throw EWSError::AccessDenied(E3525);
+		throw mb_error::AccessDenied(E3525);
 	/* The response is built from the content of the referenced item */
 	if (!(rights & frightsReadAny))
-		throw EWSError::AccessDenied(E3602);
+		throw mb_error::AccessDenied(E3602);
 	ctx.assertCanReadPrivate(rdir, pf, rights, oid.messageId());
 	ctx.checkOccurrence(rdir, oid.messageId(), oid.basedate);
 	/* A declined occurrence goes once the reply is out */
 	if (resp == respDeclined && send_message) {
 		if (!(rights & frightsDeleteAny))
-			throw EWSError::AccessDenied(E3131);
+			throw mb_error::AccessDenied(E3131);
 		declinedOcc.emplace(oid);
 		return;
 	}
@@ -678,9 +678,9 @@ static void updateRef(const context &ctx, const tItemId &refId,
 	ctx.validate(rdir, mid);
 	auto rights = ctx.permissions(rdir, pf.folderId);
 	if (!(rights & frightsEditAny))
-		throw EWSError::AccessDenied(E3526);
+		throw mb_error::AccessDenied(E3526);
 	if (!(rights & frightsReadAny))
-		throw EWSError::AccessDenied(E3602);
+		throw mb_error::AccessDenied(E3602);
 	ctx.assertCanReadPrivate(rdir, pf, rights, mid.messageId());
 	/* Accepting writes the meeting into the calendar of the same store */
 	if ((resp == respAccepted || resp == respTentative) &&
@@ -688,7 +688,7 @@ static void updateRef(const context &ctx, const tItemId &refId,
 		auto cal = ctx.permissions(rdir, eid_t(1, PRIVATE_FID_CALENDAR));
 		if (!(cal & frightsOwner) &&
 		    (cal & (frightsCreate | frightsEditAny)) != (frightsCreate | frightsEditAny))
-			throw EWSError::AccessDenied(E3600);
+			throw mb_error::AccessDenied(E3600);
 	}
 	const char *username = ctx.effectiveUser(pf);
 	/*
@@ -753,14 +753,14 @@ static void updateRef(const context &ctx, const tItemId &refId,
 		}
 		auto calRights = declinedCal ? ctx.permissions(calDir, calFid) : 0;
 		if (declinedCal && !(calRights & frightsDeleteAny))
-			throw EWSError::AccessDenied(E3131);
+			throw mb_error::AccessDenied(E3131);
 		/* The response status is also written to the calendar item */
 		if (declinedCal && (calDir != rdir || *declinedCal != mid.messageId()) &&
 		    !(calRights & frightsEditAny))
-			throw EWSError::AccessDenied(E3603);
+			throw mb_error::AccessDenied(E3603);
 	}
 	if (!ctx.setItemProps(rdir, username, mid.messageId(), proplist))
-		throw EWSError::ItemSave(E3409);
+		throw mb_error::ItemSave(E3409);
 	if (resp == respAccepted || resp == respTentative) {
 		auto cal = ctx.createCalendarItemFromMeetingRequest(refId, resp,
 		           principal ? &*principal : nullptr, calDate);
@@ -781,7 +781,7 @@ static void updateRef(const context &ctx, const tItemId &refId,
 			};
 			TPROPVAL_ARRAY calProps{std::size(cprops), cprops};
 			if (!ctx.setItemProps(calDir, username, *declinedCal, calProps))
-				throw EWSError::ItemSave(E3582);
+				throw mb_error::ItemSave(E3582);
 		}
 		calItem->emplace(calDir, *declinedCal);
 	}
@@ -880,7 +880,7 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 		std::string dir = ctx.getDir(*targetFolder);
 		if (!(ctx.permissions(dir, targetFolder->folderId) &
 		    (frightsOwner | frightsCreate)))
-			throw EWSError::AccessDenied(E3130);
+			throw mb_error::AccessDenied(E3130);
 
 		if (auto srr = std::get_if<tSuppressReadReceipt>(&item)) {
 			/* Response object, nothing is stored or sent */
@@ -918,7 +918,7 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 			auto flags = content->proplist.get<uint32_t>(PR_MESSAGE_FLAGS);
 			uint32_t newFlags = (flags != nullptr ? *flags : 0) | MSGFLAG_UNSENT;
 			if (content->proplist.set(PR_MESSAGE_FLAGS, &newFlags) == ecServerOOM)
-				throw EWSError::NotEnoughMemory(E3358);
+				throw mb_error::NotEnoughMemory(E3358);
 		}
 
 		if (isMessageLike &&
@@ -933,14 +933,19 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 				sender = ctx.auth_info().username;
 
 			if (sender != nullptr && *sender != '\0') {
+				/* Like submitIdentity: the address is the last resort */
+				std::string name;
+				if (!mysql_adaptor_get_user_displayname(sender, name) ||
+				    name.empty())
+					name = sender;
 				content->proplist.set(PR_SENT_REPRESENTING_ADDRTYPE, "SMTP");
 				content->proplist.set(PR_SENDER_ADDRTYPE, "SMTP");
 				content->proplist.set(PR_SENT_REPRESENTING_EMAIL_ADDRESS, sender);
 				content->proplist.set(PR_SENDER_EMAIL_ADDRESS, sender);
 				content->proplist.set(PR_SENT_REPRESENTING_SMTP_ADDRESS, sender);
 				content->proplist.set(PR_SENDER_SMTP_ADDRESS, sender);
-				content->proplist.set(PR_SENT_REPRESENTING_NAME, sender);
-				content->proplist.set(PR_SENDER_NAME, sender);
+				content->proplist.set(PR_SENT_REPRESENTING_NAME, name.c_str());
+				content->proplist.set(PR_SENDER_NAME, name.c_str());
 			}
 		}
 
@@ -1055,11 +1060,11 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 		auto now = context::construct<uint64_t>(rop_util_current_nttime());
 		if (!content->proplist.has(PR_MESSAGE_DELIVERY_TIME) &&
 		    content->proplist.set(PR_MESSAGE_DELIVERY_TIME, now) == ecServerOOM)
-			throw EWSError::NotEnoughMemory(E3358);
+			throw mb_error::NotEnoughMemory(E3358);
 		if ((send_message && isMessageLike) ||
 		    !content->proplist.has(PR_CLIENT_SUBMIT_TIME))
 			if (content->proplist.set(PR_CLIENT_SUBMIT_TIME, now) == ecServerOOM)
-				throw EWSError::NotEnoughMemory(E3358);
+				throw mb_error::NotEnoughMemory(E3358);
 		/* Send first so that a failed send leaves no copy behind */
 		if (isMessageLike && !isResponse && send_message)
 			ctx.send(dir, 0, *content);
@@ -1082,13 +1087,13 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 			uint64_t newMid;
 			if (!ctx.be().exmdb.allocate_message_id(dir.c_str(),
 				sentitems.folderId, &newMid))
-				throw EWSError::InternalServerError(E3424);
+				throw mb_error::InternalServerError(E3424);
 			BOOL result;
 			auto messageId = *content->proplist.get<const uint64_t>(PidTagMid);
 			if (!ctx.be().exmdb.movecopy_message(dir.c_str(), CP_ACP,
 				messageId, sentitems.folderId, newMid, false, &result)
 				|| !result)
-				throw EWSError::InternalServerError(E3427);
+				throw mb_error::InternalServerError(E3427);
 			const char* username = ctx.effectiveUser(sentitems);
 			TAGGED_PROPVAL props[] = {
 				{PR_MESSAGE_CLASS, deconst("IPM.Schedule.Meeting.Request")},
@@ -1098,12 +1103,12 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 			};
 			TPROPVAL_ARRAY proplist{std::size(props), props};
 			if (!ctx.setItemProps(dir, username, newMid, proplist))
-				throw EWSError::ItemSave(E3410);
+				throw mb_error::ItemSave(E3410);
 			MESSAGE_CONTENT *sendcontent = nullptr;
 			if (!ctx.be().exmdb.read_message(dir.c_str(),
 				username, CP_ACP, newMid, &sendcontent)
 				|| sendcontent == nullptr)
-				throw EWSError::ItemNotFound(E3391);
+				throw mb_error::ItemNotFound(E3391);
 			ctx.send(dir, messageId, *sendcontent);
 			/* Exchange reports MeetingRequestWasSent from now on */
 			ctx.markInvited(dir, *targetFolder, messageId);
@@ -1119,7 +1124,7 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 		}
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
 
@@ -1146,7 +1151,7 @@ mCreateAttachmentResponse execute(mCreateAttachmentRequest &&request, const cont
 		// XXX: Permission check is wrong; we must check whether message can be modified
 		auto rights = ctx.permissions(dir, parentFolder.folderId);
 		if (!(rights & frightsEditAny))
-			throw EWSError::AccessDenied(E3190);
+			throw mb_error::AccessDenied(E3190);
 		ctx.assertCanReadPrivate(dir, parentFolder, rights, mid.messageId());
 
 		for (const tFileAttachment &att : request.Attachments) try {
@@ -1155,7 +1160,7 @@ mCreateAttachmentResponse execute(mCreateAttachmentRequest &&request, const cont
 			uint32_t aInstId = 0, aNum = 0;
 			if (!ctx.be().exmdb.create_attachment_instance(dir.c_str(),
 			    mInst->instanceId, &aInstId, &aNum))
-				throw EWSError::ItemSave(E3094);
+				throw mb_error::ItemSave(E3094);
 
 			static constexpr uint32_t rendpos = UINT32_MAX;
 			mapitime_t modtime = rop_util_current_nttime();
@@ -1169,7 +1174,7 @@ mCreateAttachmentResponse execute(mCreateAttachmentRequest &&request, const cont
 			PROBLEM_ARRAY initProblems;
 			if (!ctx.be().exmdb.set_instance_properties(dir.c_str(),
 			    aInstId, &initList, &initProblems))
-				throw EWSError::ItemSave(E3429);
+				throw mb_error::ItemSave(E3429);
 
 			ATTACHMENT_CONTENT ac{};
 			auto props = att.props();
@@ -1179,25 +1184,25 @@ mCreateAttachmentResponse execute(mCreateAttachmentRequest &&request, const cont
 			PROBLEM_ARRAY problems;
 			if (!ctx.be().exmdb.write_attachment_instance(dir.c_str(),
 			    aInstId, &ac, false, &problems))
-				throw EWSError::ItemSave(E3430);
+				throw mb_error::ItemSave(E3430);
 			ec_error_t err;
 			if (!ctx.be().exmdb.flush_instance(dir.c_str(),
 			    aInstId, &err) || err != ecSuccess)
-				throw EWSError::ItemSave(E3431);
+				throw mb_error::ItemSave(E3431);
 			ctx.stampInstance(dir, mid.messageId(), mInst->instanceId);
 			if (!ctx.be().exmdb.flush_instance(dir.c_str(),
 			    mInst->instanceId, &err) || err != ecSuccess)
-				throw EWSError::ItemSave(E3476);
+				throw mb_error::ItemSave(E3476);
 
 			mCreateAttachmentResponseMessage msg;
 			sAttachmentId aid(ctx.getItemEntryId(dir, mid.messageId()), aNum);
 			msg.Attachments.emplace_back(ctx.loadAttachment(dir, aid));
 			msg.success();
 			data.ResponseMessages.emplace_back(std::move(msg));
-		} catch (const EWSError &err) {
+		} catch (const mb_error &err) {
 			data.ResponseMessages.emplace_back(err);
 		}
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
 
@@ -1226,19 +1231,19 @@ mDeleteAttachmentResponse execute(mDeleteAttachmentRequest &&request, const cont
 		// XXX: Permission check is wrong; we must check whether message can be modified
 		auto rights = ctx.permissions(dir, parentFolder.folderId);
 		if (!(rights & frightsEditAny))
-			throw EWSError::AccessDenied(E3444);
+			throw mb_error::AccessDenied(E3444);
 		ctx.assertCanReadPrivate(dir, parentFolder, rights, aid.messageId());
 
 		auto mInst = ctx.be().loadCurrentMessageInstance(dir,
 		             parentFolder.folderId, aid.messageId(), true);
 		if (!ctx.be().exmdb.delete_message_instance_attachment(dir.c_str(),
 		    mInst->instanceId, aid.attachment_num))
-			throw EWSError::ItemSave(E3432);
+			throw mb_error::ItemSave(E3432);
 		ctx.stampInstance(dir, aid.messageId(), mInst->instanceId);
 		ec_error_t err;
 		if (!ctx.be().exmdb.flush_instance(dir.c_str(),
 		    mInst->instanceId, &err) || err != ecSuccess)
-			throw EWSError::ItemSave(E3433);
+			throw mb_error::ItemSave(E3433);
 		/*
 		 * Keep the message instance. A reload would renumber the
 		 * attachments and shift the AttachmentIds the client holds.
@@ -1260,7 +1265,7 @@ mDeleteAttachmentResponse execute(mDeleteAttachmentRequest &&request, const cont
 		}
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
 
@@ -1286,7 +1291,7 @@ mDeleteFolderResponse execute(mDeleteFolderRequest &&request, const context &ctx
 	for (const tFolderId &folderId : request.FolderIds) try {
 		sFolderSpec folder = ctx.resolveFolder(folderId);
 		if (folder.isDistinguished())
-			throw EWSError::DeleteDistinguishedFolder(E3156);
+			throw mb_error::DeleteDistinguishedFolder(E3156);
 		std::string dir = ctx.getDir(folder);
 		TPROPVAL_ARRAY parentProps = ctx.getFolderProps(dir, folder.folderId, parentTags);
 		auto parentFolderId = parentProps.get<const uint64_t>(parentFidTag);
@@ -1297,13 +1302,13 @@ mDeleteFolderResponse execute(mDeleteFolderRequest &&request, const context &ctx
 
 		if (request.DeleteType == Enum::MoveToDeletedItems) {
 			if (folder.location == folder.PUBLIC)
-				throw EWSError::MoveCopyFailed(E3158);
+				throw mb_error::MoveCopyFailed(E3158);
 			uint32_t accountId = ctx.getAccountId(ctx.auth_info().username, false);
 			uint64_t newParentId = eid_t(1, PRIVATE_FID_DELETED_ITEMS);
 			ctx.moveCopyFolder(dir, folder, newParentId, accountId, false);
 		} else {
 			if (!(ctx.permissions(dir, folder.folderId) & frightsOwner))
-				throw EWSError::AccessDenied(E3573);
+				throw mb_error::AccessDenied(E3573);
 			bool hard = request.DeleteType == Enum::HardDelete;
 			/* exmdb only deletes empty folders, Exchange takes the content along */
 			uint32_t flags = DEL_MESSAGES | DEL_FOLDERS | DEL_ASSOCIATED |
@@ -1312,14 +1317,14 @@ mDeleteFolderResponse execute(mDeleteFolderRequest &&request, const context &ctx
 			if (!ctx.be().exmdb.empty_folder(dir.c_str(), CP_ACP,
 			    ctx.effectiveUser(folder), folder.folderId, flags,
 			    &partial) || partial)
-				throw EWSError::CannotDeleteObject(E3574);
+				throw mb_error::CannotDeleteObject(E3574);
 			BOOL result;
 			if (!ctx.be().exmdb.delete_folder(dir.c_str(), CP_ACP,
 			    folder.folderId, hard ? TRUE : false, &result) || !result)
-				throw EWSError::CannotDeleteObject(E3165);
+				throw mb_error::CannotDeleteObject(E3165);
 		}
 		data.ResponseMessages.emplace_back().success();
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
 
@@ -1348,7 +1353,7 @@ mDeleteItemResponse execute(mDeleteItemRequest &&request, const context &ctx)
 		ctx.validate(dir, meid);
 		auto rights = ctx.permissions(dir, parent.folderId);
 		if (!(rights & frightsDeleteAny))
-			throw EWSError::AccessDenied(E3131);
+			throw mb_error::AccessDenied(E3131);
 		ctx.assertCanReadPrivate(dir, parent, rights, meid.messageId());
 
 		std::optional<uint32_t> basedate;
@@ -1376,14 +1381,14 @@ mDeleteItemResponse execute(mDeleteItemRequest &&request, const context &ctx)
 		} else if (request.DeleteType == Enum::MoveToDeletedItems) {
 			uint64_t newMid = 0;
 			if (!exmdb.allocate_message_id(dir.c_str(), parent.folderId, &newMid))
-				throw EWSError::MoveCopyFailed(E3425);
+				throw mb_error::MoveCopyFailed(E3425);
 
 			sFolderSpec deletedItems = ctx.resolveFolder(tDistinguishedFolderId(Enum::deleteditems));
 			BOOL result = false;
 			if (!exmdb.movecopy_message(dir.c_str(), CP_ACP,
 			    meid.messageId(), deletedItems.folderId, newMid,
 			    TRUE, &result) || !result)
-				throw EWSError::MoveCopyFailed(E3133);
+				throw mb_error::MoveCopyFailed(E3133);
 
 			data.ResponseMessages.emplace_back().success();
 		} else {
@@ -1394,11 +1399,11 @@ mDeleteItemResponse execute(mDeleteItemRequest &&request, const context &ctx)
 			if (!ctx.be().exmdb.delete_messages(dir.c_str(),
 			    CP_ACP, ctx.effectiveUser(parent), fid, {&eid, 1},
 			    hardDelete, &partial) || partial)
-				throw EWSError::CannotDeleteObject(E3134);
+				throw mb_error::CannotDeleteObject(E3134);
 
 			data.ResponseMessages.emplace_back().success();
 		}
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
 
@@ -1427,14 +1432,14 @@ mEmptyFolderResponse execute(mEmptyFolderRequest &&request, const context &ctx)
 		sFolderSpec folder = ctx.resolveFolder(folderId);
 		std::string dir = ctx.getDir(folder);
 		if (!(ctx.permissions(dir, folder.folderId) & frightsDeleteAny))
-			throw EWSError::AccessDenied(E3179);
+			throw mb_error::AccessDenied(E3179);
 		const char* username = ctx.effectiveUser(folder);
 		BOOL partial;
 		if (!ctx.be().exmdb.empty_folder(dir.c_str(), CP_ACP,
 		    username, folder.folderId, deleteFlags, &partial) || partial)
-			throw EWSError::CannotEmptyFolder(E3180);
+			throw mb_error::CannotEmptyFolder(E3180);
 		data.ResponseMessages.emplace_back().success();
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
 
@@ -1479,7 +1484,7 @@ folder_result find_folders(const context &ctx, const folder_query &q,
 	const sFolderSpec &folder = q.parent;
 	std::string dir = ctx.getDir(folder);
 	if (!(itemRights(ctx, dir, folder.folderId) & (frightsVisible | fbRights)))
-		throw EWSError::AccessDenied(E3218);
+		throw mb_error::AccessDenied(E3218);
 
 	/* Named properties differ per store */
 	sGetNameId getId = [&](const PROPERTY_NAME &name) { return ctx.getNamedPropId(dir, name); };
@@ -1489,7 +1494,7 @@ folder_result find_folders(const context &ctx, const folder_query &q,
 	const char *username = ctx.effectiveUser(folder);
 	if (!exmdb.load_hierarchy_table(dir.c_str(), folder.folderId,
 	    username, tableFlags, res, &tableId, &rowCount))
-		throw EWSError::FolderPropertyRequestFailed(E3219);
+		throw mb_error::FolderPropertyRequestFailed(E3219);
 	auto unloadTable = HX::make_scope_exit([&, tableId]{exmdb.unload_table(dir.c_str(), tableId);});
 	folder_result out;
 	if (!rowCount) {
@@ -1507,7 +1512,7 @@ folder_result find_folders(const context &ctx, const folder_query &q,
 		results = std::min(q.limit, results);
 	if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
 	    CP_UTF8, tableId, tags, offset, results, &table))
-		throw EWSError::InternalServerError(E3608);
+		throw mb_error::InternalServerError(E3608);
 	out.folders.reserve(results);
 
 	for (const TPROPVAL_ARRAY &props : table) {
@@ -1607,11 +1612,11 @@ find_result find_items(const context &ctx, const find_query &q,
 	std::string dir = ctx.getDir(folder);
 	auto rights = itemRights(ctx, dir, folder.folderId);
 	if (!(rights & itemReadRights))
-		throw EWSError::AccessDenied(E3244);
+		throw mb_error::AccessDenied(E3244);
 
 	/* Such a table spans the store and ignores folder rights */
 	if (q.table_flags & TABLE_FLAG_CONVERSATIONMEMBERS && !ctx.actsAsOwner(dir))
-		throw EWSError::AccessDenied(E3628);
+		throw mb_error::AccessDenied(E3628);
 	ctx.restrictShape(dir, folder, rights, shape);
 
 	/* Named properties differ per store */
@@ -1643,12 +1648,12 @@ find_result find_items(const context &ctx, const find_query &q,
 	uint32_t tableId = 0, rowCount = 0, privTable = 0, privCount = 0;
 	if (!exmdb.load_content_table(dir.c_str(), CP_UTF8, folder.folderId,
 	    "", q.table_flags, res, sort, &tableId, &rowCount))
-		throw EWSError::ItemPropertyRequestFailed(E3245);
+		throw mb_error::ItemPropertyRequestFailed(E3245);
 	auto unloadTable = HX::make_scope_exit([&, tableId]{exmdb.unload_table(dir.c_str(), tableId);});
 	if (split && !exmdb.load_content_table(dir.c_str(), CP_UTF8,
 	    folder.folderId, "", q.table_flags, privRes, privSort,
 	    &privTable, &privCount))
-		throw EWSError::ItemPropertyRequestFailed(E3245);
+		throw mb_error::ItemPropertyRequestFailed(E3245);
 	auto unloadPriv = HX::make_scope_exit([&, privTable] {
 		if (split)
 			exmdb.unload_table(dir.c_str(), privTable);
@@ -1698,13 +1703,13 @@ find_result find_items(const context &ctx, const find_query &q,
 		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
 		    CP_UTF8, tableId, tags, offset,
 		    std::min(results, pubCount - offset), &table))
-			throw EWSError::InternalServerError(E3608);
+			throw mb_error::InternalServerError(E3608);
 	if (offset + results > pubCount) {
 		uint32_t privOffset = offset > pubCount ? offset - pubCount : 0;
 		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
 		    CP_UTF8, privTable, tags, privOffset,
 		    offset + results - pubCount - privOffset, &privRows))
-			throw EWSError::InternalServerError(E3608);
+			throw mb_error::InternalServerError(E3608);
 	}
 	rows.insert(rows.end(), table.pparray, table.pparray + table.count);
 	rows.insert(rows.end(), privRows.pparray, privRows.pparray + privRows.count);
@@ -1754,11 +1759,11 @@ find_result find_items(const context &ctx, const find_query &q,
 			 * PidLidAppointmentRecur blob that cannot be parsed,
 			 * must not take down the response for the whole folder.
 			 */
-			mlog(LV_WARN, "ews: FindItem skipped an item in %s: %s",
-			     dir.c_str(), err.what());
+			mlog(LV_WARN, "%s: FindItem skipped an item in %s: %s",
+			     ctx.be().tag, dir.c_str(), err.what());
 		} catch (const InputError &err) {
-			mlog(LV_WARN, "ews: FindItem skipped an item in %s: %s",
-			     dir.c_str(), err.what());
+			mlog(LV_WARN, "%s: FindItem skipped an item in %s: %s",
+			     ctx.be().tag, dir.c_str(), err.what());
 		}
 	}
 	if (paging != nullptr)
@@ -1817,13 +1822,13 @@ mGetAttachmentResponse execute(mGetAttachmentRequest &&request, const context &c
 		ctx.validate(dir, aid);
 		auto rights = ctx.permissions(dir, parentFolder.folderId);
 		if (!(rights & frightsReadAny))
-			throw EWSError::AccessDenied(E3135);
+			throw mb_error::AccessDenied(E3135);
 		ctx.assertCanReadPrivate(dir, parentFolder, rights, aid.messageId());
 		mGetAttachmentResponseMessage msg;
 		msg.Attachments.emplace_back(ctx.loadAttachment(dir, aid));
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
 
@@ -1854,12 +1859,12 @@ mGetFolderResponse execute(mGetFolderRequest &&request, const context &ctx)
 		folder.normalize();
 		std::string dir = ctx.getDir(folder);
 		if (!(itemRights(ctx, dir, folder.folderId) & (frightsVisible | fbRights)))
-			throw EWSError::AccessDenied(E3136);
+			throw mb_error::AccessDenied(E3136);
 		mGetFolderResponseMessage msg;
 		msg.Folders.emplace_back(ctx.loadFolder(dir, folder.folderId, shape));
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
 
@@ -1871,6 +1876,58 @@ namespace {
 constexpr eid_t rules_inbox(1, PRIVATE_FID_INBOX);
 const PROPERTY_NAME NtFlagRequest = {MNID_ID, PSETID_Common, PidLidFlagRequest};
 const PROPERTY_NAME NtRuleTemplate = {MNID_STRING, PSETID_Gromox, 0, deconst("ews_rule_template")};
+
+/**
+ * Rows of the Inbox rules table that the rule operations manage
+ *
+ * Same selection as grommunio-web: PR_RULE_PROVIDER starting with
+ * "RuleOrganizer". Delegate, out-of-office and import rules are left out.
+ */
+struct rule_row {
+	uint64_t id = 0;
+	uint32_t seq = 0, state = 0;
+	TPROPVAL_ARRAY *props = nullptr;
+};
+
+/**
+ * Mailbox services for the rule mapper
+ */
+class RulesEnv final : public Rules::Env {
+	public:
+	RulesEnv(const context &c, const std::string &d, const std::string &u) :
+		ctx(c), exmdb(c.be().exmdb), dir(d), user(u)
+	{}
+
+	void *alloc(size_t z) override { return context::alloc(z); }
+
+	uint16_t keywords_propid(bool create) override;
+	uint16_t flagrequest_propid(bool create) override;
+
+	const char *resolve_folder(const Rules::FolderRef &, MOVECOPY_ACTION &) override;
+	const char *deleted_items(MOVECOPY_ACTION &) override;
+	const char *resolve_template(const Rules::ItemRef &, REPLY_ACTION &) override;
+	const char *resolve_address(Rules::Address &) override;
+	bool folder_ref(const MOVECOPY_ACTION &, Rules::FolderRef &, bool &) override;
+	bool template_ref(const REPLY_ACTION &, Rules::ItemRef &) override;
+	bool essdn_to_smtp(const char *, std::string &) override;
+	void rollback();
+
+	std::vector<eid_t> created_templates;
+
+	private:
+	uint16_t named(const PROPERTY_NAME &name, bool create)
+	{
+		try {
+			return ctx.getNamedPropId(dir, name, create);
+		} catch (const std::exception &) {
+			return 0;
+		}
+	}
+
+	const context &ctx;
+	const backend::_exmdb &exmdb;
+	std::string dir, user;
+};
 
 }
 
@@ -2100,7 +2157,7 @@ bool RulesEnv::essdn_to_smtp(const char *essdn, std::string &smtp) try
  *
  * @return     Home directory and user name
  */
-std::pair<std::string, std::string>
+static std::pair<std::string, std::string>
 rules_mailbox(const context &ctx, const std::optional<std::string> &smtp)
 {
 	std::string user = smtp && !smtp->empty() ? *smtp : ctx.auth_info().username;
@@ -2108,14 +2165,14 @@ rules_mailbox(const context &ctx, const std::optional<std::string> &smtp)
 	inbox.location = sFolderSpec::PRIVATE;
 	auto dir = ctx.getDir(inbox);
 	if (!(ctx.permissions(dir, inbox.folderId) & frightsOwner))
-		throw EWSError::AccessDenied(E3607);
+		throw mb_error::AccessDenied(E3607);
 	return {std::move(dir), std::move(user)};
 }
 
 /**
  * @brief      Message ids of the Outlook rule blob FAIs in the Inbox
  */
-std::vector<eid_t> find_rule_blobs(const context &ctx, const std::string &dir)
+static std::vector<eid_t> find_rule_blobs(const context &ctx, const std::string &dir)
 {
 	auto &exmdb = ctx.be().exmdb;
 	static constexpr RESTRICTION_EXIST rst_a = {PR_MESSAGE_CLASS};
@@ -2126,7 +2183,7 @@ std::vector<eid_t> find_rule_blobs(const context &ctx, const std::string &dir)
 	uint32_t table_id = 0, count = 0;
 	if (!exmdb.load_content_table(dir.c_str(), CP_ACP, rules_inbox, nullptr,
 	    TABLE_FLAG_ASSOCIATED, &rst_e, nullptr, &table_id, &count))
-		throw EWSError::InternalServerError(E3608);
+		throw mb_error::InternalServerError(E3608);
 	auto cl = HX::make_scope_exit([&]() { exmdb.unload_table(dir.c_str(), table_id); });
 	std::vector<eid_t> mids;
 	if (count == 0)
@@ -2134,7 +2191,7 @@ std::vector<eid_t> find_rule_blobs(const context &ctx, const std::string &dir)
 	static constexpr proptag_t tags[] = {PidTagMid};
 	TARRAY_SET set{};
 	if (!exmdb.query_table(dir.c_str(), nullptr, CP_ACP, table_id, {tags, std::size(tags)}, 0, count, &set))
-		throw EWSError::InternalServerError(E3608);
+		throw mb_error::InternalServerError(E3608);
 	for (const auto &row : set)
 		if (auto mid = row.get<const eid_t>(PidTagMid))
 			mids.emplace_back(*mid);
@@ -2144,12 +2201,13 @@ std::vector<eid_t> find_rule_blobs(const context &ctx, const std::string &dir)
 /**
  * @brief      Load the visible rules of the Inbox, in execution order
  */
-std::vector<rule_row> load_rules(const context &ctx, const std::string &dir, bool all)
+static std::vector<rule_row> load_rules(const context &ctx,
+    const std::string &dir, bool all = false)
 {
 	auto &exmdb = ctx.be().exmdb;
 	uint32_t table_id = 0, count = 0;
 	if (!exmdb.load_rule_table(dir.c_str(), rules_inbox, 0, nullptr, &table_id, &count))
-		throw EWSError::InternalServerError(E3606);
+		throw mb_error::InternalServerError(E3606);
 	auto cl = HX::make_scope_exit([&]() { exmdb.unload_table(dir.c_str(), table_id); });
 	std::vector<rule_row> rows;
 	if (count == 0)
@@ -2160,7 +2218,7 @@ std::vector<rule_row> load_rules(const context &ctx, const std::string &dir, boo
 	};
 	TARRAY_SET set{};
 	if (!exmdb.query_table(dir.c_str(), nullptr, CP_ACP, table_id, {tags, std::size(tags)}, 0, count, &set))
-		throw EWSError::InternalServerError(E3606);
+		throw mb_error::InternalServerError(E3606);
 	for (auto &row : set) {
 		auto id = row.get<const uint64_t>(PR_RULE_ID);
 		if (id == nullptr || (!all && !Rules::is_visible(row)))
@@ -2179,7 +2237,8 @@ std::vector<rule_row> load_rules(const context &ctx, const std::string &dir, boo
  * @brief      Process GetInboxRulesRequest
  *
  * Returns the Inbox rules managed through the rules organizer, in execution
- * order. Rules that EWS cannot express come back with IsNotSupported.
+ * order. Rules that the model cannot express come back with
+ * IsNotSupported.
  *
  * @param      request   Request data
  * @param      ctx       Request context
@@ -2201,7 +2260,7 @@ mGetInboxRulesResponse execute(mGetInboxRulesRequest &&request, const context &c
 			data.InboxRules.emplace_back(std::move(rule));
 		}
 		data.success();
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data = mGetInboxRulesResponse();
 		static_cast<mResponseMessageType &>(data) = mResponseMessageType(err);
 	}
@@ -2233,12 +2292,12 @@ BINARY *provider_data()
 	EXT_PUSH ep;
 	if (!ep.init(bin->pv, 16, 0) || ep.p_uint32(1) != pack_result::ok ||
 	    ep.p_uint32(1) != pack_result::ok || ep.p_double(apptime) != pack_result::ok)
-		throw EWSError::NotEnoughMemory(E3129);
+		throw mb_error::NotEnoughMemory(E3129);
 	return bin;
 }
 
 /**
- * @brief      Delete reply templates that EWS made and no rule uses anymore
+ * @brief      Delete reply templates of managed rules that no rule uses anymore
  */
 void purge_templates(const context &ctx, const std::string &dir)
 {
@@ -2313,7 +2372,7 @@ mUpdateInboxRulesResponse execute(mUpdateInboxRulesRequest &&request, const cont
 		bool remove_blob = request.RemoveOutlookRuleBlob.value_or(false);
 		auto blobs = find_rule_blobs(ctx, dir);
 		if (!blobs.empty() && !remove_blob)
-			throw EWSError::OutlookRuleBlobExists(E3609);
+			throw mb_error::OutlookRuleBlobExists(E3609);
 		auto rows = load_rules(ctx, dir);
 		env.emplace(ctx, dir, user);
 
@@ -2392,7 +2451,7 @@ mUpdateInboxRulesResponse execute(mUpdateInboxRulesRequest &&request, const cont
 			BOOL partial = false;
 			if (!exmdb.delete_messages(dir.c_str(), CP_ACP, nullptr,
 			    rules_inbox, blobs, true, &partial))
-				throw EWSError::InternalServerError(E3610);
+				throw mb_error::InternalServerError(E3610);
 		}
 
 		std::vector<uint32_t> old_seqs;
@@ -2441,13 +2500,13 @@ mUpdateInboxRulesResponse execute(mUpdateInboxRulesRequest &&request, const cont
 		BOOL exceed = false;
 		if (!batch.empty() && !exmdb.update_folder_rule(dir.c_str(), rules_inbox,
 		    static_cast<uint16_t>(batch.size()), batch.data(), &exceed))
-			throw EWSError::InternalServerError(E3611);
+			throw mb_error::InternalServerError(E3611);
 		if (exceed)
-			throw EWSError::RulesOverQuota(E3612);
+			throw mb_error::RulesOverQuota(E3612);
 		env->created_templates.clear();
 		purge_templates(ctx, dir);
 		data.success();
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		if (env)
 			env->rollback();
 		data = mUpdateInboxRulesResponse();
@@ -2494,7 +2553,7 @@ mGetServerTimeZonesResponse execute(mGetServerTimeZonesRequest &&request, const 
  *
  * Resolves the request timezone and returns free/busy data for the selected
  * mailboxes. Any per-mailbox failures are reported through the response
- * messages instead of aborting the whole SOAP request.
+ * messages instead of aborting the whole request.
  *
  * @param      request   Request data
  * @param      ctx       Request context
@@ -2504,7 +2563,7 @@ mGetServerTimeZonesResponse execute(mGetServerTimeZonesRequest &&request, const 
 mGetUserAvailabilityResponse execute(mGetUserAvailabilityRequest &&request, const context &ctx)
 {
 	if (!request.FreeBusyViewOptions && !request.SuggestionsViewOptions)
-		throw EWSError::InvalidFreeBusyViewType(E3013);
+		throw mb_error::InvalidFreeBusyViewType(E3013);
 	if (!request.TimeZone && ctx.tz_context())
 		request.TimeZone.emplace(*ctx.tz_context());
 
@@ -2512,7 +2571,7 @@ mGetUserAvailabilityResponse execute(mGetUserAvailabilityRequest &&request, cons
 	data.FreeBusyResponseArray.emplace().reserve(request.MailboxDataArray.size());
 
 	if (!request.TimeZone) {
-		const auto err = EWSError::TimeZone(E3014);
+		const auto err = mb_error::TimeZone(E3014);
 		for (size_t i = 0; i < request.MailboxDataArray.size(); ++i) {
 			auto& fbr = data.FreeBusyResponseArray->emplace_back();
 			fbr.ResponseMessage.emplace(err);
@@ -2537,19 +2596,19 @@ mGetUserAvailabilityResponse execute(mGetUserAvailabilityRequest &&request, cons
 	auto interval = view_options.interval();
 	if (view_options.merged() && (interval < 5 || interval > 1440 ||
 	    interval * 60 > end - start))
-		throw EWSError::InvalidMergedFreeBusyInterval(E3614);
+		throw mb_error::InvalidMergedFreeBusyInterval(E3614);
 	if (view_options.merged() && end - start > 62 * 86400)
-		throw EWSError::TimeIntervalTooBig(E3615);
+		throw mb_error::TimeIntervalTooBig(E3615);
 
 	for (const tMailboxData &MailboxData : request.MailboxDataArray) try {
 		std::string maildir;
 		try {
 			maildir = ctx.get_maildir(MailboxData.Email);
-		} catch (const EWSError &) {
+		} catch (const mb_error &) {
 			/* Not a local mailbox: report an empty view like Exchange */
 			auto &fbr = data.FreeBusyResponseArray->emplace_back();
 			fbr.FreeBusyView.emplace();
-			fbr.ResponseMessage.emplace(EWSError::MailRecipientNotFound(E3499));
+			fbr.ResponseMessage.emplace(mb_error::MailRecipientNotFound(E3499));
 			continue;
 		}
 		/* No user means the owner, see get_freebusy() */
@@ -2565,16 +2624,16 @@ mGetUserAvailabilityResponse execute(mGetUserAvailabilityRequest &&request, cons
 			}
 		}
 		fbr.ResponseMessage.emplace().success();
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		mFreeBusyResponse& fbr = data.FreeBusyResponseArray->emplace_back();
 		if (err.type == "ErrorNoFreeBusyAccess")
 			fbr.FreeBusyView.emplace();
 		fbr.ResponseMessage.emplace(err);
 	} catch (const std::exception &err) {
-		mlog(LV_ERR, "[ews#%d] failed to resolve availability for %s: %s",
-		    ctx.context_id(), MailboxData.Email.Address.c_str(), err.what());
+		mlog(LV_ERR, "[%s#%d] failed to resolve availability for %s: %s",
+		     ctx.be().tag, ctx.context_id(), MailboxData.Email.Address.c_str(), err.what());
 		mFreeBusyResponse& fbr = data.FreeBusyResponseArray->emplace_back();
-		fbr.ResponseMessage.emplace(EWSError::InternalServerError(err.what()));
+		fbr.ResponseMessage.emplace(mb_error::InternalServerError(err.what()));
 	}
 
 	return data;
@@ -2586,7 +2645,7 @@ mGetUserAvailabilityResponse execute(mGetUserAvailabilityRequest &&request, cons
  * Provides the functionality of GetUserOofSettingsRequest
  *
  * @todo       Check if error handling can be improved
- *             (using the response message instead of SOAP faults)
+ *             (using the response message instead of exceptions)
  *
  * @param      request   Request data
  * @param      ctx       Request context
@@ -2598,7 +2657,7 @@ mGetUserOofSettingsResponse execute(mGetUserOofSettingsRequest &&request, const 
 	ctx.normalize(request.Mailbox);
 	if (strcasecmp(request.Mailbox.Address.c_str(), ctx.auth_info().username)) {
 		mGetUserOofSettingsResponse data;
-		data.ResponseMessage = mResponseMessageType(EWSError::AccessDenied(E3011));
+		data.ResponseMessage = mResponseMessageType(mb_error::AccessDenied(E3011));
 		return data;
 	}
 
@@ -2714,17 +2773,17 @@ sMoveCopyFolderResponse execute(const mBaseMoveCopyFolder &request, const contex
 
 	for (const tFolderId &folderId : request.FolderIds) try {
 		if (!dstAccess)
-			throw EWSError::AccessDenied(E3167);
+			throw mb_error::AccessDenied(E3167);
 		sFolderSpec folder = ctx.resolveFolder(folderId);
 		if (folder.location != dstFolder.location)
 			/* Attempt to move to a different store */
-			throw EWSError::CrossMailboxMoveCopy(E3168);
+			throw mb_error::CrossMailboxMoveCopy(E3168);
 		folder.folderId = ctx.moveCopyFolder(dir, folder, dstFolder.folderId, accountId, request.copy);
 		auto& msg = std::visit([&](auto& d) -> mFolderInfoResponseMessage&
 			                    {return static_cast<mFolderInfoResponseMessage&>(d.ResponseMessages.emplace_back());}, data);
 		msg.Folders.emplace_back(ctx.loadFolder(dir, folder.folderId, shape));
 		msg.success();
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		std::visit([&](auto& d){d.ResponseMessages.emplace_back(err);}, data);
 	}
 
@@ -2756,18 +2815,18 @@ sMoveCopyItemResponse execute(const mBaseMoveCopyItem &request, const context &c
 	for (const auto &id : request.ItemIds) try {
 		tItemId itemId = id.itemId();
 		if (!dstAccess)
-			throw EWSError::AccessDenied(E3184);
+			throw mb_error::AccessDenied(E3184);
 		if (id.isOccurrence())
-			throw EWSError::CalendarCannotMoveOrCopyOccurrence(E3480);
+			throw mb_error::CalendarCannotMoveOrCopyOccurrence(E3480);
 		ctx.assertIdType(itemId.type, tItemId::ID_ITEM);
 		sMessageEntryId meid(itemId.Id.data(), itemId.Id.size());
 		sFolderSpec sourceFolder = ctx.resolveFolder(meid);
 		if (sourceFolder.target != dstFolder.target)
-			throw EWSError::CrossMailboxMoveCopy(E3186);
+			throw mb_error::CrossMailboxMoveCopy(E3186);
 		ctx.validate(dir, meid);
 		auto rights = ctx.permissions(dir, sourceFolder.folderId);
 		if (!(rights & frightsReadAny))
-			throw EWSError::AccessDenied(E3185);
+			throw mb_error::AccessDenied(E3185);
 		ctx.assertCanReadPrivate(dir, sourceFolder, rights, meid.messageId());
 		uint64_t newItemId = ctx.moveCopyItem(dir, meid, dstFolder.folderId, request.copy);
 		auto& msg = std::visit([&](auto& d) -> mItemInfoResponseMessage&
@@ -2775,7 +2834,7 @@ sMoveCopyItemResponse execute(const mBaseMoveCopyItem &request, const context &c
 		if (request.ReturnNewItemIds.value_or(true))
 			msg.Items.emplace_back(ctx.loadItem(dir, dstFolder.folderId, newItemId, shape));
 		msg.success();
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		std::visit([&](auto& d){d.ResponseMessages.emplace_back(err);}, data);
 	}
 
@@ -2788,7 +2847,7 @@ sMoveCopyItemResponse execute(const mBaseMoveCopyItem &request, const context &c
  * Provides functionality of SetUserOofSettingsRequest
  *
  * @todo       Check if error handling can be improved
- *             (using the response message instead of SOAP faults)
+ *             (using the response message instead of exceptions)
  *
  * @param      request   Request data
  * @param      ctx       Request context
@@ -2800,7 +2859,7 @@ mSetUserOofSettingsResponse execute(mSetUserOofSettingsRequest &&request, const 
 	ctx.normalize(request.Mailbox);
 	if (strcasecmp(request.Mailbox.Address.c_str(), ctx.auth_info().username)) {
 		mSetUserOofSettingsResponse data;
-		data.ResponseMessage = mResponseMessageType(EWSError::AccessDenied(E3012));
+		data.ResponseMessage = mResponseMessageType(mb_error::AccessDenied(E3012));
 		return data;
 	}
 	std::string maildir = ctx.get_maildir(request.Mailbox);
@@ -2835,7 +2894,7 @@ mSetUserOofSettingsResponse execute(mSetUserOofSettingsRequest &&request, const 
 	pvs.emplace_back(PR_EC_EXTERNAL_REPLY, deconst(ext_msg.c_str()));
 	/*
 	 * Exchange has no OOF reply subject, its replies are titled
-	 * "Automatic reply: <subject>". Drop one a non-EWS client stored.
+	 * "Automatic reply: <subject>". Drop one another client stored.
 	 */
 	pvs.emplace_back(PR_EC_OUTOFOFFICE_SUBJECT, deconst(""));
 	pvs.emplace_back(PR_EC_EXTERNAL_SUBJECT, deconst(""));
@@ -2877,7 +2936,7 @@ sync_page sync_items(const context &ctx, const sFolderSpec &spec,
 	if (!(rights & itemReadRights)) {
 		if (extra != nullptr)
 			extra->reported = true;
-		throw EWSError::AccessDenied(E3138);
+		throw mb_error::AccessDenied(E3138);
 	}
 	auto &exmdb = ctx.be().exmdb;
 
@@ -2946,8 +3005,8 @@ sync_page sync_items(const context &ctx, const sFolderSpec &spec,
 			if (extra != nullptr)
 				extra->updated.push_back(ct_contains(updated_mids, mid));
 		} catch (const std::exception &e) {
-			mlog(LV_WARN, "[ews] skipping mid %llxh in sync: %s",
-				static_cast<unsigned long long>(mid), e.what());
+			mlog(LV_WARN, "[%s] skipping mid %llxh in sync: %s",
+				ctx.be().tag, static_cast<unsigned long long>(mid), e.what());
 		}
 		if (!syncState.given.append(mid) || !syncState.seen.append(*changeNum))
 			throw DispatchError(E3065);
@@ -3009,7 +3068,7 @@ mGetItemResponse execute(mGetItemRequest &&request, const context &ctx)
 
 	for (const auto &id : request.ItemIds) try {
 		if (max_get != 0 && gotten++ >= max_get)
-			throw EWSError::ServerBusy(E3453);
+			throw mb_error::ServerBusy(E3453);
 
 		tItemId itemId = id.itemId();
 		sMessageEntryId eid(itemId.Id.data(), itemId.Id.size());
@@ -3018,7 +3077,7 @@ mGetItemResponse execute(mGetItemRequest &&request, const context &ctx)
 		ctx.validate(dir, eid);
 		auto rights = itemRights(ctx, dir, parentFolder.folderId);
 		if (!(rights & itemReadRights))
-			throw EWSError::AccessDenied(E3139);
+			throw mb_error::AccessDenied(E3139);
 		ctx.restrictShape(dir, parentFolder, rights, shape);
 		mGetItemResponseMessage msg;
 		auto mid = eid.messageId();
@@ -3059,18 +3118,41 @@ mGetItemResponse execute(mGetItemRequest &&request, const context &ctx)
 		if (parentFolder.location == sFolderSpec::PRIVATE)
 			mailbox = "mailbox " + *parentFolder.target;
 
-		mlog(LV_INFO, "ews-audit: %s accessed message \"%s\" in %s",
-			znul(actor), txt2cstr(subject).c_str(), mailbox.c_str());
+		mlog(LV_INFO, "%s-audit: %s accessed message \"%s\" in %s",
+			ctx.be().tag, znul(actor), txt2cstr(subject).c_str(), mailbox.c_str());
 
 		msg.success();
 		data.ResponseMessages.emplace_back(std::move(msg));
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	} catch (const std::exception &) {
-		data.ResponseMessages.emplace_back(EWSError::ItemCorrupt(E3303));
+		data.ResponseMessages.emplace_back(mb_error::ItemCorrupt(E3303));
 	}
 
 	return data;
+}
+
+/**
+ * Check whether a message is left to the store for a later send
+ *
+ * @ctx:      Request context
+ * @dir:      Home directory of the store
+ * @folder:   Folder of the message
+ * @content:  Message with the completed submit identity
+ *
+ * The store sends in the name of its owner. Any other sender is served
+ * at once, since the store would refuse the message when it is due.
+ */
+static bool defer_send(const context &ctx, const std::string &dir,
+    const sFolderSpec &folder, const MESSAGE_CONTENT &content)
+{
+	if (!ctx.defer_send() || folder.location != sFolderSpec::PRIVATE ||
+	    props_to_defer_interval(content.proplist) == 0 ||
+	    !ctx.actsAsOwner(dir))
+		return false;
+	auto repr = content.proplist.get<const char>(PR_SENT_REPRESENTING_SMTP_ADDRESS);
+	return repr != nullptr &&
+	       strcasecmp(repr, ctx.storeOwner(dir).c_str()) == 0;
 }
 
 /**
@@ -3087,14 +3169,14 @@ mSendItemResponse execute(mSendItemRequest &&request, const context &ctx)
 
 	// Specified as explicit error in the documentation
 	if (!request.SaveItemToFolder && request.SavedItemFolderId) {
-		data.ResponseMessages.emplace_back(EWSError::InvalidSendItemSaveSettings(E3140));
+		data.ResponseMessages.emplace_back(mb_error::InvalidSendItemSaveSettings(E3140));
 		return data;
 	}
 	sFolderSpec saveFolder = request.SavedItemFolderId ?
 		ctx.resolveFolder(request.SavedItemFolderId->FolderId) :
 		sFolderSpec(tDistinguishedFolderId(Enum::sentitems));
 	if (request.SavedItemFolderId && !(ctx.permissions(ctx.getDir(saveFolder), saveFolder.folderId) & frightsCreate)) {
-		data.ResponseMessages.emplace_back(EWSError::AccessDenied(E3141));
+		data.ResponseMessages.emplace_back(mb_error::AccessDenied(E3141));
 		return data;
 	}
 
@@ -3102,34 +3184,44 @@ mSendItemResponse execute(mSendItemRequest &&request, const context &ctx)
 	for (const auto &id: request.ItemIds) try {
 		tItemId itemId = id.itemId();
 		if (id.isOccurrence())
-			throw EWSError::InvalidId(E3482);
+			throw mb_error::InvalidId(E3482);
 		ctx.assertIdType(itemId.type, tItemId::ID_ITEM);
 		sMessageEntryId meid(itemId.Id.data(), itemId.Id.size());
 		sFolderSpec folder = ctx.resolveFolder(meid);
 		std::string dir = ctx.getDir(folder);
 		auto rights = ctx.permissions(dir, folder.folderId);
 		if (!(rights & frightsReadAny))
-			throw EWSError::AccessDenied(E3142);
+			throw mb_error::AccessDenied(E3142);
 		ctx.assertCanReadPrivate(dir, folder, rights, meid.messageId());
 
 		MESSAGE_CONTENT *rdcontent = nullptr;
 		if (!ctx.be().exmdb.read_message(dir.c_str(),
 		    ctx.effectiveUser(folder), CP_ACP, meid.messageId(),
 		    &rdcontent) || rdcontent == nullptr)
-			throw EWSError::ItemNotFound(E3403);
+			throw mb_error::ItemNotFound(E3403);
 		/* read_message memory is ndr_stack backed, so dup() before editing */
 		message_content_ptr content(rdcontent->dup());
 		if (content == nullptr)
-			throw EWSError::NotEnoughMemory(E3532);
+			throw mb_error::NotEnoughMemory(E3532);
 		ctx.stampSubmitIdentity(dir, *content);
 		ctx.validate_sendas_perms(*content);
+		/* A draft carries the times of its first save */
+		auto now = context::construct<mapitime_t>(rop_util_current_nttime());
+		if (content->proplist.set(PR_CLIENT_SUBMIT_TIME, now) != ecSuccess ||
+		    content->proplist.set(PR_MESSAGE_DELIVERY_TIME, now) != ecSuccess)
+			throw mb_error::NotEnoughMemory(E3532);
 		uint64_t saveFid = 0;
 		if (request.SavedItemFolderId) {
 			if (saveFolder.target != folder.target)
-				throw EWSError::CrossMailboxMoveCopy(E3496);
+				throw mb_error::CrossMailboxMoveCopy(E3496);
 			saveFid = saveFolder.folderId;
 		} else if (folder.location == sFolderSpec::PRIVATE) {
 			saveFid = eid_t(1, PRIVATE_FID_SENT_ITEMS);
+		}
+		if (defer_send(ctx, dir, folder, *content)) {
+			ctx.submitDeferred(dir, meid, *rdcontent, request.SaveItemToFolder);
+			data.ResponseMessages.emplace_back().success();
+			continue;
 		}
 		ctx.send(dir, meid.messageId().gcv(), *content);
 
@@ -3141,7 +3233,7 @@ mSendItemResponse execute(mSendItemRequest &&request, const context &ctx)
 			if (!ctx.be().exmdb.delete_messages(dir.c_str(),
 			    CP_ACP, username, folder.folderId, {&eid, 1}, false,
 			    &partial) || partial)
-				throw EWSError::CannotDeleteObject(E3497);
+				throw mb_error::CannotDeleteObject(E3497);
 		} else {
 			auto flags = content->proplist.get<const uint32_t>(PR_MESSAGE_FLAGS);
 			uint32_t newFlags = (flags != nullptr ? *flags : 0) &
@@ -3149,8 +3241,24 @@ mSendItemResponse execute(mSendItemRequest &&request, const context &ctx)
 			const TAGGED_PROPVAL sprops[] = {
 				{PR_MESSAGE_FLAGS, &newFlags},
 				{PR_READ, deconst(&byte_value_one)},
+				{PR_CLIENT_SUBMIT_TIME, now},
+				{PR_MESSAGE_DELIVERY_TIME, now},
 			};
-			const TPROPVAL_ARRAY proplist = {std::size(sprops), deconst(sprops)};
+			std::vector<TAGGED_PROPVAL> kept(std::begin(sprops), std::end(sprops));
+			/*
+			 * The kept copy names the sender like the mail that
+			 * went out and has its Message-ID, for answers to find
+			 * it.
+			 */
+			for (auto tag : {PR_SENT_REPRESENTING_NAME, PR_SENDER_NAME,
+			     PR_INTERNET_MESSAGE_ID}) {
+				auto name = content->proplist.get<char>(tag);
+				auto was = rdcontent->proplist.get<const char>(tag);
+				if (name != nullptr && (was == nullptr || strcmp(name, was) != 0))
+					kept.emplace_back(tag, name);
+			}
+			const TPROPVAL_ARRAY proplist = {
+				static_cast<uint16_t>(kept.size()), kept.data()};
 			/* The copy made by the move gets a change number of its own */
 			bool move = saveFid != 0 && saveFid != folder.folderId;
 			PROBLEM_ARRAY problems;
@@ -3159,13 +3267,13 @@ mSendItemResponse execute(mSendItemRequest &&request, const context &ctx)
 			          username, CP_ACP, meid.messageId(), &proplist, &problems) :
 			          ctx.setItemProps(dir, username, meid.messageId(), proplist);
 			if (!ok)
-				throw EWSError::ItemSave(E3498);
+				throw mb_error::ItemSave(E3498);
 			if (move)
 				ctx.moveCopyItem(dir, meid, saveFid, false);
 		}
 
 		data.ResponseMessages.emplace_back().success();
-	} catch (const EWSError &err) {
+	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
 
@@ -3187,7 +3295,7 @@ sFolder update_folder(const context &ctx, const sFolderSpec &folder,
 	auto actor = ctx.actor();
 	std::string dir = ctx.getDir(folder);
 	if (!(ctx.permissions(dir, folder.folderId) & frightsEditAny))
-		throw EWSError::AccessDenied(E3174);
+		throw mb_error::AccessDenied(E3174);
 	sShape shape;
 	patch.declare(patch.arg, shape);
 	ctx.getNamedTags(dir, shape, true);
@@ -3199,10 +3307,10 @@ sFolder update_folder(const context &ctx, const sFolderSpec &folder,
 	PROBLEM_ARRAY problems;
 	if (!ctx.be().exmdb.set_folder_properties(dir.c_str(), CP_ACP,
 	    folder.folderId, &props, &problems))
-		throw EWSError::FolderSave(E3175);
+		throw mb_error::FolderSave(E3175);
 	if (!ctx.be().exmdb.remove_folder_properties(dir.c_str(),
 	    folder.folderId, tagsRm))
-		throw EWSError::FolderSave(E3176);
+		throw mb_error::FolderSave(E3176);
 	if (upd.permissionSet) {
 		upd.permissionSet.raise();
 		ctx.writePermissions(dir, folder.folderId, upd.permissionSet.value->write());
@@ -3223,8 +3331,8 @@ sFolder update_folder(const context &ctx, const sFolderSpec &folder,
 		if (folder.location == sFolderSpec::PRIVATE)
 			mailbox = "mailbox " + *folder.target;
 
-		mlog(LV_INFO, "ews-audit: %s changed permissions on folder \"%s\" in %s",
-			znul(actor), txt2cstr(folder_name).c_str(),
+		mlog(LV_INFO, "%s-audit: %s changed permissions on folder \"%s\" in %s",
+			ctx.be().tag, znul(actor), txt2cstr(folder_name).c_str(),
 			mailbox.c_str());
 	}
 	return result;

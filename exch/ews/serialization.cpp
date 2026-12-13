@@ -10,11 +10,11 @@
 #include <gromox/ext_buffer.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
-#include "exceptions.hpp"
+#include "../wsbase/exceptions.hpp"
 #include "plugin.hpp"
 #include "rules_xml.hpp"
 #include "serialization.hpp"
-#include "structures.hpp"
+#include "../wsbase/structures.hpp"
 
 using namespace gromox::EWS;
 using namespace gromox::EWS::Exceptions;
@@ -2628,7 +2628,7 @@ void mGetInboxRulesResponse::serialize(XMLElement *xml) const
 		return;
 	auto list = xml->InsertNewChildElement("m:InboxRules");
 	for (const auto &rule : InboxRules)
-		Rules::write_rule(list, rule);
+		EWS::Rules::write_rule(list, rule);
 }
 
 mUpdateInboxRulesRequest::mUpdateInboxRulesRequest(const XMLElement *xml) :
@@ -2638,7 +2638,7 @@ mUpdateInboxRulesRequest::mUpdateInboxRulesRequest(const XMLElement *xml) :
 	if (ops == nullptr)
 		throw DeserializationError(E3046("Operations", xml->Name()));
 	try {
-		Operations = Rules::parse_operations(ops);
+		Operations = EWS::Rules::parse_operations(ops);
 	} catch (const Rules::ParseError &e) {
 		throw DeserializationError(E3605(e.what()));
 	}
@@ -2647,7 +2647,7 @@ mUpdateInboxRulesRequest::mUpdateInboxRulesRequest(const XMLElement *xml) :
 void mUpdateInboxRulesResponse::serialize(XMLElement *xml) const
 {
 	mResponseMessageType::serialize(xml);
-	Rules::write_errors(xml, RuleOperationErrors);
+	EWS::Rules::write_errors(xml, RuleOperationErrors);
 }
 
 mGetItemRequest::mGetItemRequest(const XMLElement *xml) :

@@ -14,26 +14,28 @@
 #include <gromox/ext_buffer.hpp>
 #include <gromox/mapi_types.hpp>
 #include <include/gromox/pcl.hpp>
-#include "ews.hpp"
+#include "backend.hpp"
 #include "exceptions.hpp"
 #include "structures.hpp"
 
-namespace gromox::EWS {
+namespace gromox::wsbase {
 
 /**
  * @brief      User a context works for
  */
-struct identity {
+struct GX_EXPORT identity {
 	const char *username = nullptr, *maildir = nullptr, *lang = nullptr;
 };
 
 /**
- * @brief      Request settings of a context
+ * Request settings of a context
+ * @defer_send: SendItem leaves a message with a later send time to the store
  */
-struct context_opts {
+struct GX_EXPORT context_opts {
 	std::string culture; ///< Language for server text, empty for the language of the user
 	std::optional<Structures::sRecurrenceFrame> recurrence_frame; ///< Time zone of recurrences the caller passes
 	std::optional<Structures::tSerializableTimeZone> tz_context; ///< Time zone the caller asks for
+	bool defer_send = false;
 };
 
 /**
@@ -42,8 +44,10 @@ struct context_opts {
  * @identity:      The strings of the identity (must outlive the context)
  * @m_act_user:    Buffer to hold the username set by act_as
  * @m_act_maildir: Buffer to hold the maildir set by act_as
+ * @m_tz_context:  Time zone the request asks for
+ * @m_defer_send:  Whether SendItem may defer
  */
-class context {
+class GX_EXPORT context {
 	public:
 	context(detail::ContextKey, const identity &, const backend &, context_opts = {});
 	NOMOVE(context);
@@ -131,8 +135,11 @@ class context {
 	const BINARY *findContactPhoto(const std::string &dir, const std::string &email) const;
 	const BINARY *contact_photo(const std::string &dir, eid_t mid) const;
 	void send(const std::string &dir, uint64_t log_msg_id, const MESSAGE_CONTENT &) const;
+	bool assertSendable(const MESSAGE_CONTENT &) const;
+	void submitDeferred(const std::string &dir, const Structures::sMessageEntryId &, const MESSAGE_CONTENT &, bool keep) const;
 	std::vector<TAGGED_PROPVAL> submitIdentity(const std::string &dir, const TPROPVAL_ARRAY &, std::vector<proptag_t> &) const;
 	void stampSubmitIdentity(const std::string &dir, MESSAGE_CONTENT &) const;
+	static const char *submitMessageId(const TPROPVAL_ARRAY &);
 	void sendMeetingCancellation(const std::string&, const Structures::sMessageEntryId&, const Structures::sFolderSpec&, bool, std::optional<uint32_t> = std::nullopt) const;
 	void sendOccurrenceUpdate(const std::string &, const Structures::sMessageEntryId &, const Structures::sFolderSpec &, bool, uint32_t) const;
 	void suppressReadReceipt(const Structures::tItemId&) const;
@@ -148,7 +155,7 @@ class context {
 	bool sendMeetingResponse(const Structures::tItemId&, MESSAGE_CONTENT&, bool) const;
 	BINARY serialize(const XID&) const;
 	const char *culture() const;
-	void rcpt_add_unique(TARRAY_SET *, gromox::EWS::Structures::tEmailAddressType, uint32_t) const;
+	void rcpt_add_unique(TARRAY_SET *, gromox::wsbase::Structures::tEmailAddressType, uint32_t) const;
 	message_content_ptr toContent(const std::string &, std::string &) const;
 	message_content_ptr toContent(const std::string &, const Structures::sFolderSpec &, Structures::sCreateItem &, bool) const;
 	Structures::tSubscriptionId subscribe(const Structures::tPullSubscriptionRequest&) const;
@@ -176,6 +183,7 @@ class context {
 	inline const backend &be() const { return m_be; }
 	/* Return the time zone of the request, if it names one */
 	inline const std::optional<Structures::tSerializableTimeZone> &tz_context() const { return m_tz_context; }
+	inline bool defer_send() const { return m_defer_send; }
 	static void* alloc(size_t);
 	template<typename T> static T* alloc(size_t=1);
 	template<typename T, typename... Args> static T* construct(Args&&...);
@@ -201,7 +209,7 @@ class context {
 	void sendInstance(const std::string &, const Structures::sFolderSpec &, uint64_t, const MESSAGE_CONTENT &, uint32_t, const char *, bool) const;
 
 	/* State shared by the occurrences of one recurring series */
-	struct sOccurrenceSeries {
+	struct GX_EXPORT sOccurrenceSeries {
 		struct exc_slot {
 			uint64_t replace_time; /* PidLidExceptionReplaceTime */
 			std::shared_ptr<backend::ExmdbInstance> inst;
@@ -264,7 +272,8 @@ class context {
 	std::string m_act_maildir; ///< Buffer to hold the maildir set by act_as
 	std::optional<Structures::sRecurrenceFrame> m_recurrence_frame; ///< Time zone of recurrences in the request
 	std::string m_culture; ///< Language the request asks for, or empty
-	std::optional<Structures::tSerializableTimeZone> m_tz_context; ///< Time zone the request asks for
+	std::optional<Structures::tSerializableTimeZone> m_tz_context;
+	bool m_defer_send = false;
 	mutable std::unordered_map<std::string, bool> m_seesPrivateItems; ///< Whether the user sees private items, per store
 };
 
@@ -316,7 +325,7 @@ inline T *context::alloc(size_t count)
 {
 	T* res = static_cast<T*>(alloc(sizeof(T)*count));
 	if (!res)
-		throw Exceptions::EWSError::NotEnoughMemory(Exceptions::E3129);
+		throw Exceptions::mb_error::NotEnoughMemory(Exceptions::E3129);
 	return res;
 }
 
@@ -336,7 +345,8 @@ inline T *context::construct(Args &&...args)
 	return new(alloc<T>()) T(std::forward<Args>(args)...);
 }
 
-extern bool isTrulyDeleted(const APPOINTMENT_RECUR_PAT &, uint32_t);
-extern uint32_t nthOccurrenceDate(const APPOINTMENT_RECUR_PAT &, uint32_t, bool = false);
-extern uint32_t lastOccurrenceDate(const APPOINTMENT_RECUR_PAT &);
+extern GX_EXPORT bool isTrulyDeleted(const APPOINTMENT_RECUR_PAT &, uint32_t);
+extern GX_EXPORT uint32_t nthOccurrenceDate(const APPOINTMENT_RECUR_PAT &, uint32_t, bool = false);
+extern GX_EXPORT uint32_t lastOccurrenceDate(const APPOINTMENT_RECUR_PAT &);
+
 }
