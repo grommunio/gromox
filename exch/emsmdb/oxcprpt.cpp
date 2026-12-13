@@ -537,10 +537,10 @@ ec_error_t rop_querynamedproperties(uint8_t query_flags, const GUID *pguid,
 		    propnames.ppropname[i].kind == MNID_STRING)
 			continue;
 		if ((query_flags & QUERY_FLAG_NOIDS) &&
-		    ppropidnames->ppropname[i].kind == MNID_ID)
+		    propnames.ppropname[i].kind == MNID_ID)
 			continue;
 		ppropidnames->ppropid[ppropidnames->count] = propids[i];
-		ppropidnames->ppropname[ppropidnames->count++] = ppropidnames->ppropname[i];
+		ppropidnames->ppropname[ppropidnames->count++] = propnames.ppropname[i];
 	}
 	return ecSuccess;
 } catch (const std::bad_alloc &) {
