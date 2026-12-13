@@ -1490,7 +1490,7 @@ pack_result EXT_PULL::g_ext_rule_actions(EXT_RULE_ACTIONS *r)
 	return pack_result::ok;
 }
 
-pack_result EXT_PULL::g_namedprop_info(NAMEDPROPERTY_INFO *r)
+pack_result EXT_PULL::g_namedprop_info(PROPIDNAME_ARRAY *r)
 {
 	uint32_t size;
 	

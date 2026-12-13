@@ -130,12 +130,6 @@ enum {
 #define RULE_ERROR_TOO_MANY_RCPTS					0x0000000D
 #define RULE_ERROR_FOLDER_QUOTA						0x0000000E			
 
-struct GX_EXPORT NAMEDPROPERTY_INFO {
-	uint16_t count = 0;
-	uint16_t *ppropid = nullptr;
-	PROPERTY_NAME *ppropname = nullptr;
-};
-
 #define FLAGGED_PROPVAL_FLAG_AVAILABLE				0x0
 #define FLAGGED_PROPVAL_FLAG_UNAVAILABLE			0x1
 #define FLAGGED_PROPVAL_FLAG_ERROR					0xA

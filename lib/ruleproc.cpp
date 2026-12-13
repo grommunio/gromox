@@ -98,7 +98,7 @@ struct rule_node {
 	std::string name, provider;
 	RESTRICTION xcond{};
 	EXT_RULE_ACTIONS xact{};
-	NAMEDPROPERTY_INFO xcnames{}, xanames{};
+	PROPIDNAME_ARRAY xcnames{}, xanames{};
 	RESTRICTION *cond = nullptr;
 	RULE_ACTIONS *act = nullptr;
 	/* XXX: Who frees this? */
@@ -485,7 +485,7 @@ using npid_map = std::vector<std::pair<propid_t, propid_t>>;
  * Extended rules carry their own named property table, see MS-OXORULE
  * v23.0 §2.2.4.2. Translate it to the numbering of the store at @dir.
  */
-static bool rx_xrule_npmap(const char *dir, const NAMEDPROPERTY_INFO &info,
+static bool rx_xrule_npmap(const char *dir, const PROPIDNAME_ARRAY &info,
     npid_map &map)
 {
 	if (info.count == 0)
