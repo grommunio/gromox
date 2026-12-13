@@ -134,3 +134,59 @@ Send and Receive dialog
 
 The error decoder is a hit-and-miss in this regard. 0x80190194 was recognized,
 0x800ccc0d was not.
+
+
+RPC Auxiliary Error Info
+========================
+
+When ROPs fail, Exchange Server appends an AUX block of type 0x49
+(AUX_TYPE_EXCEPTION_TRACE) which contains an error log and stack
+trace of the server:
+
+.. code-block:: text
+
+	Microsoft.Exchange.Data.Storage.StoragePermanentException: Die benannten Eigenschaften können nicht aus den angegebenen Eigenschaftentags abgerufen werden. ---> Microsoft.Mapi.MapiExceptionRpcBufferTooSmall: MapiExceptionRpcBufferTooSmall: Unable to get names from property IDs. (hr=0x80004005, ec=1149)
+	Diagnostic context:
+	Lid: 55847   EMSMDBPOOL.EcPoolSessionDoRpc called [length=132]
+	Lid: 43559   EMSMDBPOOL.EcPoolSessionDoRpc returned [ec=0x0][length=158][latency=1]
+	Lid: 52176   ClientVersion: 15.2.2562.57
+	Lid: 50032   ServerVersion: 15.2.2562.6057
+	Lid: 35180
+	Lid: 23226   --- ROP Parse Start ---
+	Lid: 27962   ROP: ropOpenFolder [2]
+	Lid: 27962   ROP: ropBufferTooSmall [255]
+	Lid: 55847   EMSMDBPOOL.EcPoolSessionDoRpc called [length=116]
+	Lid: 43559   EMSMDBPOOL.EcPoolSessionDoRpc returned [ec=0x47D][length=146][latency=2]
+	Lid: 32881   StoreEc: 0x47D
+	Lid: 50035
+	Lid: 64625   StoreEc: 0x47D
+	Lid: 52176   ClientVersion: 15.2.2562.57
+	Lid: 50032   ServerVersion: 15.2.2562.6057
+	Lid: 50128
+	Lid: 1494    ---- Remote Context Beg ----
+	Lid: 60568   StoreEc: 0x47D
+	Lid: 1750    ---- Remote Context End ----
+	Lid: 1494    ---- Remote Context Beg ----
+	Lid: 60568   StoreEc: 0x47D
+	Lid: 1750    ---- Remote Context End ----
+	Lid: 50288
+	Lid: 23354   StoreEc: 0x47D
+	Lid: 35180
+	Lid: 25913
+	Lid: 21817   ROP Failure: 0x47D
+	Lid: 22993
+	Lid: 16849   StoreEc: 0x47D
+	Lid: 63088
+	Lid: 40704   StoreEc: 0x47D
+   bei Microsoft.Mapi.MapiExceptionHelper.InternalThrowIfErrorOrWarning(String message, Int32 hresult, Boolean allowWarnings, Int32 ec, DiagnosticContext diagCtx, Exception innerException)
+   bei Microsoft.Mapi.MapiExceptionHelper.ThrowIfError(String message, Int32 hresult, IExInterface iUnknown, Exception innerException)
+   bei Microsoft.Mapi.MapiProp.GetNamesFromIDs(Guid guidPropSet, Int32 ulFlags, ICollection`1 tags)
+   bei Microsoft.Mapi.MapiStore.GetNamesFromIDs(Guid guidPropSet, Int32 ulFlags, ICollection`1 tags)
+   bei Microsoft.Mapi.MapiProp.GetNamesFromIDs(Guid guidPropSet, GetNamesFromIDsFlags flags)
+   bei Microsoft.Exchange.Data.Storage.NamedPropConverter.MapiGetNamesFromGuid(IStoreSession session, MapiProp mapiProp, Guid guid, Boolean skipKindString, Boolean skipKindId)
+   --- Ende der internen Ausnahmestapelüberwachung ---
+   bei Microsoft.Exchange.Data.Storage.NamedPropConverter.MapiGetNamesFromGuid(IStoreSession session, MapiProp mapiProp, Guid guid, Boolean skipKindString, Boolean skipKindId)
+   bei Microsoft.Exchange.Data.Storage.NamedPropConverter.GetNamesFromGuid(IStoreSession session, Guid guid, Boolean skipKindString, Boolean skipKindId)
+   bei Microsoft.Exchange.RpcClientAccess.Handler.PropertyServerObject.GetNamedProperties(Nullable`1 propertyGuid, Boolean skipKindString, Boolean skipKindId, PropertyId[]& propertyIds, NamedProperty[]& namedProperties)
+   bei Microsoft.Exchange.RpcClientAccess.Handler.RopHandler.<>c__DisplayClass108_0.<QueryNamedProperties>b__0()
+   bei Microsoft.Exchange.RpcClientAccess.Handler.ExceptionTranslator.TryExecuteCatchAndTranslateExceptions[TResult](Func`1 protectedCode, Func`2 errorCodeExtractor, Boolean noThrow, TResult& result, Exception& exception, ErrorCode& errorCode)

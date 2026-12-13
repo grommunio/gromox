@@ -455,6 +455,14 @@ ec_error_t rop_deletepropertiesnoreplicate(proptag_cspan pproptags,
 		pproblems, plogmap, logon_id, hin);
 }
 
+/**
+ * ropQueryNamedProperties often returns ecBufferTooSmall on EXC. Instead of
+ * returning just the NP info for properties present on the object, EXC 15.2
+ * responds with the entire NP table. A blank store in EXC has about 346 NPs
+ * from setup (23 KB response; 8.5 KB LZXp), and 476 after opening OL2021,
+ * which is already enough to bust the 32 KB uncompressed length limit for
+ * standard ROPs.
+ */
 ec_error_t rop_querynamedproperties(uint8_t query_flags, const GUID *pguid,
     PROPIDNAME_ARRAY *ppropidnames, LOGMAP *plogmap,
     uint8_t logon_id, uint32_t hin) try
