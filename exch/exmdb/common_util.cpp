@@ -5062,21 +5062,10 @@ bool common_util_get_named_propids(sqlite3 *psqlite, bool b_create,
 			return FALSE;
 	}
 	for (size_t i = 0; i < ppropnames->count; ++i) {
-		char guid_string[GUIDSTR_SIZE];
-		ppropnames->ppropname[i].guid.to_str(guid_string, std::size(guid_string));
-		std::string name_string;
+		auto name_string = ppropnames->ppropname[i].repr(10);
 		switch (ppropnames->ppropname[i].kind) {
 		case MNID_ID:
-			name_string = "GUID="s + guid_string + ",LID=" +
-			              std::to_string(ppropnames->ppropname[i].lid);
-			break;
 		case MNID_STRING:
-			if (strlen(ppropnames->ppropname[i].pname) >= 1024) {
-				propids[i] = 0;
-				continue;
-			}
-			name_string = "GUID="s + guid_string + ",NAME=" +
-			              ppropnames->ppropname[i].pname;
 			break;
 		default:
 			propids[i] = 0;

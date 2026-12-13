@@ -732,6 +732,27 @@ std::string DB_NOTIFY::repr() const
 		message_flags, pmessage_class, proptags.repr());
 }
 
+std::string PROPERTY_NAME::repr(unsigned int base) const
+{
+	char txt[64];
+	memcpy(txt, "GUID=", 5);
+	guid.to_str(&txt[5], std::size(txt) - 5, 36);
+	if (kind == MNID_ID) {
+		if (base == 16)
+			snprintf(&txt[41], std::size(txt) - 41, ",LID=%xh", lid);
+		else if (base == 10)
+			snprintf(&txt[41], std::size(txt) - 41, ",LID=%u", lid);
+	} else if (kind == MNID_STRING) {
+		memcpy(&txt[41], ",NAME=", 7);
+		return std::string(txt) + pname;
+	} else if (kind == KIND_NONE) {
+		memcpy(&txt[41], ",NONE", 6);
+	} else {
+		memcpy(&txt[41], ",?", 3);
+	}
+	return txt;
+}
+
 namespace gromox {
 
 std::string guid2name(const FLATUID le)

@@ -1109,6 +1109,7 @@ struct GX_EXPORT property_name {
 	uint32_t lid = 0;
 	char *pname = nullptr;
 
+	std::string repr(unsigned int base = 10) const;
 	inline bool operator==(const property_name &o) const
 	{return kind == o.kind && guid == o.guid && (kind == MNID_STRING? !strcmp(pname, o.pname) : lid == o.lid);}
 };
