@@ -1887,7 +1887,7 @@ template const BINARY *sShape::get<const BINARY>(const PROPERTY_NAME &, uint8_t)
  *
  * @return     true if successful, false otherwise.
  */
-bool sShape::namedProperties(std::span<const propid_t> ids)
+bool sShape::set_named_props(std::span<const propid_t> ids)
 {
 	if (ids.size() != names.size()) // Abort if sizes do not match
 		return false;
@@ -2026,7 +2026,7 @@ const std::vector<property_name> sShape::fbNames = {
 void sShape::restrict(uint32_t folderRights, std::span<const propid_t> ids,
     bool seesPrivate)
 {
-	/* Not after named tags, namedProperties() drops those from the end */
+	/* Not after named tags, set_named_props() drops those from the end */
 	add(PR_SENSITIVITY);
 	privateItem = seriesPrivate = false;
 	if (folderRights & frightsGromoxStoreOwner) {

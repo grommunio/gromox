@@ -1792,13 +1792,13 @@ void context::getNamedTags(const std::string &dir, sShape &shape,
 {
 	if (shape.store == dir)
 		return;
-	const auto &propNames = shape.namedProperties();
+	const auto &propNames = shape.get_named_props();
 	if (propNames.empty())
 		return;
 	PROPID_ARRAY namedIds = getNamedPropIds(dir, propNames, create);
 	if (namedIds.size() != propNames.size())
 		return;
-	shape.namedProperties(namedIds);
+	shape.set_named_props(namedIds);
 	shape.store = dir;
 }
 

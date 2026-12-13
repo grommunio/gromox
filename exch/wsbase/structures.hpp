@@ -449,8 +449,8 @@ class GX_EXPORT sShape {
 	~sShape();
 
 	void clean(bool = false);
-	bool namedProperties(std::span<const gromox::propid_t>);
-	const std::vector<property_name> &namedProperties() const { return names; }
+	bool set_named_props(std::span<const gromox::propid_t>);
+	const std::vector<property_name> &get_named_props() const { return names; }
 	void properties(const TPROPVAL_ARRAY&);
 	PROPTAG_ARRAY proptags() const;
 	const std::vector<proptag_t> &proptags_vec() const { return tags; }
