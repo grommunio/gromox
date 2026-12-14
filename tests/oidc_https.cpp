@@ -93,10 +93,12 @@ certificate::certificate(const char *san, bool expired)
 	X509_gmtime_adj(X509_getm_notBefore(cert.get()), -3600);
 	X509_gmtime_adj(X509_getm_notAfter(cert.get()), expired ? -60 : 3600);
 	X509_set_pubkey(cert.get(), key.get());
-	auto name = X509_get_subject_name(cert.get());
-	X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
-	    reinterpret_cast<const unsigned char *>("fixture.invalid"), -1, -1, 0);
-	X509_set_issuer_name(cert.get(), name);
+	std::unique_ptr<X509_NAME, gromox::sslfree> name(X509_NAME_new());
+	check(name != nullptr && X509_NAME_add_entry_by_txt(name.get(), "CN",
+	      MBSTRING_ASC, reinterpret_cast<const unsigned char *>("fixture.invalid"),
+	      -1, -1, 0) == 1, "test subject");
+	X509_set_subject_name(cert.get(), name.get());
+	X509_set_issuer_name(cert.get(), name.get());
 	X509V3_CTX extension_ctx{};
 	X509V3_set_ctx(&extension_ctx, cert.get(), cert.get(), nullptr, nullptr, 0);
 	auto ext = X509V3_EXT_conf_nid(nullptr, &extension_ctx, NID_subject_alt_name, const_cast<char *>(san));
