@@ -68,9 +68,10 @@ static constexpr cfg_directive emsmdb_cfg_defaults[] = {
 	{"emsmdb_max_obh_per_session", "32768", CFG_SIZE},
 	{"emsmdb_private_folder_softdelete", "1", CFG_BOOL},
 	{"emsmdb_rop_chaining", "1"},
+	{"mail_max_length", "64M", CFG_SIZE, "1"},
 	{"mailbox_ping_interval", "5min", CFG_TIME, "60s", "1h"},
 	{"max_ext_rule_length", "510K", CFG_SIZE, "1"},
-	{"max_mail_length", "64M", CFG_SIZE, "1"},
+	{"max_mail_length", "mail_max_length", CFG_ALIAS},
 	{"max_rcpt_num", "256", CFG_SIZE, "1"},
 	{"rop_debug", "0"},
 	{"x500_org_name", "Gromox default"},
@@ -173,7 +174,7 @@ bool PROC_exchange_emsmdb(enum plugin_op reason, const struct dlfuncs &ppdata)
 		gx_strlcpy(org_name, pfile->get_value("x500_org_name"), std::size(org_name));
 		max_rcpt = pfile->get_ll("max_rcpt_num");
 		char max_length_s[32], max_rule_len_s[32], ping_int_s[32];
-		auto max_length = pfile->get_ll("max_mail_length");
+		auto max_length = pfile->get_ll("mail_max_length");
 		max_rule_len = pfile->get_ll("max_ext_rule_length");
 		HX_unit_size(max_rule_len_s, std::size(max_rule_len_s), max_rule_len, 1024, 0);
 		ping_interval = pfile->get_ll("mailbox_ping_interval");
