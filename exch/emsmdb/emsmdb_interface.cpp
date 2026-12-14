@@ -957,11 +957,13 @@ void emsmdb_interface_event_proc(const char *dir, BOOL b_table,
 	std::unique_lock lk_occupied(phandle->notify_lock);
 	switch (pdb_notify->type) {
 	case db_notify_type::cttbl_row_deleted:
+	case db_notify_type::srchtbl_row_deleted:
 		if (!emsmdb_interface_merge_content_row_event(obj_handle,
 		    logon_id, phandle->notify_list, TABLE_EVENT_ROW_DELETED))
 			break;
 		return;
 	case db_notify_type::cttbl_row_added:
+	case db_notify_type::srchtbl_row_added:
 		if (!emsmdb_collapse_notif_storm)
 			break;
 		if (!emsmdb_interface_merge_content_row_event(obj_handle,
@@ -969,6 +971,7 @@ void emsmdb_interface_event_proc(const char *dir, BOOL b_table,
 			break;
 		return;
 	case db_notify_type::cttbl_row_modified:
+	case db_notify_type::srchtbl_row_modified:
 		if (!emsmdb_collapse_notif_storm)
 			break;
 		if (!emsmdb_interface_merge_content_row_event(obj_handle,
