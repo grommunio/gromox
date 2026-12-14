@@ -1485,10 +1485,12 @@ static ec_error_t rx_fwd_new(rxparam &par,
 		return ecError;
 	}
 	auto &vhead = *vmail->getHeader();
-	for (auto &&entry : orig_head->findAllFields(vmime::fields::DELIVERED_TO))
-		vhead.appendField(std::move(entry));
-	for (auto &&entry : orig_head->findAllFields(rx_loop_hdr))
-		vhead.appendField(std::move(entry));
+	if (orig_head != nullptr) {
+		for (auto &&entry : orig_head->findAllFields(vmime::fields::DELIVERED_TO))
+			vhead.appendField(std::move(entry));
+		for (auto &&entry : orig_head->findAllFields(rx_loop_hdr))
+			vhead.appendField(std::move(entry));
+	}
 	err = cu_send_vmail(std::move(vmail), rp_smtp_url.c_str(), par.ev_to,
 	      rcpt_list);
 	if (err != ecSuccess)
