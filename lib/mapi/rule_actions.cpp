@@ -60,7 +60,7 @@ static MOVECOPY_ACTION* movecopy_action_dup(const MOVECOPY_ACTION *paction)
 		pmovecopy->pstore_eid = NULL;
 	}
 	
-	if (paction->same_store == 1)
+	if (paction->same_store != 0)
 		pmovecopy->pfolder_eid =
 			propval_dup(PT_SVREID, paction->pfolder_eid);
 	else
@@ -79,7 +79,7 @@ static void movecopy_action_free(MOVECOPY_ACTION *paction)
 {
 	if (paction->pstore_eid != nullptr)
 		store_entryid_free(paction->pstore_eid);
-	if (paction->same_store == 1)
+	if (paction->same_store != 0)
 		propval_free(PT_SVREID, paction->pfolder_eid);
 	else
 		propval_free(PT_BINARY, paction->pfolder_eid);
