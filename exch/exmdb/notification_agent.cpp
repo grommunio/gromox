@@ -32,8 +32,14 @@ void notification_agent_backward_notify(const char *remote_id,
 		return;
 	}
 	BINARY bin{};
-	if (exmdb_ext_push_db_notify(pnotify, &bin) != pack_result::ok)
-		return;	
+	auto ret = exmdb_ext_push_db_notify(pnotify, &bin);
+	if (ret != pack_result::ok) {
+		gromox::mlog(LV_ERR, "E-2461: notification type %u for %s "
+			"could not be serialized (%d) and was dropped",
+			static_cast<unsigned int>(pnotify->db_notify.type),
+			gromox::znul(pnotify->dir), static_cast<int>(ret));
+		return;
+	}
 	prouter->push_and_wake(std::move(bin));
 }
 
