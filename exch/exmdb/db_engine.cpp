@@ -1044,16 +1044,21 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 	return false;
 }
 
+/**
+ * Appends all folders below @folder_id, at any depth, to @pfolder_ids.
+ */
 static bool db_engine_load_folder_descendant(const char *dir, bool b_recursive,
     uint64_t folder_id, std::vector<uint64_t> &pfolder_ids) try
 {
-	char sql_string[128];
-	
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
-	snprintf(sql_string, std::size(sql_string), "SELECT folder_id FROM "
-	          "folders WHERE parent_id=%llu", LLU{folder_id});
+	/* UNION instead of UNION ALL terminates on a parent loop. */
+	auto sql_string = fmt::format("WITH RECURSIVE d(fid) AS ("
+	                  "SELECT folder_id FROM folders WHERE parent_id={0} "
+	                  "UNION SELECT f.folder_id FROM folders AS f "
+	                  "JOIN d ON f.parent_id=d.fid) SELECT fid FROM d",
+	                  LLU{folder_id});
 	auto pstmt = pdb->prep(sql_string);
 	if (pstmt == nullptr)
 		return FALSE;
