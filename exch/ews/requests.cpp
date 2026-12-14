@@ -58,25 +58,6 @@ using namespace tinyxml2;
 namespace {
 
 /**
- * @brief      Encode hex string
- *
- * @param      bin         Binary data
- *
- * @return     String containing hex encoded data
- */
-std::string hexEncode(const std::string& bin)
-{
-	static constexpr char digits[] = "0123456789abcdef";
-	std::string hex(bin.size()*2, 0);
-	auto it = hex.begin();
-	for (char in : bin) {
-		*it++ = digits[static_cast<uint8_t>(in) >> 4];
-		*it++ = digits[static_cast<uint8_t>(in) & 0xf];
-	}
-	return hex;
-}
-
-/**
  * @brief      Convert string to lower case
  *
  * @param      str     String to convert
@@ -225,7 +206,7 @@ void process(mConvertIdRequest &&request, XMLElement *response, EWSContext &ctx)
 				                  std::move(mailbox));
 			else if (request.DestinationFormat == Enum::HexEntryId)
 				msg.AlternateId = tAlternateId(request.DestinationFormat,
-				                  hexEncode(id.Id), std::move(mailbox));
+				                  bin2hex(id.Id), std::move(mailbox));
 			else
 				throw EWSError::InternalServerError(E3253);
 			data.ResponseMessages.emplace_back(std::move(msg));
