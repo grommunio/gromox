@@ -82,6 +82,8 @@ template<typename T> T *cu_alloc(size_t elem)
 	return static_cast<T *>(common_util_alloc(sizeof(T) * elem));
 }
 extern void cu_set_clifd(gromox::wrapfd &&);
+extern size_t cu_alloc_mark();
+extern void cu_alloc_rewind(size_t mark);
 extern gromox::wrapfd *cu_get_clifd();
 extern char *common_util_dup(std::string_view);
 extern bool cu_parse_abkeid(std::string_view, uint32_t *type, std::string &essdn);

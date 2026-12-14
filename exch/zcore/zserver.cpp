@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
 // SPDX-FileCopyrightText: 2020–2026 grommunio GmbH
 // This file is part of Gromox.
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <climits>
@@ -16,6 +17,7 @@
 #include <unistd.h>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 #include <libHX/io.h>
 #include <libHX/scope.hpp>
 #include <libHX/string.h>
@@ -34,6 +36,7 @@
 #include <gromox/notify_types.hpp>
 #include <gromox/process.hpp>
 #include <gromox/rop_util.hpp>
+#include <gromox/ruleproc.hpp>
 #include <gromox/safeint.hpp>
 #include <gromox/textmaps.hpp>
 #include <gromox/usercvt.hpp>
@@ -1342,6 +1345,137 @@ ec_error_t zs_modifyrules(GUID hsession, uint32_t hfolder, uint32_t flags,
 			return ecAccessDenied;
 	}
 	return pfolder->updaterules(flags, plist);
+}
+
+/**
+ * Run the rules of @hfolder over messages that are already in it.
+ *
+ * @pentryids:	messages of @hfolder; at most 1000
+ * @flags:	%RULESEXEC_SEND lets the rules reply, forward, bounce and
+ * 		delegate, once for every message
+ * @processed:	messages the rules ran on
+ * @failed:	entryids that are not normal messages of @hfolder, and
+ * 		messages the rules could not be run on; a rule that fails on a
+ * 		message only shows in the log
+ *
+ * Needs the same rights as zs_modifyrules, since a rule can move, delete and
+ * send on behalf of the owner; others need send-as on the mailbox as well,
+ * because the rules act as its owner. Public folders are refused, as the rule
+ * processor needs a mailbox to act for. ecSuccess means the batch ran;
+ * @failed says how much of it did not.
+ */
+ec_error_t zs_rulesexecute(GUID hsession, uint32_t hfolder,
+    const BINARY_ARRAY *pentryids, uint32_t flags, uint32_t *processed,
+    uint32_t *failed) try
+{
+	zs_objtype mapi_type;
+
+	*processed = *failed = 0;
+	if (flags & ~RULESEXEC_SEND)
+		return ecInvalidParam;
+	if (pentryids->count > 1000)
+		return ecTooBig;
+	auto pinfo = zs_query_session(hsession);
+	if (pinfo == nullptr)
+		return ecError;
+	auto pfolder = pinfo->ptree->get_object<folder_object>(hfolder, &mapi_type);
+	if (pfolder == nullptr)
+		return ecNullObject;
+	if (mapi_type != zs_objtype::folder)
+		return ecNotSupported;
+	auto pstore = pfolder->pstore;
+	if (!pstore->b_private)
+		return ecNotSupported;
+	if (!pstore->owner_mode()) {
+		uint32_t permission = 0;
+		if (!exmdb_client->get_folder_perm(pstore->get_dir(),
+		    pfolder->folder_id, pinfo->get_username(), &permission))
+			return ecError;
+		if (!(permission & frightsOwner))
+			return ecAccessDenied;
+		permission = 0;
+		if (!exmdb_client->get_mbox_perm(pstore->get_dir(),
+		    pinfo->get_username(), &permission))
+			return ecError;
+		if (!(permission & frightsGromoxSendAs))
+			return ecAccessDenied;
+	}
+	const std::string dir = pstore->get_dir(), ev_to = pstore->get_account();
+	unsigned int dflags = DELIVERY_DO_RULES_CL | DELIVERY_NO_OOF;
+	if (!(flags & RULESEXEC_SEND))
+		dflags |= DELIVERY_NO_SEND;
+	/*
+	 * Running a message twice would repeat every action of it. Weed out
+	 * repetitions before the presence test, as a rule may have moved the
+	 * message already.
+	 */
+	std::vector<eid_t> mids;
+	mids.reserve(pentryids->count);
+	for (const auto &eid : *pentryids) {
+		BOOL b_private = false;
+		int account_id = 0;
+		eid_t fid{}, mid{};
+		if (!cu_entryid_to_mid(eid, &b_private, &account_id, &fid, &mid) ||
+		    !b_private || account_id != pstore->account_id ||
+		    fid != pfolder->folder_id)
+			++*failed;
+		else if (std::find(mids.cbegin(), mids.cend(), mid) == mids.cend())
+			mids.push_back(mid);
+	}
+	/* The notification listener waits for this lock; do not hold it */
+	const eid_t fid = pfolder->folder_id;
+	pinfo.reset();
+	static constexpr proptag_t tags[] =
+		{PR_ASSOCIATED, PR_MESSAGE_CLASS, PR_SENDER_SMTP_ADDRESS};
+	for (auto mid : mids) {
+		/* Rules read the whole message; do not keep 1000 of them around */
+		auto cl_0 = HX::make_scope_exit([mark = cu_alloc_mark()]() { cu_alloc_rewind(mark); });
+		BOOL b_exist = false, b_del = false;
+		TPROPVAL_ARRAY props{};
+		if (!exmdb_client->is_msg_present(dir.c_str(), fid, mid, &b_exist) ||
+		    !b_exist ||
+		    !exmdb_client->is_msg_deleted(dir.c_str(), mid, &b_del) ||
+		    b_del ||
+		    !exmdb_client->get_message_properties(dir.c_str(), nullptr,
+		    CP_ACP, mid, tags, &props)) {
+			++*failed;
+			continue;
+		}
+		/* Delivery never runs rules on FAI */
+		auto assoc = props.get<const uint8_t>(PR_ASSOCIATED);
+		if (assoc != nullptr && *assoc != 0) {
+			++*failed;
+			continue;
+		}
+		/*
+		 * Only the header sender is left of the envelope. Reports came with
+		 * a null sender, which keeps rules from answering them; a message
+		 * without a sender has nobody to send to.
+		 */
+		const char *ev_from = ENVELOPE_FROM_NULL;
+		auto mflags = dflags;
+		if (!(mflags & DELIVERY_NO_SEND)) {
+			auto cls = props.get<const char>(PR_MESSAGE_CLASS);
+			auto snd = props.get<const char>(PR_SENDER_SMTP_ADDRESS);
+			bool report = cls != nullptr && strncasecmp(cls, "REPORT.", 7) == 0;
+			if (report)
+				ev_from = ENVELOPE_FROM_NULL;
+			else if (snd != nullptr && *snd != '\0')
+				ev_from = snd;
+			else
+				mflags |= DELIVERY_NO_SEND;
+		}
+		if (exmdb_local_rules_execute(dir.c_str(), ev_from, ev_to.c_str(),
+		    fid, mid, mflags) != ecSuccess) {
+			++*failed;
+			continue;
+		}
+		++*processed;
+	}
+	return ecSuccess;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return ecServerOOM;
 }
 
 ec_error_t zs_getabgal(GUID hsession, BINARY *pentryid)

@@ -27,6 +27,11 @@ struct GX_EXPORT ZNOTIFICATION {
 
 using ZNOTIFICATION_ARRAY = std::vector<ZNOTIFICATION>;
 
+/* Flags for zs_rulesexecute */
+enum {
+	RULESEXEC_SEND = 0x1U,
+};
+
 /* reply or OOF action */
 struct GX_EXPORT ZREPLY_ACTION {
 	BINARY message_eid; /* zarafa specific */

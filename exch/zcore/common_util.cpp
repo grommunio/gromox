@@ -371,6 +371,23 @@ void* common_util_alloc(size_t size)
 	return pctx->allocator.alloc(size);
 }
 
+size_t cu_alloc_mark()
+{
+	auto pctx = g_env_key.get();
+	return pctx != nullptr ? pctx->allocator.m_ptrs.size() : 0;
+}
+
+/* Free what common_util_alloc handed out since cu_alloc_mark returned @mark */
+void cu_alloc_rewind(size_t mark)
+{
+	auto pctx = g_env_key.get();
+	if (pctx == nullptr)
+		return;
+	auto &v = pctx->allocator.m_ptrs;
+	if (mark < v.size())
+		v.erase(v.begin() + mark, v.end());
+}
+
 void cu_set_clifd(wrapfd &&fd)
 {
 	auto pctx = g_env_key.get();
