@@ -1433,7 +1433,8 @@ static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
 		mlog(LV_DEBUG, "db_engine: fatal error in %s", __PRETTY_FUNCTION__);
 		return;
 	}
-	if (b_included == b_included1)
+	/* normalize old BOOL */
+	if (!!b_included == !!b_included1)
 		return;
 	snprintf(sql_string, std::size(sql_string), folder_type == FOLDER_SEARCH ?
 		 "SELECT message_id FROM search_result WHERE folder_id=%llu" :
@@ -1449,7 +1450,7 @@ static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
 			mlog(LV_DEBUG, "db_engine: failed to check item in search_result");
 			return;
 		}
-		if (b_included != b_exist)
+		if (!!b_included != b_exist)
 			continue;
 		if (b_included) {
 			pdb->notify_link_deletion(pdynamic->folder_id, message_id, dbase, notifq);
