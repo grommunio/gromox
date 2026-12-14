@@ -101,7 +101,8 @@ std::optional<sRecurrenceFrame> make_recurrence_frame(const SOAP::Envelope &req,
  *
  * @return     Populated timezone on success, empty optional otherwise
  */
-std::optional<tSerializableTimeZone> timezone_from_context(const SOAP::Envelope &req)
+static std::optional<tSerializableTimeZone>
+context_to_timezone(const SOAP::Envelope &req)
 {
 	const tinyxml2::XMLElement *tag = req.header;
 	if (tag == nullptr)
@@ -148,7 +149,7 @@ std::optional<tSerializableTimeZone> timezone_from_context(const SOAP::Envelope 
  *
  * @return     Locale string, empty if the header is absent or empty
  */
-std::string culture_from_context(const SOAP::Envelope &req)
+static std::string context_to_culture(const SOAP::Envelope &req)
 {
 	auto hdr = req.header != nullptr ?
 	           req.header->FirstChildElement("MailboxCulture") : nullptr;
@@ -167,8 +168,8 @@ context_opts request_opts(const SOAP::Envelope &req, detail::ContextKey id)
 {
 	context_opts opts;
 	opts.recurrence_frame = make_recurrence_frame(req, get_request(id)->f_user_agent);
-	opts.culture = culture_from_context(req);
-	opts.tz_context = timezone_from_context(req);
+	opts.culture = context_to_culture(req);
+	opts.tz_context = context_to_timezone(req);
 	return opts;
 }
 
