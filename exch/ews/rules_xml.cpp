@@ -274,7 +274,8 @@ static void xput(XMLElement *parent, const char *name, bool v)
 static void xput_time(XMLElement *parent, const char *name, time_t ts)
 {
 	tm t{};
-	gmtime_r(&ts, &t);
+	if (gmtime_r(&ts, &t) == nullptr)
+		return;
 	char buf[32];
 	strftime(buf, std::size(buf), "%FT%TZ", &t);
 	xput(parent, name)->SetText(buf);

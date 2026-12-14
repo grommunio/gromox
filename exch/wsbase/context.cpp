@@ -4490,7 +4490,8 @@ void context::applyRecurrence(const std::string &dir, uint64_t mid,
 		if (item_tz && tz_to_offset(*item_tz, localStartTime, b))
 			appt_local = localStartTime - static_cast<time_t>(b) * 60;
 		struct tm start_tm{};
-		gmtime_r(&appt_local, &start_tm);
+		if (gmtime_r(&appt_local, &start_tm) == nullptr)
+			throw mb_error::CalendarInvalidRecurrence(E3265);
 		apr.starttimeoffset = 60 * start_tm.tm_hour + start_tm.tm_min;
 		apr.endtimeoffset = apr.starttimeoffset + duration / 60;
 	}
@@ -7250,7 +7251,8 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 				appt_local    = real_utc - static_cast<time_t>(tz_off) * 60;
 			}
 			struct tm start_tm;
-			gmtime_r(&appt_local, &start_tm);
+			if (gmtime_r(&appt_local, &start_tm) == nullptr)
+				throw mb_error::CalendarInvalidRecurrence(E3265);
 			apr.starttimeoffset = 60 * start_tm.tm_hour + start_tm.tm_min;
 			apr.endtimeoffset   = apr.starttimeoffset + duration / 60;
 		}
