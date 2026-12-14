@@ -927,25 +927,25 @@ void tExtendedProperty::serialize(const void *data, proptype_t type,
 {
 	switch (type) {
 	case PT_BOOLEAN:
-		return xml->SetText(bool(*(reinterpret_cast<const uint8_t *>(data))));
+		return xml->SetText(static_cast<bool>(*static_cast<const uint8_t *>(data)));
 	case PT_SHORT:
-		return xml->SetText(*reinterpret_cast<const int16_t *>(data));
+		return xml->SetText(*static_cast<const int16_t *>(data));
 	case PT_LONG:
 	case PT_ERROR:
-		return xml->SetText(*reinterpret_cast<const int32_t *>(data));
+		return xml->SetText(*static_cast<const int32_t *>(data));
 	case PT_I8:
 	case PT_CURRENCY:
-		return xml->SetText(*reinterpret_cast<const int64_t *>(data));
+		return xml->SetText(*static_cast<const int64_t *>(data));
 	case PT_SYSTIME:
-		return sTimePoint::fromNT(*reinterpret_cast<const int64_t *>(data)).serialize(xml);
+		return sTimePoint::fromNT(*static_cast<const int64_t *>(data)).serialize(xml);
 	case PT_FLOAT:
-		return xml->SetText(*(reinterpret_cast<const float *>(data)));
+		return xml->SetText(*(static_cast<const float *>(data)));
 	case PT_DOUBLE:
 	case PT_APPTIME:
-		return xml->SetText(*(reinterpret_cast<const double *>(data)));
+		return xml->SetText(*(static_cast<const double *>(data)));
 	case PT_STRING8:
 	case PT_UNICODE: {
-		std::string filtered(reinterpret_cast<const char *>(data));
+		std::string filtered(static_cast<const char *>(data));
 		utf8_filter(filtered.data());
 		filtered.resize(strlen(filtered.c_str()));
 		return xml->SetText(filtered.c_str());
