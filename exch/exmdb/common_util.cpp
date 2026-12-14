@@ -5097,7 +5097,7 @@ BOOL common_util_get_named_propnames(sqlite3 *psqlite,
 {
 	auto &propnames = *ppropnames;
 	char *ptoken;
-	char temp_name[1024];
+	std::string temp_name;
 	
 	propnames.resize(propids.size());
 	auto pstmt = gx_sql_prep(psqlite, "SELECT name_string "
@@ -5110,11 +5110,11 @@ BOOL common_util_get_named_propnames(sqlite3 *psqlite,
 			sqlite3_reset(pstmt);
 			goto NOT_FOUND_PROPNAME;
 		}
-		gx_strlcpy(temp_name, pstmt.col_text(0), std::size(temp_name));
+		temp_name = pstmt.col_text(0);
 		sqlite3_reset(pstmt);
-		if (strncasecmp(temp_name, "GUID=", 5) != 0)
+		if (strncasecmp(temp_name.c_str(), "GUID=", 5) != 0)
 			goto NOT_FOUND_PROPNAME;
-		ptoken = strchr(temp_name + 5, ',');
+		ptoken = strchr(&temp_name[5], ',');
 		if (ptoken == nullptr)
 			goto NOT_FOUND_PROPNAME;
 		*ptoken++ = '\0';
