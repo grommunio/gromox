@@ -849,12 +849,12 @@ void backend::wakeContext(detail::ContextKey ID, time_duration timeout) const
  * @return     Folder entry ID
  */
 gromox::wsbase::Structures::sFolderEntryId
-backend::mkFolderEntryId(const Structures::sMailboxInfo &mbinfo, uint64_t fid) const
+backend::mkFolderEntryId(const Structures::sMailboxInfo &mbinfo, eid_t fid) const
 {
 	Structures::sFolderEntryId feid{};
 	feid.provider_uid  = mbinfo.mailboxGuid;
 	feid.eid_type      = mbinfo.isPublic ? eitLTPublicFolder : eitLTPrivateFolder;
-	feid.folder_dbguid = replid_to_replguid(mbinfo, eid_t(fid).replid());
+	feid.folder_dbguid = replid_to_replguid(mbinfo, fid.replid());
 	feid.folder_gc     = rop_util_get_gc_array(fid);
 	return feid;
 }
@@ -869,15 +869,15 @@ backend::mkFolderEntryId(const Structures::sMailboxInfo &mbinfo, uint64_t fid) c
  * @return     Message entry ID
  */
 Structures::sMessageEntryId
-backend::mkMessageEntryId(const Structures::sMailboxInfo &mbinfo, uint64_t fid,
-    uint64_t mid) const
+backend::mkMessageEntryId(const Structures::sMailboxInfo &mbinfo, eid_t fid,
+    eid_t mid) const
 {
 	Structures::sMessageEntryId meid{};
 	meid.provider_uid   = mbinfo.mailboxGuid;
 	meid.eid_type       = mbinfo.isPublic ? eitLTPublicMessage : eitLTPrivateMessage;
-	meid.folder_dbguid  = replid_to_replguid(mbinfo, eid_t(fid).replid());
+	meid.folder_dbguid  = replid_to_replguid(mbinfo, fid.replid());
 	meid.folder_gc      = rop_util_get_gc_array(fid);
-	meid.message_dbguid = replid_to_replguid(mbinfo, eid_t(mid).replid());
+	meid.message_dbguid = replid_to_replguid(mbinfo, mid.replid());
 	meid.message_gc     = rop_util_get_gc_array(mid);
 	return meid;
 }

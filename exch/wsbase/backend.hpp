@@ -170,8 +170,8 @@ class GX_EXPORT backend {
 	std::shared_ptr<ExmdbInstance> loadCurrentMessageInstance(const std::string &, uint64_t, uint64_t, bool = false) const;
 	void unloadMessageInstance(const std::string&, uint64_t) const;
 	void unloadAttachmentInstance(const std::string &, uint64_t, uint32_t) const;
-	Structures::sFolderEntryId mkFolderEntryId(const Structures::sMailboxInfo &, uint64_t) const;
-	Structures::sMessageEntryId mkMessageEntryId(const Structures::sMailboxInfo &, uint64_t, uint64_t) const;
+	Structures::sFolderEntryId mkFolderEntryId(const Structures::sMailboxInfo &, eid_t) const;
+	Structures::sMessageEntryId mkMessageEntryId(const Structures::sMailboxInfo &, eid_t, eid_t) const;
 	std::shared_ptr<SubManager> make_submgr(const Structures::tSubscriptionId &, const char *) const;
 	detail::ExmdbSubscriptionKey subscribe(const std::string&, uint16_t, bool, uint64_t, detail::SubscriptionKey) const;
 	std::shared_ptr<SubManager> get_submgr(detail::SubscriptionKey, gromox::time_duration) const;
