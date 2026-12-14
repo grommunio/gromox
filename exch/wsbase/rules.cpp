@@ -1005,12 +1005,9 @@ std::optional<RESTRICTION> writer::pred(pred_kind k, const Value &v, const std::
 	case P_ContainsHeaderStrings:
 		return strs(PR_TRANSPORT_MESSAGE_HEADERS, FL_SUBSTRING | FL_IGNORECASE);
 	case P_ContainsRecipientStrings:
-		for (const auto &s : v.strings) {
-			auto sub = mk<RESTRICTION_SUBOBJ>();
-			sub->subobject = PR_MESSAGE_RECIPIENTS;
-			sub->res = content(PR_SMTP_ADDRESS, FL_SUBSTRING | FL_IGNORECASE, s);
-			l.push_back(res(RES_SUBRESTRICTION, sub));
-		}
+		for (const auto &s : v.strings)
+			l.push_back(sub(PR_MESSAGE_RECIPIENTS, content(PR_SMTP_ADDRESS,
+			            FL_SUBSTRING | FL_IGNORECASE, s)));
 		return any(l);
 	case P_ContainsSenderStrings:
 		/* Search keys are upper case */
@@ -1054,10 +1051,8 @@ std::optional<RESTRICTION> writer::pred(pred_kind k, const Value &v, const std::
 				l.push_back(addr_cond(a, PR_SENDER_SEARCH_KEY));
 				continue;
 			}
-			auto sub = mk<RESTRICTION_SUBOBJ>();
-			sub->subobject = PR_MESSAGE_RECIPIENTS;
-			sub->res = addr_cond(a, PR_SEARCH_KEY);
-			l.push_back(res(RES_SUBRESTRICTION, sub));
+			l.push_back(sub(PR_MESSAGE_RECIPIENTS,
+			            addr_cond(a, PR_SEARCH_KEY)));
 		}
 		return any(l);
 	case P_HasAttachments: {
@@ -1154,7 +1149,7 @@ std::optional<RESTRICTION> writer::pred(pred_kind k, const Value &v, const std::
 		error(uri, "MissingRangeValue", "The range has no bound.");
 		return std::nullopt;
 	}
-	return l.size() == 1 ? l[0] : list(RES_AND, l);
+	return all(l);
 }
 
 FORWARDDELEGATE_ACTION *writer::recipients(const std::vector<Address> &addrs,

@@ -85,11 +85,23 @@ template<typename E> struct resbuild {
 	{
 		return v.size() == 1 ? v[0] : list(RES_OR, v);
 	}
+	/* RES_AND only when there is more than one leaf */
+	SRestriction all(const std::vector<SRestriction> &v)
+	{
+		return v.size() == 1 ? v[0] : list(RES_AND, v);
+	}
 	RESTRICTION xnot(const RESTRICTION &in)
 	{
 		auto n = mk<RESTRICTION_NOT>();
 		n->res = in;
 		return res(RES_NOT, n);
+	}
+	SRestriction sub(uint32_t subobject, const SRestriction &in)
+	{
+		auto s = mk<RESTRICTION_SUBOBJ>();
+		s->subobject = subobject;
+		s->res = in;
+		return res(RES_SUBRESTRICTION, s);
 	}
 	RESTRICTION content(proptag_t tag, uint32_t fl, const std::string &s)
 	{
