@@ -1450,7 +1450,7 @@ static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
 			return;
 		}
 		if (b_included != b_exist)
-			return;
+			continue;
 		if (b_included) {
 			pdb->notify_link_deletion(pdynamic->folder_id, message_id, dbase, notifq);
 			pdb->proc_dynamic_event(cpid, dynamic_event::del_msg,
@@ -1464,7 +1464,7 @@ static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
 		}
 		if (!cu_eval_msg_restriction(db,
 		    cpid, message_id, pdynamic->prestriction))
-			return;
+			continue;
 		snprintf(sql_string, std::size(sql_string), "INSERT INTO search_result "
 			"(folder_id, message_id) VALUES (%llu, %llu)",
 			LLU{pdynamic->folder_id}, LLU{message_id});
