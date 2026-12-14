@@ -130,8 +130,13 @@ static void db_engine_load_dynamic_list(db_base *dbase, sqlite3* psqlite) try
 	if (pstmt == nullptr)
 		return;
 	while (pstmt.step() == SQLITE_ROW) {
-		if (dbase->dynamic_list.size() >= MAX_DYNAMIC_NODES)
+		if (dbase->dynamic_list.size() >= MAX_DYNAMIC_NODES) {
+			mlog(LV_WARN, "W-2462: %s: more than %u live search folders. "
+				"The remaining ones will not be updated until "
+				"their search criteria are set again.",
+				znul(exmdb_server::get_dir()), MAX_DYNAMIC_NODES);
 			break;
+		}
 		search_flags = sqlite3_column_int64(pstmt, 1);
 		if (search_flags == 0 || (search_flags & (STATIC_SEARCH | STOP_SEARCH)))
 			continue;
