@@ -2638,8 +2638,13 @@ static ec_error_t oxcical_import_internal(const char *method,
 	}
 	if (busy_status == olBusyUnspecified)
 		busy_status = lookup_busy_by_transp(pmain_event->get_line("TRANSP"));
-	if (busy_status == olBusyUnspecified)
+	if (busy_status == olBusyUnspecified) {
 		busy_status = lookup_busy_by_status(pmain_event->get_line("STATUS"));
+		/* Exchange makes it tentative, a cancelled event stays free */
+		if (busy_status != olFree && pexception == nullptr &&
+		    (method == nullptr || strcasecmp(method, "PUBLISH") == 0))
+			busy_status = olTentative;
+	}
 	/*
 	 * N.B.: This edits the MAPI message destined for the Inbox folder; it is not
 	 * editing the Calendar folder MAPI message (this does not exist yet).
