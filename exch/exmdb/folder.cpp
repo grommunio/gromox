@@ -1657,6 +1657,11 @@ BOOL exmdb_server::movecopy_folder(const char *dir, cpid_t cpid, BOOL b_guest,
 	auto src_val = src_fid.gcv();
 	auto dst_val = dst_fid.gcv();
 	auto parent_val = src_pid.gcv();
+	if (!b_copy) {
+		auto real_pid = common_util_get_folder_parent_fid(pdb->psqlite, src_val);
+		if (real_pid != 0 && real_pid != src_val)
+			parent_val = real_pid;
+	}
 	*errcode = ecError;
 	if (!b_copy && src_val < CUSTOM_EID_BEGIN) {
 		*errcode = ecAccessDenied;
