@@ -860,6 +860,22 @@ db_base_wr_ptr db_conn::lock_base_wr()
 	return db_base_wr_ptr(m_base);
 }
 
+/*
+ * Stores below schema EV-22 do not have the table. Only its presence is
+ * cached, because a schema upgrade can add the table later.
+ */
+bool db_conn::timeindex_present() const
+{
+	if (m_base->timeindex_seen.load(std::memory_order_relaxed))
+		return true;
+	auto stm = prep("SELECT 1 FROM sqlite_master WHERE "
+	           "type='table' AND name='msgtime_index'");
+	if (stm == nullptr || stm.step() != SQLITE_ROW)
+		return false;
+	m_base->timeindex_seen.store(true, std::memory_order_relaxed);
+	return true;
+}
+
 db_base::~db_base()
 {
 	auto pdb = this;

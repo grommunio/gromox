@@ -150,6 +150,7 @@ struct db_base {
 	std::vector<nsub_node> nsub_list;
 	std::vector<dynamic_node> dynamic_list; /* dynamic searches */
 	std::vector<instance_node> instance_list;
+	std::atomic<bool> timeindex_seen{false};
 
 	uint32_t next_instance_id() const;
 	instance_node *get_instance(uint32_t);
@@ -244,6 +245,7 @@ struct db_conn {
 	void cancel_batch_mode(db_base &);
 	bool begin_optim();
 	void end_optim() { m_prepstm.reset(); }
+	bool timeindex_present() const;
 
 	gromox::xstmt prep(const char *q) const { return gromox::gx_sql_prep(psqlite, q); }
 	gromox::xstmt prep(const std::string &q) const { return gromox::gx_sql_prep(psqlite, q.c_str()); }
