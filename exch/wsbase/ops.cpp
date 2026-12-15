@@ -3776,7 +3776,12 @@ mGetSearchSuggestionsResponse execute(mGetSearchSuggestionsRequest &&request, co
 		throw mb_error::InvalidArgument(E3640);
 	mGetSearchSuggestionsResponse data;
 	auto &suggestions = data.SearchSuggestions.emplace();
-	suggestions.TDSuggestionsBatchId = ++batch;
+	auto cur = batch.load(std::memory_order_relaxed);
+	int64_t next;
+	do {
+		next = cur == INT64_MAX ? 0 : cur + 1;
+	} while (!batch.compare_exchange_weak(cur, next, std::memory_order_relaxed));
+	suggestions.TDSuggestionsBatchId = next;
 	suggestions.TDSuggestionsInstanceId = instance;
 	data.success();
 	return data;
