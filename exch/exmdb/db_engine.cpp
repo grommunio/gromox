@@ -1436,6 +1436,14 @@ static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
 	/* normalize old BOOL */
 	if (!!b_included == !!b_included1)
 		return;
+	if (b_included) {
+		for (auto scope_fid : pdynamic->scope_list) {
+			BOOL b_still = false;
+			if (cu_is_descendant_folder(pdb->psqlite, id3,
+			    scope_fid, &b_still) && b_still)
+				return;
+		}
+	}
 	snprintf(sql_string, std::size(sql_string), folder_type == FOLDER_SEARCH ?
 		 "SELECT message_id FROM search_result WHERE folder_id=%llu" :
 		 "SELECT message_id FROM messages WHERE parent_fid=%llu", LLU{id3});
