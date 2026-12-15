@@ -1163,6 +1163,18 @@ static bool oxcical_set_stateflags(const char *method,
 		return false;
 	++last_propid;
 
+	/* A published appointment without attendees is the owner's */
+	if (val == 0 &&
+	    (method == nullptr || strcasecmp(method, "PUBLISH") == 0)) {
+		uint32_t rs = respOrganized;
+		pn = {MNID_ID, PSETID_Appointment, PidLidResponseStatus};
+		if (namemap_add(hash, last_propid, std::move(pn)) != ecSuccess)
+			return false;
+		if (msg.proplist.set(PROP_TAG(PT_LONG, last_propid), &rs) != ecSuccess)
+			return false;
+		++last_propid;
+	}
+
 	/* An incoming request should start as respNotResponded. */
 	if (method != nullptr &&
 	    (strcasecmp(method, "REQUEST") == 0 ||
