@@ -7,7 +7,7 @@
 #include <unordered_set>
 #include <gromox/mapi_types.hpp>
 
-struct config_file;
+class config_file;
 struct db_conn;
 
 struct fts_candidates {
