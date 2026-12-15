@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-2.0-only WITH linking exception
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 grommunio GmbH
+# This file is part of Gromox.
 """Exercise an explicitly selected Gromox HTTP authentication test instance.
 
 Example (a verified HTTPS deployment, without a token):

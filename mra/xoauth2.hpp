@@ -1,5 +1,6 @@
-// SPDX-License-Identifier: GPL-2.0-only WITH linking exception
+// SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 grommunio GmbH
+// This file is part of Gromox.
 #pragma once
 #include <string>
 #include <string_view>
