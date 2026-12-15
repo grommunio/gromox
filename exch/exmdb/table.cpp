@@ -142,45 +142,54 @@ static uint32_t table_sum_hierarchy(const db_conn &db,
  */
 static bool table_load_hierarchy(const db_conn &db,
 	uint64_t folder_id, const char *username, uint8_t table_flags,
-	const RESTRICTION *prestriction, sqlite3_stmt *pstmt, int depth,
-	uint32_t *prow_count)
+	const RESTRICTION *prestriction, sqlite3_stmt *pstmt,
+	uint32_t *prow_count) try
 {
-	uint64_t folder_id1;
-	uint32_t permission;
-	char sql_string[256];
-	
-	snprintf(sql_string, std::size(sql_string), "SELECT folder_id FROM"
-	         " folders WHERE parent_id=%llu AND is_deleted=%u",
-	         LLU{folder_id}, !!(table_flags & TABLE_FLAG_SOFTDELETES));
 	auto &psqlite = db.psqlite;
-	auto pstmt1 = gx_sql_prep(psqlite, sql_string);
+	auto pstmt1 = gx_sql_prep(psqlite, "SELECT folder_id FROM folders "
+	              "WHERE parent_id=? AND is_deleted=?");
 	if (pstmt1 == nullptr)
 		return FALSE;
-	while (pstmt1.step() == SQLITE_ROW) {
-		folder_id1 = sqlite3_column_int64(pstmt1, 0);
-		if (username != STORE_OWNER_GRANTED) {
-			if (!cu_get_folder_permission(psqlite,
-			    folder_id1, username, &permission))
-				continue;
-			if (!(permission & (frightsReadAny | frightsVisible | frightsOwner)))
-				continue;
+	pstmt1.bind_int64(2, !!(table_flags & TABLE_FLAG_SOFTDELETES));
+	std::vector<std::pair<uint64_t, int>> todo;
+	auto push_children = [&](uint64_t parent, int depth) {
+		auto mark = todo.size();
+		pstmt1.bind_int64(1, parent);
+		while (pstmt1.step() == SQLITE_ROW) {
+			auto fid = pstmt1.col_uint64(0);
+			/* A parent loop can only return through @folder_id */
+			if (fid != folder_id)
+				todo.emplace_back(fid, depth);
 		}
-		if (prestriction != nullptr &&
-		    !cu_eval_folder_restriction(db, folder_id1, prestriction))
-			goto LOAD_SUBFOLDER;
-		sqlite3_bind_int64(pstmt, 1, folder_id1);
-		sqlite3_bind_int64(pstmt, 2, depth);
-		if (gx_sql_step(pstmt) != SQLITE_DONE)
-			return FALSE;
-		(*prow_count) ++;
-		sqlite3_reset(pstmt);
- LOAD_SUBFOLDER:
-		if ((table_flags & TABLE_FLAG_DEPTH) &&
-		    !table_load_hierarchy(db, folder_id1, username,
-		    table_flags, prestriction, pstmt, depth + 1, prow_count))
-			return FALSE;
+		pstmt1.reset();
+		std::reverse(todo.begin() + mark, todo.end());
+	};
+	push_children(folder_id, 1);
+	while (!todo.empty()) {
+		auto [folder_id1, depth] = todo.back();
+		todo.pop_back();
+		uint32_t permission;
+		if (username != STORE_OWNER_GRANTED &&
+		    (!cu_get_folder_permission(psqlite, folder_id1,
+		    username, &permission) ||
+		    !(permission & (frightsReadAny | frightsVisible | frightsOwner))))
+			continue;
+		if (prestriction == nullptr ||
+		    cu_eval_folder_restriction(db, folder_id1, prestriction)) {
+			sqlite3_bind_int64(pstmt, 1, folder_id1);
+			sqlite3_bind_int64(pstmt, 2, depth);
+			if (gx_sql_step(pstmt) != SQLITE_DONE)
+				return FALSE;
+			(*prow_count) ++;
+			sqlite3_reset(pstmt);
+		}
+		if (table_flags & TABLE_FLAG_DEPTH)
+			push_children(folder_id1, depth + 1);
 	}
 	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return false;
 }
 
 /**
@@ -267,7 +276,7 @@ BOOL exmdb_server::load_hierarchy_table(const char *dir, eid_t folder_id,
 	if (!sql_transact)
 		return false;
 	if (!table_load_hierarchy(*pdb, fid_val, username, table_flags,
-	    prestriction, pstmt, 1, prow_count))
+	    prestriction, pstmt, prow_count))
 		return FALSE;
 	sql_transact = xtransaction();
 	pstmt.finalize();
