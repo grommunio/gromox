@@ -1416,7 +1416,8 @@ void db_conn::delete_dynamic(uint64_t folder_id, db_base *dbase)
 
 static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
     uint64_t id2, uint64_t id3, uint32_t folder_type,
-    const dynamic_node *pdynamic, size_t i, db_base &dbase, db_conn::NOTIFQ &notifq)
+    const dynamic_node *pdynamic, size_t i, db_base &dbase,
+    db_conn::NOTIFQ &notifq) try
 {
 	auto pdb = &db;
 	BOOL b_included, b_included1;
@@ -1444,10 +1445,22 @@ static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
 				return;
 		}
 	}
-	snprintf(sql_string, std::size(sql_string), folder_type == FOLDER_SEARCH ?
-		 "SELECT message_id FROM search_result WHERE folder_id=%llu" :
-		 "SELECT message_id FROM messages WHERE parent_fid=%llu", LLU{id3});
-	auto pstmt = pdb->prep(sql_string);
+	/*
+	 * Subfolders of a generic folder move along. Those which are scope
+	 * entries themselves remain in scope and are skipped.
+	 */
+	std::string scopes;
+	for (auto scope_fid : pdynamic->scope_list)
+		scopes += fmt::format("{}{}", scopes.empty() ? "" : ",", LLU{scope_fid});
+	auto qstr = folder_type == FOLDER_SEARCH ?
+	            fmt::format("SELECT message_id FROM search_result "
+	            "WHERE folder_id={}", LLU{id3}) :
+	            fmt::format("WITH RECURSIVE d(fid) AS (SELECT {} UNION "
+	            "SELECT f.folder_id FROM folders AS f JOIN d "
+	            "ON f.parent_id=d.fid WHERE f.folder_id NOT IN ({})) "
+	            "SELECT message_id FROM messages "
+	            "WHERE parent_fid IN (SELECT fid FROM d)", LLU{id3}, scopes);
+	auto pstmt = pdb->prep(qstr);
 	if (pstmt == nullptr)
 		return;
 	while (pstmt.step() == SQLITE_ROW) {
@@ -1483,6 +1496,8 @@ static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
 				pdynamic->folder_id, message_id, 0, dbase, notifq);
 		}
 	}
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
 }
 
 static void dbeng_dynevt_2(db_conn &db, cpid_t cpid, dynamic_event event_type,
