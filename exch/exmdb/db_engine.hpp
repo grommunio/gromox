@@ -115,7 +115,7 @@ struct instance_node {
 struct prepared_statements {
 	gromox::xstmt msg_norm, msg_str, rcpt_norm, rcpt_str, msg_read,
 		msg_atx, msg_fai, msg_parent, msg_size, msg_cn, msg_midstr,
-		msg_rcpts;
+		msg_rcpts, fld_children;
 };
 
 struct db_close {
