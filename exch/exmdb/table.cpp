@@ -91,59 +91,50 @@ static bool table_sum_table_count(db_conn &db, uint32_t table_id, uint32_t *prow
 /**
  * @username:   Used for retrieving public store readstates
  */
-static uint32_t table_sum_hierarchy(sqlite3 *psqlite,
-	uint64_t folder_id, const char *username, BOOL b_depth)
+static uint32_t table_sum_hierarchy(const db_conn &db,
+	uint64_t folder_id, const char *username, BOOL b_depth) try
 {
-	uint32_t count;
-	uint32_t permission;
-	char sql_string[128];
-	
-	if (!b_depth) {
-		if (username == STORE_OWNER_GRANTED) {
-			snprintf(sql_string, std::size(sql_string), "SELECT count(*) FROM"
-			          " folders WHERE parent_id=%llu", LLU{folder_id});
-			auto pstmt = gx_sql_prep(psqlite, sql_string);
-			if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
-				return 0;
-			count = sqlite3_column_int64(pstmt, 0);
-		} else {
-			count = 0;
-			snprintf(sql_string, std::size(sql_string), "SELECT folder_id FROM "
-			          "folders WHERE parent_id=%llu", LLU{folder_id});
-			auto pstmt = gx_sql_prep(psqlite, sql_string);
-			if (pstmt == nullptr)
-				return 0;
-			while (pstmt.step() == SQLITE_ROW) {
-				if (!cu_get_folder_permission(psqlite,
-				    sqlite3_column_int64(pstmt, 0),
-				    username, &permission))
-					continue;
-				if (!(permission & (frightsReadAny | frightsVisible | frightsOwner)))
-					continue;
-				count ++;
-			}
-		}
-	} else {
-		count = 0;
-		snprintf(sql_string, std::size(sql_string), "SELECT folder_id FROM "
-		          "folders WHERE parent_id=%llu", LLU{folder_id});
+	auto &psqlite = db.psqlite;
+	if (username == STORE_OWNER_GRANTED && b_depth)
+		return cu_fld_count_subfolders(db, folder_id);
+	if (username == STORE_OWNER_GRANTED) {
+		char sql_string[128];
+		snprintf(sql_string, std::size(sql_string), "SELECT count(*) FROM"
+		          " folders WHERE parent_id=%llu", LLU{folder_id});
 		auto pstmt = gx_sql_prep(psqlite, sql_string);
-		if (pstmt == nullptr)
+		if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
 			return 0;
-		while (pstmt.step() == SQLITE_ROW) {
-			if (username != STORE_OWNER_GRANTED) {
-				if (!cu_get_folder_permission(psqlite,
-				    sqlite3_column_int64(pstmt, 0), username, &permission))
-					continue;
-				if (!(permission & (frightsReadAny | frightsVisible | frightsOwner)))
-					continue;
-			}
-			count += table_sum_hierarchy(psqlite,
-				sqlite3_column_int64(pstmt, 0), username, TRUE);
-			count ++;
-		}
+		return sqlite3_column_int64(pstmt, 0);
 	}
-	return count;
+	auto pstmt = gx_sql_prep(psqlite, "SELECT folder_id FROM folders "
+	             "WHERE parent_id=?");
+	if (pstmt == nullptr)
+		return 0;
+	uint32_t count = 0;
+	std::vector<uint64_t> todo;
+	auto parent = folder_id;
+	while (true) {
+		pstmt.bind_int64(1, parent);
+		while (pstmt.step() == SQLITE_ROW) {
+			auto fid = pstmt.col_uint64(0);
+			uint32_t permission;
+			if (fid == folder_id ||
+			    !cu_get_folder_permission(psqlite, fid, username, &permission) ||
+			    !(permission & (frightsReadAny | frightsVisible | frightsOwner)))
+				continue;
+			++count;
+			if (b_depth)
+				todo.push_back(fid);
+		}
+		pstmt.reset();
+		if (todo.empty())
+			return count;
+		parent = todo.back();
+		todo.pop_back();
+	}
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return 0;
 }
 
 /**
@@ -206,8 +197,7 @@ BOOL exmdb_server::sum_hierarchy(const char *dir, eid_t folder_id,
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	auto fid_val = folder_id.gcv();
-	*pcount = table_sum_hierarchy(pdb->psqlite,
-					fid_val, username, b_depth);
+	*pcount = table_sum_hierarchy(*pdb, fid_val, username, b_depth);
 	return TRUE;
 }
 	

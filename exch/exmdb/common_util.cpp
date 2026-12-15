@@ -658,7 +658,7 @@ BOOL common_util_get_mapping_guid(sqlite3 *psqlite,
 	return TRUE;
 }
 
-static uint32_t cu_fld_count_subfolders(const db_conn &db, uint64_t folder_id) try
+uint32_t cu_fld_count_subfolders(const db_conn &db, uint64_t folder_id) try
 {
 	xstmt own_stmt;
 	auto pstmt = cu_optim_stmt(db, &prepared_statements::fld_children,

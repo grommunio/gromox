@@ -102,6 +102,7 @@ extern bool cu_get_permission_property(int64_t member_id, sqlite3 *, gromox::pro
 extern bool cu_store_msgcount_limit_reached(sqlite3 *);
 extern bool cu_store_msgsize_limit_reached(const db_conn &, gromox::proptag_t);
 extern std::pair<int32_t, int32_t> cu_folder_counts(sqlite3 *psqlite, uint64_t folder_id, unsigned int flags = 0);
+extern uint32_t cu_fld_count_subfolders(const db_conn &, uint64_t folder_id);
 extern BOOL common_util_get_folder_type(sqlite3 *, uint64_t folder_id, uint32_t *type, const char *dir = nullptr);
 uint64_t common_util_get_folder_parent_fid(
 	sqlite3 *psqlite, uint64_t folder_id);
