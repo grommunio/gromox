@@ -86,16 +86,9 @@ void gi_dump_name_map(const gi_name_map &map)
 		return;
 	fprintf(stderr, "Prologue's named property map (%zu entries):\n", map.size());
 	fprintf(stderr, "\t# proptag (hex) -> MAPINAMEID definition:\n");
-	for (const auto &[proptag, propname] : map) {
-		char g[40];
-		propname.guid.to_str(g, std::size(g), 38);
-		if (propname.kind == MNID_ID)
-			fprintf(stderr, "\t%08xh -> {MNID_ID, %s, %xh}\n",
-				proptag, g, static_cast<unsigned int>(propname.lid));
-		else if (propname.kind == MNID_STRING)
-			fprintf(stderr, "\t%08xh -> {MNID_STRING, %s, %s}\n",
-				proptag, g, propname.name.c_str());
-	}
+	for (const auto &[proptag, propname] : map)
+		fprintf(stderr, "\t%08xh -> %s\n",
+			proptag, propname.repr(16).c_str());
 }
 
 void gi_folder_map_read(const void *buf, size_t bufsize, gi_folder_map_t &map)
