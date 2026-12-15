@@ -176,20 +176,6 @@ gromox:gromox and mode to 0770.
 .br
 Default: (empty)
 .TP
-\fBexmdb_search_pacing\fP
-When initially populating a search folder (static or dynamic), yield the lock
-on the sqlite database (file descriptor) after so many messages to give other
-clients a chance to perform an action.
-.br
-Default: \fI250\fP
-.TP
-\fBexmdb_search_pacing_time\fP
-When initially populating a search folder (static or dynamic), yield the lock
-on the sqlite database (file descriptor) after this much time has passed to
-give other clients a chance to perform an action.
-.br
-Default: \fI2s\fP
-.TP
 \fBexmdb_search_nice\fP
 Run the search folder population thread with adjusted niceness, which affects
 process scheduling. This is not an absolute priority as the nice(1) command
@@ -199,13 +185,6 @@ because Gromox will usually be running in an unprivileged setting where it is
 not possible to raise the priority).
 .br
 Default: \fI0\fP
-.TP
-\fBexmdb_search_yield\fP
-Make the search folder population thread not only give up the lock on the
-sqlite database temporarily, but also invoke pthread_yield(3) after every work
-block (cf. exmdb_search_pacing).
-.br
-Default: \fIno\fP
 .TP
 \fBexrpc_debug\fP
 Log every incoming exmdb network RPC and the return code of the operation in a

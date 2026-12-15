@@ -3483,7 +3483,7 @@ pack_result exmdb_ext_pull_db_notify(std::string_view pbin_in,
 	case db_notify_type::srchtbl_row_added:
 	case db_notify_type::srchtbl_row_deleted:
 	case db_notify_type::srchtbl_row_modified:
-		break;
+		return pack_result::ok;
 	default:
 		TRY(ext_pull.g_uint64(&n.parent_id));
 		TRY(ext_pull.g_uint64(&n.folder_id));

@@ -729,6 +729,10 @@ static std::string gct_makequery(uint64_t fid_val, unsigned int flags,
 
 /**
  * @username:   Used for retrieving public store readstates
+ * @remote_id:  The client which is to receive notifications for the table,
+ *              or nullptr for the in-process consumer. This is the table's
+ *              owner, not the calling thread's peer. Search population
+ *              reloads tables from a thread without a peer.
  *
  * ptable_id can remain untouched when the folder does not exist.
  *
@@ -737,7 +741,7 @@ static std::string gct_makequery(uint64_t fid_val, unsigned int flags,
 static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
     cpid_t cpid, uint64_t fid_val, const char *username, uint8_t table_flags,
 	const RESTRICTION *prestriction, const SORTORDER_SET *psorts,
-   uint32_t *ptable_id, uint32_t *prow_count) try
+   const char *remote_id, uint32_t *ptable_id, uint32_t *prow_count) try
 {
 	unsigned int multi_index = 0; /* stbl column number (1-based) for MV propval */
 	unsigned int col_read = 0; /* stbl column number for read_state */
@@ -797,7 +801,6 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 	xstmt pstmt, pstmt1;
 	sqlite3 *psqlite = nullptr;
 	ptnode->table_id = table_id;
-	auto remote_id = exmdb_server::get_remote_id();
 	auto cl_0 = HX::make_scope_exit([&]() {
 		pstmt.finalize();
 		pstmt1.finalize();
@@ -1304,7 +1307,8 @@ BOOL exmdb_server::load_content_table(const char *dir, cpid_t cpid,
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	auto fid_val = folder_id.gcv();
 	return table_load_content_table(*pdb, dbase, cpid, fid_val, username,
-	       table_flags, prestriction, psorts, ptable_id, prow_count);
+	       table_flags, prestriction, psorts, exmdb_server::get_remote_id(),
+	       ptable_id, prow_count);
 }
 
 BOOL exmdb_server::reload_content_table(const char *dir, uint32_t table_id)
@@ -1337,8 +1341,8 @@ BOOL exmdb_server::reload_content_table(const char *dir, uint32_t table_id)
 		return false;
 	b_result = table_load_content_table(*pdb, dbase, ptnode->cpid,
 			ptnode->folder_id, ptnode->username, ptnode->table_flags,
-			ptnode->prestriction, ptnode->psorts, &table_id,
-			&row_count);
+			ptnode->prestriction, ptnode->psorts, ptnode->remote_id,
+			&table_id, &row_count);
 	pdb->notify_cttbl_reload(table_id, *dbase, notifq);
 	dg_notify(std::move(notifq));
 	return b_result;

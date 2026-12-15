@@ -289,9 +289,8 @@ extern bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t, uint6
 extern bool db_engine_check_populating(const char *dir, uint64_t folder_id);
 extern void dg_notify(db_conn::NOTIFQ &&);
 
-extern std::atomic<unsigned int> g_exmdb_schema_upgrades, g_exmdb_search_pacing;
-extern std::atomic<unsigned long long> g_exmdb_search_pacing_time, g_exmdb_lock_timeout;
-extern std::atomic<unsigned int> g_exmdb_search_yield, g_exmdb_search_nice;
+extern std::atomic<unsigned int> g_exmdb_schema_upgrades, g_exmdb_search_nice;
+extern std::atomic<unsigned long long> g_exmdb_lock_timeout;
 extern std::atomic<unsigned int> g_exmdb_pvt_folder_softdel;
 extern std::string g_exmdb_ics_log_file, exmdb_eph_prefix;
 /* Max number of cached DB connections per store, 0 = unlimited */

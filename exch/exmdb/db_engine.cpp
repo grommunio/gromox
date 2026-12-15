@@ -106,9 +106,7 @@ static std::unordered_map<std::string, db_maint_mode> g_maint_table; /* protecte
 /* List of queued searchcriteria, and list of searchcriteria evaluated right now */
 static std::list<POPULATING_NODE> g_populating_list, g_populating_list_active;
 static std::optional<std::counting_semaphore<>> g_autoupg_limiter;
-std::atomic<unsigned int> g_exmdb_schema_upgrades, g_exmdb_search_pacing;
-std::atomic<unsigned long long> g_exmdb_search_pacing_time = 2000000000;
-std::atomic<unsigned int> g_exmdb_search_yield, g_exmdb_search_nice;
+std::atomic<unsigned int> g_exmdb_schema_upgrades, g_exmdb_search_nice;
 std::atomic<unsigned int> g_exmdb_pvt_folder_softdel, g_exmdb_max_sqlite_spares;
 std::atomic<unsigned long long> g_sqlite_busy_timeout_ns;
 std::string exmdb_eph_prefix;
@@ -130,8 +128,13 @@ static void db_engine_load_dynamic_list(db_base *dbase, sqlite3* psqlite) try
 	if (pstmt == nullptr)
 		return;
 	while (pstmt.step() == SQLITE_ROW) {
-		if (dbase->dynamic_list.size() >= MAX_DYNAMIC_NODES)
+		if (dbase->dynamic_list.size() >= MAX_DYNAMIC_NODES) {
+			mlog(LV_WARN, "W-2462: %s: more than %u live search folders. "
+				"The remaining ones will not be updated until "
+				"their search criteria are set again.",
+				znul(exmdb_server::get_dir()), MAX_DYNAMIC_NODES);
 			break;
+		}
 		search_flags = sqlite3_column_int64(pstmt, 1);
 		if (search_flags == 0 || (search_flags & (STATIC_SEARCH | STOP_SEARCH)))
 			continue;
@@ -1039,16 +1042,21 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 	return false;
 }
 
+/**
+ * Appends all folders below @folder_id, at any depth, to @pfolder_ids.
+ */
 static bool db_engine_load_folder_descendant(const char *dir, bool b_recursive,
     uint64_t folder_id, std::vector<uint64_t> &pfolder_ids) try
 {
-	char sql_string[128];
-	
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
-	snprintf(sql_string, std::size(sql_string), "SELECT folder_id FROM "
-	          "folders WHERE parent_id=%llu", LLU{folder_id});
+	/* UNION instead of UNION ALL terminates on a parent loop. */
+	auto sql_string = fmt::format("WITH RECURSIVE d(fid) AS ("
+	                  "SELECT folder_id FROM folders WHERE parent_id={0} "
+	                  "UNION SELECT f.folder_id FROM folders AS f "
+	                  "JOIN d ON f.parent_id=d.fid) SELECT fid FROM d",
+	                  LLU{folder_id});
 	auto pstmt = pdb->prep(sql_string);
 	if (pstmt == nullptr)
 		return FALSE;
@@ -1406,7 +1414,8 @@ void db_conn::delete_dynamic(uint64_t folder_id, db_base *dbase)
 
 static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
     uint64_t id2, uint64_t id3, uint32_t folder_type,
-    const dynamic_node *pdynamic, size_t i, db_base &dbase, db_conn::NOTIFQ &notifq)
+    const dynamic_node *pdynamic, size_t i, db_base &dbase,
+    db_conn::NOTIFQ &notifq) try
 {
 	auto pdb = &db;
 	BOOL b_included, b_included1;
@@ -1423,12 +1432,33 @@ static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
 		mlog(LV_DEBUG, "db_engine: fatal error in %s", __PRETTY_FUNCTION__);
 		return;
 	}
-	if (b_included == b_included1)
+	/* normalize old BOOL */
+	if (!!b_included == !!b_included1)
 		return;
-	snprintf(sql_string, std::size(sql_string), folder_type == FOLDER_SEARCH ?
-		 "SELECT message_id FROM search_result WHERE folder_id=%llu" :
-		 "SELECT message_id FROM messages WHERE parent_fid=%llu", LLU{id3});
-	auto pstmt = pdb->prep(sql_string);
+	if (b_included) {
+		for (auto scope_fid : pdynamic->scope_list) {
+			BOOL b_still = false;
+			if (cu_is_descendant_folder(pdb->psqlite, id3,
+			    scope_fid, &b_still) && b_still)
+				return;
+		}
+	}
+	/*
+	 * Subfolders of a generic folder move along. Those which are scope
+	 * entries themselves remain in scope and are skipped.
+	 */
+	std::string scopes;
+	for (auto scope_fid : pdynamic->scope_list)
+		scopes += fmt::format("{}{}", scopes.empty() ? "" : ",", LLU{scope_fid});
+	auto qstr = folder_type == FOLDER_SEARCH ?
+	            fmt::format("SELECT message_id FROM search_result "
+	            "WHERE folder_id={}", LLU{id3}) :
+	            fmt::format("WITH RECURSIVE d(fid) AS (SELECT {} UNION "
+	            "SELECT f.folder_id FROM folders AS f JOIN d "
+	            "ON f.parent_id=d.fid WHERE f.folder_id NOT IN ({})) "
+	            "SELECT message_id FROM messages "
+	            "WHERE parent_fid IN (SELECT fid FROM d)", LLU{id3}, scopes);
+	auto pstmt = pdb->prep(qstr);
 	if (pstmt == nullptr)
 		return;
 	while (pstmt.step() == SQLITE_ROW) {
@@ -1439,8 +1469,8 @@ static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
 			mlog(LV_DEBUG, "db_engine: failed to check item in search_result");
 			return;
 		}
-		if (b_included != b_exist)
-			return;
+		if (!!b_included != b_exist)
+			continue;
 		if (b_included) {
 			pdb->notify_link_deletion(pdynamic->folder_id, message_id, dbase, notifq);
 			pdb->proc_dynamic_event(cpid, dynamic_event::del_msg,
@@ -1454,7 +1484,7 @@ static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
 		}
 		if (!cu_eval_msg_restriction(db,
 		    cpid, message_id, pdynamic->prestriction))
-			return;
+			continue;
 		snprintf(sql_string, std::size(sql_string), "INSERT INTO search_result "
 			"(folder_id, message_id) VALUES (%llu, %llu)",
 			LLU{pdynamic->folder_id}, LLU{message_id});
@@ -1464,6 +1494,8 @@ static void dbeng_dynevt_1(db_conn &db, cpid_t cpid, uint64_t id1,
 				pdynamic->folder_id, message_id, 0, dbase, notifq);
 		}
 	}
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
 }
 
 static void dbeng_dynevt_2(db_conn &db, cpid_t cpid, dynamic_event event_type,
