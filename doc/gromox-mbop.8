@@ -111,8 +111,8 @@ Subcommands reading data from standard input (e.g. set\-photo) cannot be
 realiably used with chaining, because stdin would be fully consumed the first
 time around and (...) does not cache the input for any subcommands.
 .SS Examples
-Run two commands for a user: gromox\-mbop \-u a@b.de \\( purge\-softdelete -r /
-\\) \\( purge\-datafiles \\)
+Run two commands for a user: gromox\-mbop \-u a@b.de \e( purge\-softdelete -r /
+\e) \e( purge\-datafiles \e)
 .SH cgkreset
 cgkreset resets Change Numbers on all folder and message objects, PR_CHANGE_KEY
 and PR_PREDECESSOR_LIST values. The use cases for cgkreset are:
@@ -654,7 +654,7 @@ Using a symbolic name: IPM_SUBTREE/Sent Items/2022
 Using a symbolic name: SENT/2022
 .IP \(bu 4
 Referencing a folder with a slash can be done by using backslash as the
-hierarchy separator: SENT\\Winter break 2022/2023
+hierarchy separator: SENT\eWinter break 2022/2023
 .PP
 The MAPI root is not visible in most clients. MUAs like Outlook and
 grommunio-web show hierarchy starting at IPM_SUBTREE only.

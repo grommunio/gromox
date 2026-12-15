@@ -22,8 +22,8 @@ metacharacter (^; circumflex).
 .IP \(bu 4
 The fixed sequence "=>".
 .IP \(bu 4
-Replacement string. Captures can be spliced using \fB\\1\fP, \fB\\2\fP, etc.
-The sequence \fB\\0\fP splices the entire string
+Replacement string. Captures can be spliced using \fB\e1\fP, \fB\e2\fP, etc.
+The sequence \fB\e0\fP splices the entire string
 (equivalent of Perl's \fB$&\fP). If a particular pattern has successfully
 matched, no other rewrite rules are processed.
 .PP
@@ -31,11 +31,11 @@ If the file has no lines, no paths will be rewritten.
 If the file is absent however, a set of default entries will be used.
 .SH Default rules
 .nf
-^/Microsoft-Server-ActiveSync\\(/\\|$\\) => /sync/index.php
+^/Microsoft-Server-ActiveSync\e(/\e|$\e) => /sync/index.php
 .fi
 .SH Examples
 .nf
-^/\\([a-z+]\\)/\\([a-z]+\\).txt$ => /\\2/\\1.txt
+^/\e([a-z+]\e)/\e([a-z]+\e).txt$ => /\e2/\e1.txt
 .fi
 .SH Files
 .IP \(bu 4

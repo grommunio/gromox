@@ -22,9 +22,9 @@ root folder is mapped to a new unanchored folder "Import of <xyz.pst> on
 are ultimately placed with the target mailbox.
 .PP
 Note that folders of non-default mailboxes are stored in a flat fashion in OST.
-A secretary.ost file with hierarchy like "(Boss)\\Inbox\\2021\\Invoices",
-"(Boss)\\Inbox\\2022\\Invoices" is flattened to "(Boss)\\Inbox",
-"(Boss)\\2021", "(Boss)\\Invoices", "Boss\\2022" and "(Boss)\\Invoices". The
+A secretary.ost file with hierarchy like "(Boss)\eInbox\e2021\eInvoices",
+"(Boss)\eInbox\e2022\eInvoices" is flattened to "(Boss)\eInbox",
+"(Boss)\e2021", "(Boss)\eInvoices", "Boss\e2022" and "(Boss)\eInvoices". The
 presence of \fBtwo\fP folders with the same name \fBat the same level\fP means
 gromox-import errors out when it tries to create a folder whose name already
 exists. This limits the usefulness of importing OST files.
@@ -70,15 +70,15 @@ consequence is that the tree view (\-t) shows duplicate NID visits.
 .PP
 .RS 4
 .nf
-\\_ [id=21cee4h ntyp=unknown-4h type=appointment nset=1 nent=161]
-    \\_ [id=8005h ntyp=atx type=attachment nset=1 nent=19]
-        \\_ [attachment type=i embedded_msg]
-            \\_ [id=21cf04h ntyp=unknown-4h type=appointment nset=1
-    \\_ [id=21cf04h ntyp=unknown-4h type=appointment nset=1 nent=50]
-    \\_ [id=8025h ntyp=atx type=attachment nset=1 nent=19]
-        \\_ [attachment type=i embedded_msg]
-            \\_ [id=21cf24h ntyp=unknown-4h type=appointment nset=1
-    \\_ [id=21cf24h ntyp=unknown-4h type=appointment nset=1 nent=49]
+\e_ [id=21cee4h ntyp=unknown-4h type=appointment nset=1 nent=161]
+    \e_ [id=8005h ntyp=atx type=attachment nset=1 nent=19]
+        \e_ [attachment type=i embedded_msg]
+            \e_ [id=21cf04h ntyp=unknown-4h type=appointment nset=1
+    \e_ [id=21cf04h ntyp=unknown-4h type=appointment nset=1 nent=50]
+    \e_ [id=8025h ntyp=atx type=attachment nset=1 nent=19]
+        \e_ [attachment type=i embedded_msg]
+            \e_ [id=21cf24h ntyp=unknown-4h type=appointment nset=1
+    \e_ [id=21cf24h ntyp=unknown-4h type=appointment nset=1 nent=49]
 .fi
 .RE
 .SH See also

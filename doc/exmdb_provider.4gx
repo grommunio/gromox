@@ -67,7 +67,7 @@ Default: \fI4\fP
 On shutdown, close SQLite databases in parallel with as many threads as
 declared by this directive, capped by the number of processors actually
 available in the system. This improves the speed of the shutdown procedure. As
-of sqlite version 3.47, the parallel portion (\\alpha in the context of
+of sqlite version 3.47, the parallel portion (\ealpha in the context of
 Amdahl's law) is about 0.82.
 .br
 Default: \fI4\fP
