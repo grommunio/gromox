@@ -31,6 +31,7 @@
 #include <gromox/util.hpp>
 #include "../wsbase/exceptions.hpp"
 #include "../wsbase/ops.hpp"
+#include "aqs.hpp"
 #include "requests.hpp"
 #include "soaperror.hpp"
 
@@ -661,7 +662,17 @@ static RESTRICTION *finditem_res(void *arg, const sGetNameId &getId,
 	auto &a   = *static_cast<const finditem_arg *>(arg);
 	auto res1 = a.request.Restriction ? a.request.Restriction->build(getId, getEssdn) : nullptr;
 	auto res2 = a.paging ? a.paging->restriction(getId) : nullptr;
-	return tRestriction::all(res1, res2);
+	auto res  = tRestriction::all(res1, res2);
+	if (!a.request.QueryString)
+		return res;
+	AQS::Env env;
+	env.alloc = [](size_t z) -> void * { return EWSContext::alloc<char>(z); };
+	env.getId = getId;
+	try {
+		return tRestriction::all(res, AQS::build(*a.request.QueryString, env));
+	} catch (const AQS::parse_error &e) {
+		throw EWSError::InvalidRestriction(E3645(e.what()));
+	}
 }
 
 static SORTORDER_SET *finditem_sort(void *arg, const sGetNameId &getId)

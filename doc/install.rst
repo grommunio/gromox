@@ -17,6 +17,7 @@ dependencies are needed:
 * autotools
 * C++2020 compiler (gcc >= 12 / clang++)
 * fmt >= 8
+* ICU (icu-uc)
 * jsoncpp
 * libHX >= 4.28
 * libiconv (OpenBSD)

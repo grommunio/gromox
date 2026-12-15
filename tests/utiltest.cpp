@@ -1342,6 +1342,140 @@ static int t_res_mvprop()
 	return EXIT_SUCCESS;
 }
 
+static int t_utf8_fold()
+{
+	static constexpr unsigned int both = UTF8FOLD_CASE | UTF8FOLD_NONSPACE;
+
+	assert(utf8_fold("Ångström", UTF8FOLD_CASE) == "ångström");
+	assert(utf8_fold("Ångström", UTF8FOLD_NONSPACE) == "Angstrom");
+	assert(utf8_fold("ΟΔΥΣΣΕΥΣ", UTF8FOLD_CASE) == "οδυσσευσ");
+	assert(utf8_fold("Ёлка", both) == "елка");
+	/* U+212B ANGSTROM SIGN */
+	assert(utf8_fold("\xe2\x84\xab", both) == "a");
+	/* U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE */
+	assert(utf8_fold("\xc4\xb0", both) == "i");
+	/* Unicode does not decompose a letter with a stroke. */
+	assert(utf8_fold("Łódź", both) == "łodz");
+	/* Marks are removed from Latin, Greek and Cyrillic letters only. */
+	assert(utf8_fold("が", both) == "が");
+	/* Bytes that are not UTF-8 stay, and so does an overlong form. */
+	assert(utf8_fold("a\xff" "B", UTF8FOLD_CASE) == "a\xff" "b");
+	assert(utf8_fold("\xc1\x81", UTF8FOLD_CASE) == "\xc1\x81");
+	/* The characters next to A to Z and a to z have no case. */
+	assert(utf8_fold("@AZ[`az{", UTF8FOLD_CASE) == "@az[`az{");
+	assert(utf8_fold("@AZ[`az{", UTF8FOLD_NONSPACE) == "@AZ[`az{");
+	/* ASCII ends at U+007F. */
+	assert(utf8_fold("\x7f\xc2\x80", both) == "\x7f\xc2\x80");
+
+	/*
+	 * Text that is the same when folded with one flag must also be the
+	 * same when folded with both. Whoever keeps text folded with both
+	 * flags, to find candidates for a search that folds with one, relies
+	 * on it. It holds for every code point and thus for well-formed text.
+	 */
+	for (char32_t c = 1; c <= 0x10FFFF; ++c) {
+		if (c >= 0xD800 && c <= 0xDFFF)
+			continue;
+		auto s = uchar_to_utf8(c);
+		auto full = utf8_fold(s, both);
+		assert(utf8_fold(utf8_fold(s, UTF8FOLD_CASE), both) == full);
+		assert(utf8_fold(utf8_fold(s, UTF8FOLD_NONSPACE), both) == full);
+		assert(utf8_fold(full, both) == full);
+	}
+	/*
+	 * It does not hold for other text. Here a mark goes away between two
+	 * bytes that are not UTF-8, and they form a capital sigma that was not
+	 * folded.
+	 */
+	assert(utf8_fold("\xce\xcc\x80\xa3", both) == "\xce\xa3");
+	/* The Unicode version is part of the number. */
+	assert(utf8_fold_version() >> 24 != 0);
+	return EXIT_SUCCESS;
+}
+
+static bool res_content_eval(const char *hay, const char *needle,
+    uint32_t fuzzy)
+{
+	RESTRICTION_CONTENT rc{};
+	rc.fuzzy_level = fuzzy;
+	rc.proptag = PR_SUBJECT;
+	rc.propval = {PR_SUBJECT, deconst(needle)};
+	return rc.eval(hay);
+}
+
+static int t_res_content_words()
+{
+	auto test = res_content_eval;
+
+	assert(test("Quarterly report draft", "rep", FL_SUBSTRING | FL_PREFIX_ON_ANY_WORD));
+	assert(test("Quarterly report draft", "REP", FL_SUBSTRING | FL_PREFIX_ON_ANY_WORD | FL_IGNORECASE));
+	assert(!test("Quarterly report draft", "REP", FL_SUBSTRING | FL_PREFIX_ON_ANY_WORD));
+	assert(!test("Quarterly report draft", "port", FL_SUBSTRING | FL_PREFIX_ON_ANY_WORD));
+	assert(test("re:report", "rep", FL_PREFIX_ON_ANY_WORD));
+	assert(test("Quarterly", "quart", FL_PREFIX_ON_ANY_WORD | FL_IGNORECASE));
+
+	assert(test("the report draft", "report draft", FL_PHRASE_MATCH));
+	assert(!test("the reports draft", "report draft", FL_PHRASE_MATCH));
+	assert(!test("the report drafts", "report draft", FL_PHRASE_MATCH));
+	assert(test("Report, draft and more", "report", FL_PHRASE_MATCH | FL_IGNORECASE));
+
+	assert(test("unreported report", "report", FL_PHRASE_MATCH));
+	/* Quotation marks and a no-break space are not part of a word. */
+	assert(test("the \xc2\xabreport\xc2\xbb", "report", FL_PHRASE_MATCH));
+	assert(test("the\xc2\xa0report", "rep", FL_PREFIX_ON_ANY_WORD));
+	assert(!test("the r\xc3\xa9port", "port", FL_PREFIX_ON_ANY_WORD));
+	assert(!test("report\xc3\xa9", "report", FL_PHRASE_MATCH));
+	/* An end of the needle that is not part of a word needs no boundary. */
+	assert(test("re:report", "re:", FL_PHRASE_MATCH));
+	assert(test("report draft", "report ", FL_PHRASE_MATCH));
+	assert(test("c++11", "c++", FL_PHRASE_MATCH));
+	assert(test("the report", " report", FL_PREFIX_ON_ANY_WORD));
+	assert(test("report(draft)", "(draft", FL_PREFIX_ON_ANY_WORD));
+	/* Chinese, Japanese and Thai have no spaces between words. */
+	assert(test("東京都庁舎", "都庁", FL_PREFIX_ON_ANY_WORD));
+	assert(test("東京都庁舎は新宿区にあります", "新宿区", FL_PHRASE_MATCH));
+	assert(test("サーバー2台", "サーバー", FL_PHRASE_MATCH));
+	assert(test("ฉันรักภาษาไทย", "ภาษา", FL_PREFIX_ON_ANY_WORD));
+	/* Korean has them. */
+	assert(!test("한국어 사전", "국어", FL_PREFIX_ON_ANY_WORD));
+	/* A stray byte, '_' and a combining mark are parts of a word. */
+	assert(!test("a\xffreport", "report", FL_PREFIX_ON_ANY_WORD));
+	assert(!test("my_report", "report", FL_PREFIX_ON_ANY_WORD));
+	assert(!test("re\xcc\x81port", "port", FL_PREFIX_ON_ANY_WORD));
+	/* The start of the text is a boundary whatever is in front of it. */
+	assert(test(&"xreport"[1], "rep", FL_PREFIX_ON_ANY_WORD));
+
+	assert(test("unreported", "report", FL_SUBSTRING));
+	assert(!test("unreported", "report", FL_PREFIX));
+	return EXIT_SUCCESS;
+}
+
+static int t_res_content_unicode()
+{
+	auto test = res_content_eval;
+	auto ci = FL_SUBSTRING | FL_IGNORECASE;
+	auto loose = ci | FL_IGNORENONSPACE;
+	assert(test("Herr MÜLLER", "müller", ci));
+	assert(!test("Herr MÜLLER", "müller", FL_SUBSTRING));
+	assert(!test("Herr Müller", "muller", ci));
+	assert(test("Herr Müller", "muller", loose));
+	/* The ü is decomposed here. */
+	assert(test("Herr Mu\xcc\x88ller", "MÜLLER", loose));
+	assert(test("ΟΔΥΣΣΕΥΣ", "οδυσσευς", ci));
+	assert(test("Привет", "ПРИВЕТ", ci));
+	/* Unicode does not decompose a letter with a stroke. */
+	assert(test("Łódź", "łodz", loose));
+	assert(!test("Łódź", "lodz", loose));
+	assert(test("Straße", "STRAẞE", ci));
+	assert(!test("Straße", "strasse", loose));
+	assert(test("Café Crème", "cafe", FL_PREFIX | FL_LOOSE));
+	assert(test("Crème brûlée", "BRULEE", FL_PHRASE_MATCH | FL_LOOSE));
+	assert(test("ÉTÉ", "été", FL_FULLSTRING | FL_IGNORECASE));
+	/* Marks are removed from Latin, Greek and Cyrillic letters only. */
+	assert(!test("が", "か", loose));
+	return EXIT_SUCCESS;
+}
+
 static int t_srchkey_words()
 {
 	std::string essdn;
@@ -1543,6 +1677,7 @@ static int runner()
 		t_wildcard, t_utf8_prefix, t_eidcvt, t_cvidx, t_fwd_notif_rcpt, t_bin2cstr, t_log_escape,
 		t_string, t_midstr, t_unfold, t_time, t_tzdef, t_floating_dt, t_essdn, t_fb_recur,
 		t_fb_merged, t_yearly_period, t_yearly_export,
+		t_utf8_fold, t_res_content_words, t_res_content_unicode,
 		t_res_mvprop, t_srchkey_words, t_array_growth, t_rfc822_years, t_stream_skip,
 	};
 	for (auto f : fct) {

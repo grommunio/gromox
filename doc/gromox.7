@@ -434,6 +434,10 @@ uses various placeholders like /var/lib/gromox/user/abc@example.com.
 \fImaildir\fP/exmdb/exchange.sqlite3: mail store with almost everything (no
 mail bodies)
 .IP \(bu 4
+\fImaildir\fP/exmdb/fts.sqlite3: full-text index over the mail store.
+.br
+It can be deleted at any time and is built anew.
+.IP \(bu 4
 \fImaildir\fP/cid/: attachments and message bodies (PR_BODY, PR_HTML,
 PR_RTF_COMPRESSED).
 .IP \(bu 4

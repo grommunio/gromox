@@ -48,6 +48,7 @@
 #include <gromox/util.hpp>
 #include <gromox/fileio.h>
 #include "db_engine.hpp"
+#include "fts.hpp"
 #include "notification_agent.hpp"
 #define MAX_DYNAMIC_NODES				100
 
@@ -55,10 +56,6 @@ using LLD = long long;
 using LLU = unsigned long long;
 using GCV_ARRAY = LONGLONG_ARRAY;
 using namespace gromox;
-
-struct db_close {
-	STATIC_IN_CXX23 void operator()(sqlite3 *x) CONST_BEFORE_CXX23;
-};
 
 namespace {
 
@@ -354,6 +351,8 @@ BOOL db_engine_vacuum(const char *path)
 
 BOOL db_engine_unload_db(const char *path)
 {
+	/* The indexer would hold the store for the length of its run. */
+	fts_cancel(path);
 	for (unsigned int i = 0; i < 20; ++i) {
 		std::unique_lock hhold(g_hash_lock);
 		auto it = g_hash_table.find(path);
@@ -386,6 +385,7 @@ void db_engine_release(const char *path)
  */
 bool db_engine_claim(const char *path)
 {
+	fts_cancel(path);
 	for (unsigned int i = 0; i < 20; ++i) {
 		std::unique_lock hhold(g_hash_lock);
 		auto it = g_hash_table.find(path);
@@ -557,6 +557,14 @@ BOOL db_engine_cgkreset(const char *dir, uint32_t flags)
 	auto succ = cgkreset_save_param(db->psqlite, last_cn);
 	if (!succ)
 		return false;
+	/* The watermark of the full-text index means nothing anymore. */
+	if (!fts_invalidate(dir))
+		return false;
+	/*
+	 * A content table load holds the base lock. It must not read the old
+	 * numbers from the store and then an index that has the new ones.
+	 */
+	auto dbase = db->lock_base_wr();
 	return xact.commit() == SQLITE_OK;
 }
 
@@ -821,7 +829,10 @@ db_conn &db_conn::operator=(db_conn &&o) noexcept
 bool db_conn::open(const char *dir) try
 {
 	m_base->get_dbs(dir, psqlite, m_sqlite_eph);
-	return psqlite && m_sqlite_eph;
+	if (!psqlite || !m_sqlite_eph)
+		return false;
+	fts_touch(dir);
+	return true;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
 	return false;
@@ -942,7 +953,7 @@ void dg_notify(db_conn::NOTIFQ &&notifq)
 
 static bool db_engine_search_folder(const char *dir, cpid_t cpid,
     uint64_t search_fid, uint64_t scope_fid, const RESTRICTION *prestriction,
-    db_conn &db) try
+    db_conn &db, const std::optional<fts_candidates> &fts_cand) try
 {
 	char sql_string[128];
 	auto sql_transact = gx_sql_begin(db.psqlite, txn_mode::read); // ends before writes take place
@@ -969,8 +980,12 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 		return FALSE;
 
 	std::vector<uint64_t> pmessage_ids;
-	while (pstmt.step() == SQLITE_ROW)
-		pmessage_ids.emplace_back(pstmt.col_int64(0));
+	while (pstmt.step() == SQLITE_ROW) {
+		uint64_t mid = pstmt.col_int64(0);
+		if (fts_cand.has_value() && !fts_cand->contains(mid))
+			continue;
+		pmessage_ids.emplace_back(mid);
+	}
 	pstmt.finalize();
 	auto t_start = tp_now();
 	auto cl_1 = HX::make_scope_exit([&]() {
@@ -1180,12 +1195,14 @@ static void *sf_popul_thread(void *param)
 		auto pdb = db_engine_get_db(psearch->dir.c_str());
 		if (!pdb)
 			continue;
+		auto fts_cand = fts_narrow(*pdb, psearch->dir.c_str(),
+		                psearch->cpid, psearch->prestriction);
 		for (auto fld : pfolder_ids) {
 			if (g_dbeng_stop)
 				break;
 			if (!db_engine_search_folder(psearch->dir.c_str(),
 			    psearch->cpid, psearch->folder_id,
-			    fld, psearch->prestriction, *pdb))
+			    fld, psearch->prestriction, *pdb, fts_cand))
 				break;
 		}
 		if (g_dbeng_stop)

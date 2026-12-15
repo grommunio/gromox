@@ -1,7 +1,7 @@
 # -*- Makefile -*-
 
 ACLOCAL_AMFLAGS = -I build-aux
-AM_CPPFLAGS = ${my_CPPFLAGS} -Iinclude -I${top_srcdir}/include ${fmt_CFLAGS} ${gss_CFLAGS} ${iconv_CPPFLAGS} ${jsoncpp_CFLAGS} ${libHX_CFLAGS} ${libcrypto_CFLAGS} ${libcurl_CFLAGS} ${libesedb_CFLAGS} ${libldap_CFLAGS} ${libolecf_CFLAGS} ${libpff_CFLAGS} ${libssl_CFLAGS} ${libxml2_CFLAGS} ${libxxhash_CFLAGS} ${libzstd_CFLAGS} ${mysql_CFLAGS} ${sqlite_CFLAGS} ${tinyxml2_CFLAGS} ${vmime_CFLAGS} ${zlib_CFLAGS}
+AM_CPPFLAGS = ${my_CPPFLAGS} -Iinclude -I${top_srcdir}/include ${fmt_CFLAGS} ${gss_CFLAGS} ${iconv_CPPFLAGS} ${icu_CFLAGS} ${jsoncpp_CFLAGS} ${libHX_CFLAGS} ${libcrypto_CFLAGS} ${libcurl_CFLAGS} ${libesedb_CFLAGS} ${libldap_CFLAGS} ${libolecf_CFLAGS} ${libpff_CFLAGS} ${libssl_CFLAGS} ${libxml2_CFLAGS} ${libxxhash_CFLAGS} ${libzstd_CFLAGS} ${mysql_CFLAGS} ${sqlite_CFLAGS} ${tinyxml2_CFLAGS} ${vmime_CFLAGS} ${zlib_CFLAGS}
 AM_CFLAGS   = ${my_CFLAGS}
 AM_CXXFLAGS = ${my_CXXFLAGS}
 AM_LDFLAGS  = ${my_LDFLAGS}
@@ -68,14 +68,14 @@ libgromox_authz_la_SOURCES = exch/dnsbl_filter.cpp exch/user_filter.cpp
 libgromox_authz_la_LDFLAGS = ${default_SYFLAGS}
 libgromox_authz_la_LIBADD = -lpthread ${cares_LIBS} ${libHX_LIBS} ${resolv_LIBS} libgromox_common.la
 EXTRA_libgromox_authz_la_DEPENDENCIES = default.sym
-libgromox_common_la_SOURCES = lib/bounce_gen.cpp lib/contexts_pool.cpp lib/cryptoutil.cpp lib/dbhelper.cpp lib/double_list.cpp lib/fileio.cpp lib/guid2.cpp lib/list_file.cpp lib/mail_func.cpp lib/mail_func2.cpp lib/oxoabkt.cpp lib/process.cpp lib/simple_tree.cpp lib/stream.cpp lib/string.cpp lib/svc_loader.cpp lib/textmaps.cpp lib/threads_pool.cpp lib/util.cpp lib/wintz.cpp lib/mapi/ext_buffer.cpp lib/mapi/ext_buffer2.cpp
-libgromox_common_la_LIBADD = -lpthread ${backtrace_LIBS} ${libcrypto_LIBS} ${fmt_LIBS} ${libHX_LIBS} ${libidn_LIBS} ${iconv_LIBS} ${jsoncpp_LIBS} ${sqlite_LIBS} ${libssl_LIBS} ${tinyxml2_LIBS} ${vmime_LIBS} ${libxml2_LIBS} ${libzstd_LIBS}
+libgromox_common_la_SOURCES = lib/bounce_gen.cpp lib/contexts_pool.cpp lib/cryptoutil.cpp lib/dbhelper.cpp lib/double_list.cpp lib/fileio.cpp lib/guid2.cpp lib/icu.cpp lib/list_file.cpp lib/mail_func.cpp lib/mail_func2.cpp lib/oxoabkt.cpp lib/process.cpp lib/simple_tree.cpp lib/stream.cpp lib/string.cpp lib/svc_loader.cpp lib/textmaps.cpp lib/threads_pool.cpp lib/util.cpp lib/wintz.cpp lib/mapi/ext_buffer.cpp lib/mapi/ext_buffer2.cpp
+libgromox_common_la_LIBADD = -lpthread ${backtrace_LIBS} ${libcrypto_LIBS} ${fmt_LIBS} ${libHX_LIBS} ${libidn_LIBS} ${iconv_LIBS} ${icu_LIBS} ${jsoncpp_LIBS} ${sqlite_LIBS} ${libssl_LIBS} ${tinyxml2_LIBS} ${vmime_LIBS} ${libxml2_LIBS} ${libzstd_LIBS}
 libgromox_dbop_la_SOURCES = lib/dbop_mysql.cpp lib/dbop_sqlite.cpp
 libgromox_dbop_la_LIBADD = ${fmt_LIBS} ${mysql_LIBS} ${sqlite_LIBS} libgromox_common.la
 libgromox_exrpc_la_SOURCES = lib/exmdb_client2.cpp lib/exmdb_ext.cpp lib/exmdb_rpc.cpp lib/freebusy.cpp
 libgromox_exrpc_la_LIBADD = libgromox_mapi.la libgxs_mysql_adaptor.la
 libgromox_mapi_la_SOURCES = lib/email/dsn.cpp lib/email/ical.cpp lib/email/ical2.cpp lib/email/mail.cpp lib/email/mime.cpp lib/email/mjson.cpp lib/email/send.cpp lib/email/vcard.cpp lib/mapi/element_data.cpp lib/mapi/html.cpp lib/mapi/idset.cpp lib/mapi/lzxpress.cpp lib/mapi/mkstore.cpp lib/mapi/oxcical.cpp lib/mapi/oxcmail.cpp lib/mapi/oxcmail2.cpp lib/mapi/oxcmail_export.cpp lib/mapi/oxvcard.cpp lib/mapi/pcl.cpp lib/mapi/propval.cpp lib/mapi/restriction.cpp lib/mapi/restriction2.cpp lib/mapi/rop_util.cpp lib/mapi/rtf.cpp lib/mapi/rtfcp.cpp lib/mapi/rule_actions.cpp lib/mapi/sent_copy.cpp lib/mapi/sortorder_set.cpp lib/mapi/tarray_set.cpp lib/mapi/tnef.cpp lib/mapi/tpropval_array.cpp lib/mapi/usercvt.cpp
-libgromox_mapi_la_LIBADD = ${fmt_LIBS} ${libHX_LIBS} ${iconv_LIBS} ${sqlite_LIBS} ${vmime_LIBS} ${libxml2_LIBS} libgromox_common.la
+libgromox_mapi_la_LIBADD = ${fmt_LIBS} ${libHX_LIBS} ${iconv_LIBS} ${icu_LIBS} ${sqlite_LIBS} ${vmime_LIBS} ${libxml2_LIBS} libgromox_common.la
 libgromox_ndr_la_SOURCES = exch/ndr.cpp
 libgromox_ndr_la_LIBADD = libgromox_common.la
 
@@ -129,7 +129,7 @@ midb_SOURCES = exch/midb/cmd_parser.cpp exch/midb/cmd_parser.hpp exch/midb/commo
 midb_LDADD = -lpthread ${libHX_LIBS} ${fmt_LIBS} ${iconv_LIBS} ${jsoncpp_LIBS} ${libssl_LIBS} ${sqlite_LIBS} ${vmime_LIBS} libgromox_auth.la libgromox_common.la libgromox_dbop.la libgromox_exrpc.la libgromox_mapi.la libgxs_event_proxy.la libgxs_mysql_adaptor.la
 zcore_SOURCES = exch/gab.cpp exch/zcore/ab_tree.cpp exch/zcore/ab_tree.hpp exch/zcore/attachment_object.cpp exch/zcore/bounce_producer.hpp exch/zcore/common_util.cpp exch/zcore/common_util.hpp exch/zcore/container_object.cpp exch/zcore/exmdb_client.cpp exch/zcore/exmdb_client.hpp exch/zcore/folder_object.cpp exch/zcore/ics_state.cpp exch/zcore/ics_state.hpp exch/zcore/icsdownctx_object.cpp exch/zcore/icsupctx_object.cpp exch/zcore/main.cpp exch/zcore/message_object.cpp exch/zcore/names.cpp exch/zcore/oidc_auth.hpp exch/zcore/object_tree.cpp exch/zcore/object_tree.hpp exch/zcore/objects.hpp exch/zcore/rpc_ext.cpp exch/zcore/rpc_ext.hpp exch/zcore/rpc_parser.cpp exch/zcore/rpc_parser.hpp exch/zcore/store_object.cpp exch/zcore/store_object.hpp exch/zcore/system_services.hpp exch/zcore/table_object.cpp exch/zcore/table_object.hpp exch/zcore/user_object.cpp exch/zcore/zserver.cpp exch/zcore/zserver.hpp
 zcore_LDADD = -lpthread ${libcrypto_LIBS} ${libHX_LIBS} ${libssl_LIBS} ${vmime_LIBS} libgromox_abtree.la libgromox_auth.la libgromox_common.la libgromox_exrpc.la libgromox_mapi.la libgxs_mysql_adaptor.la libgxs_ruleproc.la
-libgxs_exmdb_provider_la_SOURCES = exch/exmdb/common_util.cpp exch/exmdb/db_engine.cpp exch/exmdb/db_engine.hpp exch/exmdb/deferred.cpp exch/exmdb/parser.cpp exch/exmdb/parser.hpp exch/exmdb/rpc.cpp exch/exmdb/notification_agent.cpp exch/exmdb/notification_agent.hpp exch/exmdb/folder.cpp exch/exmdb/ics.cpp exch/exmdb/instance.cpp exch/exmdb/instbody.cpp exch/exmdb/main.cpp exch/exmdb/message.cpp exch/exmdb/names.cpp exch/exmdb/store.cpp exch/exmdb/store2.cpp exch/exmdb/table.cpp
+libgxs_exmdb_provider_la_SOURCES = exch/exmdb/common_util.cpp exch/exmdb/db_engine.cpp exch/exmdb/db_engine.hpp exch/exmdb/deferred.cpp exch/exmdb/parser.cpp exch/exmdb/parser.hpp exch/exmdb/rpc.cpp exch/exmdb/notification_agent.cpp exch/exmdb/notification_agent.hpp exch/exmdb/folder.cpp exch/exmdb/fts.cpp exch/exmdb/fts.hpp exch/exmdb/ics.cpp exch/exmdb/instance.cpp exch/exmdb/instbody.cpp exch/exmdb/main.cpp exch/exmdb/message.cpp exch/exmdb/names.cpp exch/exmdb/store.cpp exch/exmdb/store2.cpp exch/exmdb/table.cpp
 libgxs_exmdb_provider_la_LDFLAGS = ${default_SYFLAGS}
 libgxs_exmdb_provider_la_LIBADD = -lpthread ${libcrypto_LIBS} ${fmt_LIBS} ${libHX_LIBS} ${iconv_LIBS} ${sqlite_LIBS} ${libxxhash_LIBS} libgromox_common.la libgromox_dbop.la libgromox_exrpc.la libgromox_mapi.la libgxs_mysql_adaptor.la
 EXTRA_libgxs_exmdb_provider_la_DEPENDENCIES = default.sym
@@ -147,9 +147,9 @@ libgromox_rfr_la_SOURCES = exch/rfr.cpp
 libgromox_rfr_la_LDFLAGS = ${default_SYFLAGS}
 libgromox_rfr_la_LIBADD = ${fmt_LIBS} ${libHX_LIBS} libgromox_common.la libgromox_ndr.la libgxs_mysql_adaptor.la
 EXTRA_libgromox_rfr_la_DEPENDENCIES = default.sym
-libgromox_wsbase_la_SOURCES = exch/wsbase/backend.cpp exch/wsbase/backend.hpp exch/wsbase/context.cpp exch/wsbase/context.hpp exch/wsbase/enums.hpp exch/wsbase/exceptions.hpp exch/wsbase/hash.hpp exch/wsbase/ops.cpp exch/wsbase/ops.hpp exch/wsbase/rules.cpp exch/wsbase/rules.hpp exch/wsbase/structures.cpp exch/wsbase/structures.hpp
+libgromox_wsbase_la_SOURCES = exch/wsbase/backend.cpp exch/wsbase/backend.hpp exch/wsbase/context.cpp exch/wsbase/context.hpp exch/wsbase/enums.hpp exch/wsbase/exceptions.hpp exch/wsbase/hash.hpp exch/wsbase/ops.cpp exch/wsbase/ops.hpp exch/wsbase/resbuild.hpp exch/wsbase/rules.cpp exch/wsbase/rules.hpp exch/wsbase/structures.cpp exch/wsbase/structures.hpp
 libgromox_wsbase_la_LIBADD = ${libHX_LIBS} ${fmt_LIBS} ${jsoncpp_LIBS} ${vmime_LIBS} libgromox_abtree.la libgromox_common.la libgromox_mapi.la libgromox_exrpc.la libgxs_mysql_adaptor.la
-libgromox_ews_la_SOURCES = exch/ews/ewsctx.cpp exch/ews/plugin.cpp exch/ews/plugin.hpp exch/ews/requests.cpp exch/ews/requests.hpp exch/ews/rules_xml.cpp exch/ews/rules_xml.hpp exch/ews/serialization.cpp exch/ews/serialization.hpp exch/ews/soaperror.hpp exch/ews/soaputil.cpp exch/ews/soaputil.hpp exch/ews/structures_xml.cpp
+libgromox_ews_la_SOURCES = exch/ews/aqs.cpp exch/ews/aqs.hpp exch/ews/ewsctx.cpp exch/ews/plugin.cpp exch/ews/plugin.hpp exch/ews/requests.cpp exch/ews/requests.hpp exch/ews/rules_xml.cpp exch/ews/rules_xml.hpp exch/ews/serialization.cpp exch/ews/serialization.hpp exch/ews/soaperror.hpp exch/ews/soaputil.cpp exch/ews/soaputil.hpp exch/ews/structures_xml.cpp
 libgromox_ews_la_LDFLAGS = ${default_SYFLAGS}
 libgromox_ews_la_LIBADD = ${libHX_LIBS} ${fmt_LIBS} ${tinyxml2_LIBS} ${vmime_LIBS} libgromox_wsbase.la libgromox_abtree.la libgromox_common.la libgromox_mapi.la libgromox_exrpc.la libgxs_mysql_adaptor.la
 EXTRA_libgromox_ews_la_DEPENDENCIES = default.sym
@@ -236,7 +236,7 @@ mapi_la_LDFLAGS += -Wl,--allow-shlib-undefined
 endif
 EXTRA_mapi_la_DEPENDENCIES = default.sym
 
-noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/dnsbl_check tests/ewsrules tests/exrpctest tests/gxl-383 tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tests/xoauth2 tests/zcore_oidc tools/tzdump
+noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/dnsbl_check tests/ewsaqs tests/ewsrules tests/exrpctest tests/gxl-383 tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tests/xoauth2 tests/zcore_oidc tools/tzdump
 if HAVE_ESEDB
 noinst_PROGRAMS += tests/epv_unpack
 endif
@@ -245,7 +245,7 @@ noinst_PROGRAMS += tests/gssauth
 endif
 dldcheck_SOURCES = tools/dldcheck.cpp
 dldcheck_LDADD = ${dl_LIBS} ${libHX_LIBS}
-TESTS = tests/bodyconv tests/ewsrules tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/utiltest tests/xoauth2 tests/zcore_oidc
+TESTS = tests/bodyconv tests/ewsaqs tests/ewsrules tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/utiltest tests/xoauth2 tests/zcore_oidc
 tests_bodyconv_SOURCES = tests/bodyconv.cpp
 tests_bodyconv_LDADD = ${libHX_LIBS} libgromox_common.la libgromox_mapi.la
 tests_compress_SOURCES = tests/compress.cpp
@@ -254,7 +254,10 @@ tests_dnsbl_check_SOURCES = tests/dnsbl_check.cpp
 tests_dnsbl_check_LDADD = libgromox_authz.la libgromox_common.la
 tests_epv_unpack_SOURCES = tests/epv_unpack.cpp tools/edb_pack.cpp tools/edb_pack.hpp
 tests_epv_unpack_LDADD = ${libesedb_LIBS} ${libHX_LIBS} libgromox_common.la libgromox_mapi.la
-tests_ewsrules_SOURCES = tests/ewsrules.cpp exch/wsbase/rules.cpp exch/wsbase/rules.hpp exch/ews/rules_xml.cpp exch/ews/rules_xml.hpp
+tests_ewsaqs_SOURCES = tests/ewsaqs.cpp exch/ews/aqs.cpp exch/ews/aqs.hpp exch/wsbase/resbuild.hpp
+tests_ewsaqs_LDADD = ${fmt_LIBS} ${libHX_LIBS} libgromox_common.la libgromox_mapi.la
+tests_ewsaqs_CXXFLAGS = ${AM_CXXFLAGS}
+tests_ewsrules_SOURCES = tests/ewsrules.cpp exch/wsbase/resbuild.hpp exch/wsbase/rules.cpp exch/wsbase/rules.hpp exch/ews/rules_xml.cpp exch/ews/rules_xml.hpp
 tests_ewsrules_LDADD = ${fmt_LIBS} ${libHX_LIBS} ${tinyxml2_LIBS} libgromox_common.la libgromox_mapi.la
 tests_ewsrules_CXXFLAGS = ${AM_CXXFLAGS}
 tests_exrpctest_SOURCES = tests/exrpctest.cpp

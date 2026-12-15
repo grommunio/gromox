@@ -344,6 +344,20 @@ bool RESTRICTION_CONTENT::eval(const void *dbval) const
 	auto lhs = static_cast<const char *>(dbval);
 	auto rhs = static_cast<const char *>(propval.pvalue);
 	bool icase = fuzzy_level & (FL_IGNORECASE | FL_LOOSE);
+	unsigned int fold = icase ? UTF8FOLD_CASE : 0;
+	if (fuzzy_level & (FL_IGNORENONSPACE | FL_LOOSE))
+		fold |= UTF8FOLD_NONSPACE;
+	std::string flhs, frhs;
+	if (fold != 0 && (!str_isascii(lhs) || !str_isascii(rhs))) {
+		flhs = utf8_fold(lhs, fold);
+		frhs = utf8_fold(rhs, fold);
+		lhs = flhs.c_str();
+		rhs = frhs.c_str();
+		icase = false;
+	}
+	if (fuzzy_level & (FL_PREFIX_ON_ANY_WORD | FL_PHRASE_MATCH))
+		return content_word_match(lhs, rhs, icase,
+		       fuzzy_level & FL_PHRASE_MATCH);
 	switch (fuzzy_level & 0xFFFF) {
 	case FL_FULLSTRING:
 		return icase ? strcasecmp(lhs, rhs) == 0 : strcmp(lhs, rhs) == 0;

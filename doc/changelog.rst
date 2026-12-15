@@ -12,6 +12,13 @@ Development 3.14.x
 Enhancements:
 
 * mbop: Make zaddrxlat/exaddrxlat process recipient objects,
+* Full-text index generation for mailboxes. This is enabled by default
+  and autogenerates FTS indexes as needed.
+* exmdb: Content restrictions do casefolding on the terms now.
+  (This also affects e.g. inbox rules that use FL_IGNORECASE.)
+* exmdb: The MAPI restriction flags FL_IGNORENONSPACE, FL_PREFIX_ON_ANY_WORD
+  and FL_PHRASE_MATCH are implemented.
+* ews: FindItem supports the QueryString element.
 
 Fixes:
 

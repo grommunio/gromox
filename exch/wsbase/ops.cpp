@@ -163,6 +163,10 @@ static RESTRICTION *matchPrivate(bool priv)
  * - A node that tests no single property is replaced by RES_EXIST on
  *   property ID 0, which matches no item, unless the reader may read
  *   every property of every item. tRestriction builds no such nodes.
+ *   The AQS translator of EWS builds RES_SUBRESTRICTION nodes for the
+ *   recipients and the attachments of an item. They are replaced as
+ *   well. For a reader with limited rights such a node is false for
+ *   every item, and its negation is true for every item.
  */
 static void limitRestriction(const sShape &shape, RESTRICTION &r)
 {

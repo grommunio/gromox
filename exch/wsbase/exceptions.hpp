@@ -698,6 +698,7 @@ E(3630, "only messages of a private store can be sent later");
 E(3631, "the message was submitted before");
 E(3632, "failed to write the sender of the message to send later");
 E(3633, "failed to submit the message for a later send");
+inline std::string E3645(const char *m) {return fmt::format("E-3645: invalid query string: {}", m);}
 
 #undef E
 }

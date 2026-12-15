@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
-#include <new>
 #include <string_view>
 #include <utility>
 #include <fmt/format.h>
@@ -15,6 +14,7 @@
 #include <gromox/mapitags.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
+#include "resbuild.hpp"
 #include "rules.hpp"
 
 using namespace std::string_literals;
@@ -912,97 +912,9 @@ Rule from_mapi(const TPROPVAL_ARRAY &row, Env &env)
  */
 namespace {
 
-struct writer {
-	writer(Env &e, std::vector<ValidationError> &v) : env(e), errs(v) {}
-
-	template<typename T> T *mk()
-	{
-		auto p = env.alloc(sizeof(T));
-		if (p == nullptr)
-			throw std::bad_alloc();
-		return new(p) T{};
-	}
-	template<typename T> T *mk(size_t n)
-	{
-		auto p = static_cast<T *>(env.alloc(sizeof(T) * n));
-		if (p == nullptr)
-			throw std::bad_alloc();
-		for (size_t i = 0; i < n; ++i)
-			new(&p[i]) T{};
-		return p;
-	}
-	char *str(const std::string &s)
-	{
-		auto p = static_cast<char *>(env.alloc(s.size() + 1));
-		if (p == nullptr)
-			throw std::bad_alloc();
-		memcpy(p, s.c_str(), s.size() + 1);
-		return p;
-	}
-	BINARY *bin(const std::string &s)
-	{
-		auto b = mk<BINARY>();
-		b->cb = s.size();
-		b->pv = env.alloc(s.size() > 0 ? s.size() : 1);
-		if (b->pv == nullptr)
-			throw std::bad_alloc();
-		memcpy(b->pv, s.data(), s.size());
-		return b;
-	}
-	template<typename T> T *num(T v)
-	{
-		auto p = mk<T>();
-		*p = v;
-		return p;
-	}
-
-	RESTRICTION res(mapi_rtype t, void *p)
-	{
-		RESTRICTION r;
-		r.rt = t;
-		r.pres = p;
-		return r;
-	}
-	RESTRICTION list(mapi_rtype t, const std::vector<RESTRICTION> &v)
-	{
-		auto l = mk<RESTRICTION_AND_OR>();
-		l->count = v.size();
-		l->pres = mk<RESTRICTION>(v.size());
-		std::copy(v.begin(), v.end(), l->pres);
-		return res(t, l);
-	}
-	/* RES_OR only when there is more than one leaf */
-	RESTRICTION any(const std::vector<RESTRICTION> &v)
-	{
-		return v.size() == 1 ? v[0] : list(RES_OR, v);
-	}
-	RESTRICTION xnot(const RESTRICTION &in)
-	{
-		auto n = mk<RESTRICTION_NOT>();
-		n->res = in;
-		return res(RES_NOT, n);
-	}
-	RESTRICTION content(proptag_t tag, uint32_t fl, const std::string &s)
-	{
-		auto c = mk<RESTRICTION_CONTENT>();
-		c->fuzzy_level = fl;
-		c->proptag = tag;
-		c->propval.proptag = PROP_TYPE(tag) == PT_BINARY ? tag :
-		                     CHANGE_PROP_TYPE(tag, PT_UNICODE);
-		c->propval.pvalue = PROP_TYPE(tag) == PT_BINARY ?
-		                    static_cast<void *>(bin(s)) : str(s);
-		return res(RES_CONTENT, c);
-	}
-	RESTRICTION prop(relop op, proptag_t tag, void *v)
-	{
-		auto p = mk<RESTRICTION_PROPERTY>();
-		p->relop = op;
-		p->proptag = tag;
-		p->propval.proptag = tag;
-		p->propval.pvalue = v;
-		return res(RES_PROPERTY, p);
-	}
-	RESTRICTION eq_bool(proptag_t tag, bool v) { return prop(RELOP_EQ, tag, num<uint8_t>(v)); }
+struct writer : resbuild<Env> {
+	writer(Env &e, std::vector<ValidationError> &v) :
+	    resbuild(e), errs(v) {}
 
 	std::optional<RESTRICTION> pred(pred_kind, const Value &, const std::string &uri);
 	ACTION_BLOCK *action(act_kind, const Value &, ACTION_BLOCK &);
@@ -1013,7 +925,6 @@ struct writer {
 	FORWARDDELEGATE_ACTION *recipients(const std::vector<Address> &, const std::string &uri);
 	RESTRICTION addr_cond(const Address &, proptag_t);
 
-	Env &env;
 	std::vector<ValidationError> &errs;
 };
 
@@ -1094,12 +1005,9 @@ std::optional<RESTRICTION> writer::pred(pred_kind k, const Value &v, const std::
 	case P_ContainsHeaderStrings:
 		return strs(PR_TRANSPORT_MESSAGE_HEADERS, FL_SUBSTRING | FL_IGNORECASE);
 	case P_ContainsRecipientStrings:
-		for (const auto &s : v.strings) {
-			auto sub = mk<RESTRICTION_SUBOBJ>();
-			sub->subobject = PR_MESSAGE_RECIPIENTS;
-			sub->res = content(PR_SMTP_ADDRESS, FL_SUBSTRING | FL_IGNORECASE, s);
-			l.push_back(res(RES_SUBRESTRICTION, sub));
-		}
+		for (const auto &s : v.strings)
+			l.push_back(sub(PR_MESSAGE_RECIPIENTS, content(PR_SMTP_ADDRESS,
+			            FL_SUBSTRING | FL_IGNORECASE, s)));
 		return any(l);
 	case P_ContainsSenderStrings:
 		/* Search keys are upper case */
@@ -1143,10 +1051,8 @@ std::optional<RESTRICTION> writer::pred(pred_kind k, const Value &v, const std::
 				l.push_back(addr_cond(a, PR_SENDER_SEARCH_KEY));
 				continue;
 			}
-			auto sub = mk<RESTRICTION_SUBOBJ>();
-			sub->subobject = PR_MESSAGE_RECIPIENTS;
-			sub->res = addr_cond(a, PR_SEARCH_KEY);
-			l.push_back(res(RES_SUBRESTRICTION, sub));
+			l.push_back(sub(PR_MESSAGE_RECIPIENTS,
+			            addr_cond(a, PR_SEARCH_KEY)));
 		}
 		return any(l);
 	case P_HasAttachments: {
@@ -1243,7 +1149,7 @@ std::optional<RESTRICTION> writer::pred(pred_kind k, const Value &v, const std::
 		error(uri, "MissingRangeValue", "The range has no bound.");
 		return std::nullopt;
 	}
-	return l.size() == 1 ? l[0] : list(RES_AND, l);
+	return all(l);
 }
 
 FORWARDDELEGATE_ACTION *writer::recipients(const std::vector<Address> &addrs,

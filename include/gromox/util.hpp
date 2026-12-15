@@ -103,6 +103,15 @@ enum hex2bin_mode {
 	HEX2BIN_EMPTY, HEX2BIN_STOP, HEX2BIN_ZERO, HEX2BIN_SKIP,
 };
 
+/**
+ * %UTF8FOLD_CASE:     fold the case of letters
+ * %UTF8FOLD_NONSPACE: remove diacritics of Latin, Greek and Cyrillic letters
+ */
+enum {
+	UTF8FOLD_CASE = 0x1U,
+	UTF8FOLD_NONSPACE = 0x2U,
+};
+
 struct GX_EXPORT xpg_locale {
 	xpg_locale() = default;
 	xpg_locale(std::string_view);
@@ -149,6 +158,8 @@ extern GX_EXPORT int class_match_prefix(const char *h, const char *n);
 extern GX_EXPORT int class_match_suffix(const char *h, const char *n);
 extern GX_EXPORT void replace_unsafe_basename(char *);
 extern GX_EXPORT size_t utf8_printable_prefix(const void *, size_t);
+extern GX_EXPORT std::string utf8_fold(std::string_view, unsigned int flags);
+extern GX_EXPORT unsigned int utf8_fold_version();
 extern GX_EXPORT uint64_t apptime_to_nttime_approx(double);
 extern GX_EXPORT std::string gx_utf8_to_punycode(const char *);
 extern GX_EXPORT bool str_isascii(const char *);
@@ -165,6 +176,7 @@ extern GX_EXPORT std::string base64_decode(std::string_view);
 extern GX_EXPORT std::string base64url_encode(std::string_view);
 extern GX_EXPORT std::string base64url_decode(std::string_view);
 extern GX_EXPORT std::string sss_obf_reverse(std::string_view);
+extern GX_EXPORT bool content_word_match(const char *lhs, const char *rhs, bool icase, bool whole_words);
 
 /* _xlen - exact length (chars); _len - allocation size, i.e. \0-terminated */
 /* All the classic 8-bit charsets map to within the Unicode Basic Multilingual Plane */

@@ -41,6 +41,7 @@
 #include <gromox/textmaps.hpp>
 #include <gromox/util.hpp>
 #include "db_engine.hpp"
+#include "fts.hpp"
 #include "parser.hpp"
 
 using namespace std::string_literals;
@@ -69,6 +70,11 @@ static constexpr cfg_directive exmdb_cfg_defaults[] = {
 	{"exmdb_body_autosynthesis", "1", CFG_BOOL},
 	{"exmdb_eph_prefix", ""},
 	{"exmdb_file_compression", "zstd-6"},
+	{"exmdb_fts_batch", "100", CFG_SIZE, "1", "10000"},
+	{"exmdb_fts_index", "1", CFG_BOOL},
+	{"exmdb_fts_interval", "30s", CFG_TIME, "1s"},
+	{"exmdb_fts_max_text", "1M", CFG_SIZE, "4K"},
+	{"exmdb_fts_threads", "1", CFG_SIZE, "1", "64"},
 	{"exmdb_hosts_allow", ""}, /* ::1 default set later during startup */
 	{"exmdb_max_sqlite_spares", "3", CFG_SIZE},
 	{"exmdb_pf_read_per_user", "1"},
@@ -125,6 +131,7 @@ static bool exmdb_provider_reload(std::shared_ptr<config_file> gxcfg = nullptr,
 	g_exmdb_max_sqlite_spares = pconfig->get_ll("exmdb_max_sqlite_spares");
 	g_sqlite_busy_timeout_ns = pconfig->get_ll("sqlite_busy_timeout");
 	exmdb_eph_prefix = pconfig->get_value("exmdb_eph_prefix");
+	fts_reload(*pconfig);
 	gx_sql_deep_backtrace = gxcfg->get_ll("exmdb_deep_backtrace");
 	gx_force_write_txn = gxcfg->get_ll("exmdb_force_write_txn");
 	auto s = gxcfg->get_value("exmdb_ics_log_file");
@@ -263,6 +270,11 @@ bool SVC_exmdb_provider(enum plugin_op reason, const struct dlfuncs &ppdata)
 		if (0 != db_engine_run()) {
 			mlog(LV_ERR, "exmdb_provider: failed to start db engine");
 			db_engine_stop();
+			return false;
+		}
+		if (run_parser && fts_run() != 0) {
+			mlog(LV_ERR, "exmdb_provider: failed to start fts indexer");
+			db_engine_stop();
 			return FALSE;
 		}
 		g_host_id = znul(get_host_ID());
@@ -276,6 +288,7 @@ bool SVC_exmdb_provider(enum plugin_op reason, const struct dlfuncs &ppdata)
 			mlog(LV_ERR, "exmdb_provider: failed to start exmdb listener");
 			exmdb_listener_stop();
 			exmdb_parser_stop();
+			fts_stop();
 			db_engine_stop();
 			return FALSE;
 		}
@@ -283,6 +296,7 @@ bool SVC_exmdb_provider(enum plugin_op reason, const struct dlfuncs &ppdata)
 			mlog(LV_ERR, "exmdb_provider: failed to start exmdb client");
 			exmdb_listener_stop();
 			exmdb_parser_stop();
+			fts_stop();
 			db_engine_stop();
 			return FALSE;
 		}
@@ -322,6 +336,7 @@ bool SVC_exmdb_provider(enum plugin_op reason, const struct dlfuncs &ppdata)
 		exmdb_listener_stop();
 		exmdb_client.reset();
 		exmdb_parser_stop();
+		fts_stop();
 		db_engine_stop();
 		return TRUE;
 	default:

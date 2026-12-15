@@ -46,6 +46,7 @@
 #include <gromox/usercvt.hpp>
 #include <gromox/util.hpp>
 #include "db_engine.hpp"
+#include "fts.hpp"
 #include "parser.hpp"
 #define MIN_BATCH_MESSAGE_NUM 20
 
@@ -1068,6 +1069,13 @@ BOOL exmdb_server::set_message_properties(const char *dir,
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::write);
 	if (!sql_transact)
 		return false;
+	bool fts_dirty = std::any_of(pproperties->begin(), pproperties->end(),
+		[](const TAGGED_PROPVAL &p) STATIC_IN_CXX23 {
+			return p.proptag == PidTagChangeNumber ||
+			       fts_affects_text(p.proptag);
+		});
+	if (fts_dirty && !fts_mark_dirty(dir, mid_val))
+		return false;
 	if (!cu_set_properties(MAPI_MESSAGE, mid_val, cpid,
 	    pdb->psqlite, pproperties, pproblems))
 		return FALSE;
@@ -1107,6 +1115,9 @@ BOOL exmdb_server::remove_message_properties(const char *dir, cpid_t cpid,
 	auto mid_val = message_id.gcv();
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::write);
 	if (!sql_transact)
+		return false;
+	if (std::any_of(pproptags.begin(), pproptags.end(), fts_affects_text) &&
+	    !fts_mark_dirty(dir, mid_val))
 		return false;
 	if (!cu_remove_properties(MAPI_MESSAGE, mid_val,
 	    pdb->psqlite, pproptags))
@@ -2260,6 +2271,13 @@ static bool message_write_message(bool b_internal, const db_conn &db,
 		mlog(LV_INFO, "exmdb-audit: created message %s:a%llu:m%llu",
 			exmdb_server::get_dir(), LLU{parent_id}, LLU{*pmessage_id});
 	}
+	/*
+	 * The caller allocated the change number at an earlier time, and the
+	 * indexer may be past it already.
+	 */
+	if (!b_embedded && b_cn &&
+	    !fts_mark_dirty(exmdb_server::get_dir(), *pmessage_id))
+		return false;
 	if (!cu_set_properties(MAPI_MESSAGE, *pmessage_id, cpid,
 	    psqlite, &pmsgctnt->proplist, &tmp_problems))
 		return FALSE;

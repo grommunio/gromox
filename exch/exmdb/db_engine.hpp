@@ -118,7 +118,10 @@ struct prepared_statements {
 		msg_rcpts;
 };
 
-struct db_close;
+struct db_close {
+	STATIC_IN_CXX23 void operator()(sqlite3 *x) CONST_BEFORE_CXX23;
+};
+
 using db_handle = std::unique_ptr<sqlite3, db_close>;
 
 /**

@@ -147,6 +147,7 @@ AH_TEMPLATE([HAVE_GSSAPI], [])
 AH_TEMPLATE([HAVE_XXHASH], [])
 PKG_PROG_PKG_CONFIG
 PKG_CHECK_MODULES([fmt], [fmt >= 8])
+PKG_CHECK_MODULES([icu], [icu-uc])
 PKG_CHECK_MODULES([jsoncpp], [jsoncpp >= 1.4.0], [], [
 	PKG_CHECK_MODULES([jsoncpp], [jsoncpp >= 0.8 jsoncpp < 1])
 ])
