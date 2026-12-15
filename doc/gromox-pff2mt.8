@@ -64,21 +64,32 @@ Import of a PFF-compatible file into a Gromox mailbox via exmdb transport:
 gromox\-pff2mt sample.pst | gromox\-import \-u user@domain.example
 .PP
 gromox-import has more target options. See its manpage.
-.SH Bugs
-Embedded messages are treated as subitems by libpff. Luckily, the only
-consequence is that the tree view (\-t) shows duplicate NID visits.
+.SH Known issues
+When the tree view (\-t) is used, embedded messages appear twice: Once through
+message -> attachment -> embedded_message chain, and once as a result of a
+direct message -> message link. (Whether this is a design choice of the file
+format or a libpff-specific behavior is not known.) Anyhow, messages are not
+emitted twice into the GXMT output, this is just a cosmetic issue.
 .PP
 .RS 4
 .nf
-\e_ [id=21cee4h ntyp=unknown-4h type=appointment nset=1 nent=161]
-    \e_ [id=8005h ntyp=atx type=attachment nset=1 nent=19]
+\e_ [id=200024h type=msg auxtype=email nset=1 nent=61]
+    \e_ [id=8025h type=atx auxtype=attachment nset=1 nent=17]
         \e_ [attachment type=i embedded_msg]
-            \e_ [id=21cf04h ntyp=unknown-4h type=appointment nset=1
-    \e_ [id=21cf04h ntyp=unknown-4h type=appointment nset=1 nent=50]
-    \e_ [id=8025h ntyp=atx type=attachment nset=1 nent=19]
-        \e_ [attachment type=i embedded_msg]
-            \e_ [id=21cf24h ntyp=unknown-4h type=appointment nset=1
-    \e_ [id=21cf24h ntyp=unknown-4h type=appointment nset=1 nent=49]
+            \e_ [id=200044h type=msg auxtype=email nset=1 nent=28]
+    \e_ [id=200044h type=msg auxtype=email nset=1 nent=28]
+    \e_ props(63):
+        \e_ PR_SUBJECT (0037001fh):[13]="Outer Message"
+    \e_ subject="Outer Message"
+    \e_ Attachment #0
+        \e_ props(16):
+            \e_ PR_ATTACH_SIZE (0e200003h):4611/0x1203
+            \e_ PR_DISPLAY_NAME (3001001fh):[13]="Inner Message"
+        \e_ display_name="Inner Message"
+        \e_ Embedded message
+            \e_ props(30):
+                \e_ PR_SUBJECT (0037001fh):[13]="Inner Message"
+
 .fi
 .RE
 .SH See also
