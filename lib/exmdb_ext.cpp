@@ -3479,11 +3479,6 @@ pack_result exmdb_ext_pull_db_notify(std::string_view pbin_in,
 	auto &n = pnotify->db_notify;
 	n.type = static_cast<db_notify_type>(tmp_byte);
 	switch (n.type) {
-	case db_notify_type::srchtbl_changed:
-	case db_notify_type::srchtbl_row_added:
-	case db_notify_type::srchtbl_row_deleted:
-	case db_notify_type::srchtbl_row_modified:
-		return pack_result::ok;
 	default:
 		TRY(ext_pull.g_uint64(&n.parent_id));
 		TRY(ext_pull.g_uint64(&n.folder_id));
@@ -3504,9 +3499,9 @@ pack_result exmdb_ext_pull_db_notify(std::string_view pbin_in,
 		TRY(ext_pull.g_uint8(&n.have_unread));
 		TRY(ext_pull.g_str(&n.pmessage_class));
 		TRY(ext_pull.g_proptag_a(&n.proptags));
-		return pack_result::success;
+		break;
 	}
-	return pack_result::bad_callid;
+	return pack_result::success;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
 	return pack_result::alloc;
@@ -3519,17 +3514,10 @@ static pack_result exmdb_ext_push_db_notify2(EXT_PUSH &ext_push,
 	TRY(ext_push.p_str(pnotify->dir));
 	TRY(ext_push.p_bool(pnotify->b_table));
 	TRY(ext_push.p_uint32_a(pnotify->id_array));
-	auto ret = pack_result::success;
 	auto &n = pnotify->db_notify;
 	TRY(ext_push.p_uint8(static_cast<uint8_t>(n.type)));
 
 	switch (n.type) {
-	case db_notify_type::srchtbl_changed:
-	case db_notify_type::srchtbl_row_added:
-	case db_notify_type::srchtbl_row_modified:
-	case db_notify_type::srchtbl_row_deleted:
-		ret = pack_result::ok;
-		break;
 	default:
 		TRY(ext_push.p_uint64(n.parent_id));
 		TRY(ext_push.p_uint64(n.folder_id));
@@ -3552,8 +3540,6 @@ static pack_result exmdb_ext_push_db_notify2(EXT_PUSH &ext_push,
 		TRY(ext_push.p_proptag_a(n.proptags));
 		break;
 	}
-	if (ret != pack_result::success)
-		return ret;
 	pbin_out->cb = ext_push.m_offset;
 	ext_push.m_offset = 0;
 	TRY(ext_push.p_uint32(pbin_out->cb - sizeof(uint32_t)));
