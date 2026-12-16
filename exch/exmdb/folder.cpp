@@ -2088,6 +2088,7 @@ BOOL exmdb_server::set_search_criteria(const char *dir, cpid_t cpid,
 	BOOL b_recursive = (search_flags & RECURSIVE_SEARCH) ? TRUE : false;
 	BOOL b_update = false, b_populate = false;
 	db_conn::NOTIFQ notifq;
+	db_engine_cancel_populating(dir, fid_val);
 	auto dbase = pdb->lock_base_wr();
 	if (!folder_clear_search_folder(*pdb, cpid, fid_val, dbase.get(), notifq))
 		return false;

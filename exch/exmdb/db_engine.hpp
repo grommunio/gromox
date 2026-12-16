@@ -291,6 +291,7 @@ BOOL db_engine_unload_db(const char *path);
 extern bool db_engine_claim(const char *path);
 extern void db_engine_release(const char *path);
 extern bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t, uint64_t folder_id, bool recursive, const RESTRICTION *, std::vector<uint64_t> &&scope_list);
+extern void db_engine_cancel_populating(const char *dir, uint64_t folder_id);
 extern bool db_engine_check_populating(const char *dir, uint64_t folder_id);
 extern void dg_notify(db_conn::NOTIFQ &&);
 

@@ -70,6 +70,7 @@ struct POPULATING_NODE {
 	BOOL b_recursive = false;
 	RESTRICTION *prestriction = nullptr;
 	std::vector<uint64_t> scope_list;
+	gromox::atomic_bool cancel{false};
 };
 
 struct rowinfo_node {
@@ -969,7 +970,8 @@ void dg_notify(db_conn::NOTIFQ &&notifq)
 
 static bool db_engine_search_folder(const char *dir, cpid_t cpid,
     uint64_t search_fid, uint64_t scope_fid, const RESTRICTION *prestriction,
-    db_conn &db, const std::optional<fts_candidates> &fts_cand) try
+    db_conn &db, const std::optional<fts_candidates> &fts_cand,
+    const gromox::atomic_bool &cancel) try
 {
 	char sql_string[128];
 	auto sql_transact = gx_sql_begin(db.psqlite, txn_mode::read); // ends before writes take place
@@ -1019,6 +1021,9 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 		auto sql_transact1 = gx_sql_begin(db.psqlite, txn_mode::write);
 		if (!sql_transact1)
 			return false;
+		/* Only now, see db_engine_cancel_populating */
+		if (cancel)
+			break;
 		if (!cu_eval_msg_restriction(db,
 		    cpid, msgid, prestriction))
 			continue;
@@ -1214,15 +1219,18 @@ static void *sf_popul_thread(void *param)
 		auto fts_cand = fts_narrow(*pdb, psearch->dir.c_str(),
 		                psearch->cpid, psearch->prestriction);
 		for (auto fld : pfolder_ids) {
-			if (g_dbeng_stop)
+			if (g_dbeng_stop || psearch->cancel)
 				break;
 			if (!db_engine_search_folder(psearch->dir.c_str(),
-			    psearch->cpid, psearch->folder_id,
-			    fld, psearch->prestriction, *pdb, fts_cand))
+			    psearch->cpid, psearch->folder_id, fld,
+			    psearch->prestriction, *pdb, fts_cand,
+			    psearch->cancel))
 				break;
 		}
 		if (g_dbeng_stop)
 			break;
+		if (psearch->cancel)
+			continue;
 		db_conn::NOTIFQ notifq;
 		auto dbase = pdb->lock_base_wr();
 		/* Stop animation (does nothing else in OL really) */
@@ -1403,6 +1411,24 @@ bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t cpid,
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
 	return false;
+}
+
+/**
+ * Drop the queued populations of a search folder and stop the one that
+ * runs. The caller holds the write transaction in which it empties the
+ * folder. The running population tests the flag only after it has
+ * begun a write transaction of its own, so it cannot link a message
+ * after the folder was emptied.
+ */
+void db_engine_cancel_populating(const char *dir, uint64_t folder_id)
+{
+	std::lock_guard lhold(g_list_lock);
+	std::erase_if(g_populating_list, [&](const POPULATING_NODE &n) {
+		return n.folder_id == folder_id && n.dir == dir;
+	});
+	for (auto &n : g_populating_list_active)
+		if (n.folder_id == folder_id && n.dir == dir)
+			n.cancel = true;
 }
 
 bool db_engine_check_populating(const char *dir, uint64_t folder_id)
