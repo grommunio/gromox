@@ -3459,9 +3459,64 @@ static SRestriction *resBool(proptag_t tag, bool value)
 	return res;
 }
 
+static SRestriction *resNot(const SRestriction *inner)
+{
+	auto xnot = context::construct<SNotRestriction>();
+	xnot->res = *inner;
+	auto res  = context::construct<SRestriction>();
+	res->rt   = RES_NOT;
+	res->xnot = xnot;
+	return res;
+}
+
+static SRestriction *resExist(proptag_t tag)
+{
+	auto exist = context::construct<SExistRestriction>();
+	exist->proptag = tag;
+	auto res   = context::construct<SRestriction>();
+	res->rt    = RES_EXIST;
+	res->exist = exist;
+	return res;
+}
+
+/* The time of @tag lies in [@from, @until), in UTC seconds */
+static SRestriction *resTimeRange(proptag_t tag, int64_t from, int64_t until)
+{
+	std::vector<SRestriction *> nodes{resExist(tag)};
+	auto edge = [&](relop op, int64_t t) {
+		auto prop = context::construct<SPropertyRestriction>();
+		prop->relop = op;
+		prop->proptag = prop->propval.proptag = tag;
+		prop->propval.pvalue = context::construct<uint64_t>(
+		                       rop_util_unix_to_nttime(t));
+		auto res  = context::construct<SRestriction>();
+		res->rt   = RES_PROPERTY;
+		res->prop = prop;
+		nodes.emplace_back(res);
+	};
+	if (from != INT64_MIN)
+		edge(relop::ge, from);
+	if (until != INT64_MAX)
+		edge(relop::lt, until);
+	return resGroup(RES_AND, nodes);
+}
+
 /* The times that DateTimeReceived falls back to, see tItem::update */
 static constexpr proptag_t receivedTags[] = {PR_MESSAGE_DELIVERY_TIME,
 	PR_CLIENT_SUBMIT_TIME, PR_CREATION_TIME, PR_LAST_MODIFICATION_TIME};
+
+/* DateTimeReceived lies in [@from, @until) */
+static SRestriction *resReceived(int64_t from, int64_t until)
+{
+	std::vector<SRestriction *> alts, missing;
+	for (auto tag : receivedTags) {
+		auto nodes = missing;
+		nodes.emplace_back(resTimeRange(tag, from, until));
+		alts.emplace_back(resGroup(RES_AND, nodes));
+		missing.emplace_back(resNot(resExist(tag)));
+	}
+	return resGroup(RES_OR, alts);
+}
 
 static SRestriction *resSender(const char *text)
 {
@@ -3494,14 +3549,9 @@ static SRestriction *searchRestriction(const Search::Node &node, proptag_t categ
 		for (const auto &child : node.children)
 			nodes.emplace_back(searchRestriction(child, categories));
 		return resGroup(node.kind == Kind::all ? RES_AND : RES_OR, nodes);
-	case Kind::negate: {
-		auto xnot = context::construct<SNotRestriction>();
-		xnot->res = *searchRestriction(node.children.front(), categories);
-		auto res  = context::construct<SRestriction>();
-		res->rt   = RES_NOT;
-		res->xnot = xnot;
-		return res;
-	}
+	case Kind::negate:
+		return resNot(searchRestriction(node.children.front(),
+		              categories));
 	case Kind::none:
 		/* An empty disjunction matches nothing */
 		return resGroup(RES_OR, nodes);
@@ -3536,6 +3586,11 @@ static SRestriction *searchRestriction(const Search::Node &node, proptag_t categ
 		return resBool(PR_HASATTACH, node.text == "true");
 	case Field::isread:
 		return resBool(PR_READ, node.text == "true");
+	case Field::received:
+		return resReceived(node.from, node.until);
+	case Field::sent:
+		return resTimeRange(PR_CLIENT_SUBMIT_TIME, node.from,
+		                    node.until);
 	case Field::any:
 		break;
 	}
