@@ -1887,7 +1887,7 @@ BOOL exmdb_server::get_search_criteria(const char *dir, eid_t folder_id,
 	}
 	*psearch_status = 0;
 	if (db_engine_check_populating(dir, fid_val))
-		*psearch_status |= SEARCH_REBUILD | method;
+		*psearch_status |= SEARCH_RUNNING | SEARCH_REBUILD | method;
 	if (search_flags & STATIC_SEARCH) {
 		if (search_flags & RESTART_SEARCH)
 			*psearch_status |= SEARCH_COMPLETE | method;
