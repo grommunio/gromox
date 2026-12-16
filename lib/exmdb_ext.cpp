@@ -3478,29 +3478,25 @@ pack_result exmdb_ext_pull_db_notify(std::string_view pbin_in,
 	TRY(ext_pull.g_uint8(&tmp_byte));
 	auto &n = pnotify->db_notify;
 	n.type = static_cast<db_notify_type>(tmp_byte);
-	switch (n.type) {
-	default:
-		TRY(ext_pull.g_uint64(&n.parent_id));
-		TRY(ext_pull.g_uint64(&n.folder_id));
-		TRY(ext_pull.g_uint64(&n.message_id));
-		TRY(ext_pull.g_uint64(&n.old_parent_id));
-		TRY(ext_pull.g_uint64(&n.old_folder_id));
-		TRY(ext_pull.g_uint64(&n.old_message_id));
-		TRY(ext_pull.g_uint64(&n.row_folder_id));
-		TRY(ext_pull.g_uint64(&n.row_message_id));
-		TRY(ext_pull.g_uint64(&n.row_instance));
-		TRY(ext_pull.g_uint64(&n.after_folder_id));
-		TRY(ext_pull.g_uint64(&n.after_row_id));
-		TRY(ext_pull.g_uint64(&n.after_instance));
-		TRY(ext_pull.g_uint32(&n.message_flags));
-		TRY(ext_pull.g_uint32(&n.total));
-		TRY(ext_pull.g_uint32(&n.unread));
-		TRY(ext_pull.g_uint8(&n.have_total));
-		TRY(ext_pull.g_uint8(&n.have_unread));
-		TRY(ext_pull.g_str(&n.pmessage_class));
-		TRY(ext_pull.g_proptag_a(&n.proptags));
-		break;
-	}
+	TRY(ext_pull.g_uint64(&n.parent_id));
+	TRY(ext_pull.g_uint64(&n.folder_id));
+	TRY(ext_pull.g_uint64(&n.message_id));
+	TRY(ext_pull.g_uint64(&n.old_parent_id));
+	TRY(ext_pull.g_uint64(&n.old_folder_id));
+	TRY(ext_pull.g_uint64(&n.old_message_id));
+	TRY(ext_pull.g_uint64(&n.row_folder_id));
+	TRY(ext_pull.g_uint64(&n.row_message_id));
+	TRY(ext_pull.g_uint64(&n.row_instance));
+	TRY(ext_pull.g_uint64(&n.after_folder_id));
+	TRY(ext_pull.g_uint64(&n.after_row_id));
+	TRY(ext_pull.g_uint64(&n.after_instance));
+	TRY(ext_pull.g_uint32(&n.message_flags));
+	TRY(ext_pull.g_uint32(&n.total));
+	TRY(ext_pull.g_uint32(&n.unread));
+	TRY(ext_pull.g_uint8(&n.have_total));
+	TRY(ext_pull.g_uint8(&n.have_unread));
+	TRY(ext_pull.g_str(&n.pmessage_class));
+	TRY(ext_pull.g_proptag_a(&n.proptags));
 	return pack_result::success;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
@@ -3516,30 +3512,25 @@ static pack_result exmdb_ext_push_db_notify2(EXT_PUSH &ext_push,
 	TRY(ext_push.p_uint32_a(pnotify->id_array));
 	auto &n = pnotify->db_notify;
 	TRY(ext_push.p_uint8(static_cast<uint8_t>(n.type)));
-
-	switch (n.type) {
-	default:
-		TRY(ext_push.p_uint64(n.parent_id));
-		TRY(ext_push.p_uint64(n.folder_id));
-		TRY(ext_push.p_uint64(n.message_id));
-		TRY(ext_push.p_uint64(n.old_parent_id));
-		TRY(ext_push.p_uint64(n.old_folder_id));
-		TRY(ext_push.p_uint64(n.old_message_id));
-		TRY(ext_push.p_uint64(n.row_folder_id));
-		TRY(ext_push.p_uint64(n.row_message_id));
-		TRY(ext_push.p_uint64(n.row_instance));
-		TRY(ext_push.p_uint64(n.after_folder_id));
-		TRY(ext_push.p_uint64(n.after_row_id));
-		TRY(ext_push.p_uint64(n.after_instance));
-		TRY(ext_push.p_uint32(n.message_flags));
-		TRY(ext_push.p_uint32(n.total));
-		TRY(ext_push.p_uint32(n.unread));
-		TRY(ext_push.p_uint8(n.have_total));
-		TRY(ext_push.p_uint8(n.have_unread));
-		TRY(ext_push.p_str(n.pmessage_class));
-		TRY(ext_push.p_proptag_a(n.proptags));
-		break;
-	}
+	TRY(ext_push.p_uint64(n.parent_id));
+	TRY(ext_push.p_uint64(n.folder_id));
+	TRY(ext_push.p_uint64(n.message_id));
+	TRY(ext_push.p_uint64(n.old_parent_id));
+	TRY(ext_push.p_uint64(n.old_folder_id));
+	TRY(ext_push.p_uint64(n.old_message_id));
+	TRY(ext_push.p_uint64(n.row_folder_id));
+	TRY(ext_push.p_uint64(n.row_message_id));
+	TRY(ext_push.p_uint64(n.row_instance));
+	TRY(ext_push.p_uint64(n.after_folder_id));
+	TRY(ext_push.p_uint64(n.after_row_id));
+	TRY(ext_push.p_uint64(n.after_instance));
+	TRY(ext_push.p_uint32(n.message_flags));
+	TRY(ext_push.p_uint32(n.total));
+	TRY(ext_push.p_uint32(n.unread));
+	TRY(ext_push.p_uint8(n.have_total));
+	TRY(ext_push.p_uint8(n.have_unread));
+	TRY(ext_push.p_str(n.pmessage_class));
+	TRY(ext_push.p_proptag_a(n.proptags));
 	pbin_out->cb = ext_push.m_offset;
 	ext_push.m_offset = 0;
 	TRY(ext_push.p_uint32(pbin_out->cb - sizeof(uint32_t)));
