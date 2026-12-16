@@ -213,4 +213,29 @@ bool content_word_match(const char *lhs, const char *rhs, bool icase,
 	return false;
 }
 
+int calc_subject_prefix_len(const char *s)
+{
+	auto len = strlen(s);
+	if (len > INT32_MAX)
+		len = INT32_MAX;
+	int32_t ofs = 0, slen = len;
+	for (unsigned int i = 0; i <= 3 && ofs < slen; ++i) {
+		UChar32 c;
+		U8_NEXT(s, ofs, slen, c);
+		if (c < 0)
+			return -1;
+		if (i > 0 && c == ':') {
+			if (ofs >= slen)
+				return 0;
+			U8_NEXT(s, ofs, slen, c);
+			if (c < 0)
+				return -1;
+			return u_isWhitespace(c) ? ofs : 0;
+		}
+		if (i == 3 || !u_isalnum(c))
+			return 0;
+	}
+	return 0;
+}
+
 }

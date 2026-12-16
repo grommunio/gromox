@@ -1521,7 +1521,6 @@ bool content_word_match(const char *lhs, const char *rhs, bool icase,
 	}
 	return false;
 }
-#endif
 
 static int subj_pfxlen2(const char *s)
 {
@@ -1577,6 +1576,8 @@ int calc_subject_prefix_len(const char *s) try
 } catch (const std::bad_alloc &) {
 	return -1;
 }
+
+#endif /* HAVE_ICU */
 
 }
 
