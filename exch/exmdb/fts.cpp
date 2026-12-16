@@ -46,13 +46,15 @@ using LLU = unsigned long long;
 namespace {
 
 enum fts_col : unsigned int {
-	C_SUBJECT, C_BODY, C_SENDER, C_RCPT, C_ATTACH, C_OTHER, C_MAX,
+	C_SUBJECT, C_BODY, C_SENDER, C_RCPT, C_ATTACH, C_OTHER, C_CLASS, C_MAX,
 };
 
 static constexpr const char *fts_colname[] = {
 	"subject", "body", "sender", "recipients", "attachments", "other",
+	"class",
 };
-static constexpr unsigned int C_ALL = (1U << C_MAX) - 1;
+/* Columns of PR_SEARCH_ALL_INDEXED_PROPS. The message class is not text. */
+static constexpr unsigned int C_ALL = (1U << C_CLASS) - 1;
 
 struct proptag_col {
 	proptag_t tag;
@@ -78,6 +80,7 @@ static constexpr proptag_col fts_msg_props[] = {
 	{PR_DISPLAY_TO, C_RCPT},
 	{PR_DISPLAY_CC, C_RCPT},
 	{PR_DISPLAY_BCC, C_RCPT},
+	{PR_MESSAGE_CLASS, C_CLASS},
 	/* Contacts and the like */
 	{PR_DISPLAY_NAME, C_OTHER},
 	{PR_DISPLAY_NAME_PREFIX, C_OTHER},
@@ -200,7 +203,7 @@ struct fts_query_ctx {
 
 }
 
-static constexpr int64_t FTS_SCHEMA = 3;
+static constexpr int64_t FTS_SCHEMA = 4;
 static constexpr unsigned int FTS_FOLD = UTF8FOLD_CASE | UTF8FOLD_NONSPACE;
 /*
  * One write transaction of the indexer holds this much text at most.
@@ -284,18 +287,15 @@ static std::string fts_make_query(std::string_view raw_needle,
 		pick.erase(std::unique(pick.begin(), pick.end()), pick.end());
 	}
 
-	std::string q;
-	if (colmask != C_ALL) {
-		q = "{";
-		for (unsigned int c = 0; c < C_MAX; ++c) {
-			if (!(colmask & (1U << c)))
-				continue;
-			if (q.size() > 1)
-				q += ' ';
-			q += fts_colname[c];
-		}
-		q += "}: ";
+	std::string q = "{";
+	for (unsigned int c = 0; c < C_MAX; ++c) {
+		if (!(colmask & (1U << c)))
+			continue;
+		if (q.size() > 1)
+			q += ' ';
+		q += fts_colname[c];
 	}
+	q += "}: ";
 
 	q += '(';
 	bool first = true;
@@ -446,6 +446,27 @@ static bool fts_has_count(const SRestriction &res)
 	}
 }
 
+/* Returns whether @res looks at nothing but the message class */
+static bool fts_class_only(const SRestriction &res, ctx_type ctx)
+{
+	switch (res.rt) {
+	case RES_CONTENT:
+		return fts_colmask(res.cont->proptag, ctx) == 1U << C_CLASS;
+	case RES_PROPERTY:
+		return fts_colmask(res.prop->proptag, ctx) == 1U << C_CLASS;
+	case RES_AND:
+	case RES_OR:
+		if (res.andor->count == 0)
+			return false;
+		for (const auto &sub : *res.andor)
+			if (!fts_class_only(sub, ctx))
+				return false;
+		return true;
+	default:
+		return false;
+	}
+}
+
 /* Whether fts_query_ctx::eval can narrow @res down */
 static bool fts_narrowable(const SRestriction &res, cpid_t cpid, ctx_type ctx)
 {
@@ -519,16 +540,28 @@ fts_query_ctx::eval(const SRestriction &res, ctx_type ctx)
 	case RES_AND: {
 		if (fts_contradiction(res))
 			return std::unordered_set<uint64_t>{};
+		/*
+		 * Most messages share a few classes. The class is looked at
+		 * only if nothing else narrows the candidates.
+		 */
 		std::optional<std::unordered_set<uint64_t>> acc;
-		for (const auto &sub : *res.andor) {
-			auto r = eval(sub, ctx);
-			if (!r.has_value())
-				continue;
-			if (!acc.has_value()) {
-				acc = std::move(r);
-				continue;
+		for (bool cls : {false, true}) {
+			if (cls && acc.has_value())
+				break;
+			for (const auto &sub : *res.andor) {
+				if (fts_class_only(sub, ctx) != cls)
+					continue;
+				auto r = eval(sub, ctx);
+				if (!r.has_value())
+					continue;
+				if (!acc.has_value()) {
+					acc = std::move(r);
+					continue;
+				}
+				std::erase_if(*acc, [&](uint64_t m) {
+					return !r->contains(m);
+				});
 			}
-			std::erase_if(*acc, [&](uint64_t m) { return !r->contains(m); });
 		}
 		return acc;
 	}
@@ -872,7 +905,9 @@ bool fts_eval_all_indexed(const db_conn &db, uint64_t mid,
 	/* A content index ignores diacritics, and so does this. */
 	loose.fuzzy_level |= FL_IGNORENONSPACE;
 	bool found = false;
-	fts_collect(db, mid, [&](fts_col, const char *s) {
+	fts_collect(db, mid, [&](fts_col col, const char *s) {
+		if (col == C_CLASS)
+			return true;
 		found = loose.eval(s);
 		return !found;
 	});
@@ -899,7 +934,7 @@ static bool fts_create(sqlite3 *idx, const std::string &guid)
 		"CREATE TABLE docs (mid INTEGER PRIMARY KEY, cn INTEGER NOT NULL, flags INTEGER NOT NULL DEFAULT 0);"
 		"CREATE INDEX docs_flags ON docs(flags) WHERE flags!=0;"
 		"CREATE VIRTUAL TABLE text USING fts5("
-		" subject, body, sender, recipients, attachments, other,"
+		" subject, body, sender, recipients, attachments, other, class,"
 		" tokenize='trigram', detail='column'") +
 		(contentless ? ", content='', contentless_delete=1);" : ");");
 	auto xact = gx_sql_begin(idx, txn_mode::write);
@@ -1137,7 +1172,8 @@ static bool fts_write(fts_job &j, const std::vector<fts_doc> &docs,
 		return fts_fail(j);
 	auto del = gx_sql_prep(j.idx, "DELETE FROM text WHERE rowid=?");
 	auto ins = gx_sql_prep(j.idx, "INSERT INTO text (rowid, subject, body, "
-	           "sender, recipients, attachments, other) VALUES (?,?,?,?,?,?,?)");
+	           "sender, recipients, attachments, other, class) "
+	           "VALUES (?,?,?,?,?,?,?,?)");
 	auto doc = gx_sql_prep(j.idx, "INSERT INTO docs (mid, cn, flags) VALUES (?,?,?) "
 	           "ON CONFLICT(mid) DO UPDATE SET cn=excluded.cn, "
 	           "flags=excluded.flags|(docs.flags&?)");
@@ -1417,7 +1453,7 @@ static bool fts_index_sweep(fts_job &j)
 	 */
 	stm = gx_sql_prep(j.idx, "SELECT length(subject)+length(body)+"
 	      "length(sender)+length(recipients)+length(attachments)+"
-	      "length(other) FROM text WHERE rowid=?");
+	      "length(other)+length(class) FROM text WHERE rowid=?");
 	if (stm == nullptr)
 		return fts_fail(j);
 	while (n_gone < gone.size()) {
