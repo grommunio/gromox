@@ -659,23 +659,35 @@ BOOL common_util_get_mapping_guid(sqlite3 *psqlite,
 	return TRUE;
 }
 
-static uint32_t common_util_calculate_childcount(uint64_t folder_id, sqlite3 *psqlite)
+uint32_t cu_fld_count_subfolders(const db_conn &db, uint64_t folder_id) try
 {
-	uint32_t count;
-	char sql_string[80];
-	
-	count = 0;
-	snprintf(sql_string, std::size(sql_string), "SELECT folder_id FROM "
-	          "folders WHERE parent_id=%llu", LLU{folder_id});
-	auto pstmt = gx_sql_prep(psqlite, sql_string);
+	xstmt own_stmt;
+	auto pstmt = cu_optim_stmt(db, &prepared_statements::fld_children,
+	             "SELECT folder_id FROM folders WHERE parent_id=?", own_stmt);
 	if (pstmt == nullptr)
 		return 0;
-	while (pstmt.step() == SQLITE_ROW) {
-		count += common_util_calculate_childcount(
-			sqlite3_column_int64(pstmt, 0), psqlite);
-		count ++;
+	uint32_t count = 0;
+	std::vector<uint64_t> todo;
+	auto parent = folder_id;
+	while (true) {
+		sqlite3_bind_int64(pstmt, 1, parent);
+		while (gx_sql_step(pstmt) == SQLITE_ROW) {
+			auto fid = sqlite3_column_int64(pstmt, 0);
+			/* A parent loop can only return through @folder_id */
+			if (static_cast<uint64_t>(fid) == folder_id)
+				continue;
+			++count;
+			todo.push_back(fid);
+		}
+		sqlite3_reset(pstmt);
+		if (todo.empty())
+			return count;
+		parent = todo.back();
+		todo.pop_back();
 	}
-	return count;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return 0;
 }
 
 static bool cu_fld_has_subfolders(sqlite3 *psqlite, uint64_t folder_id)
@@ -689,35 +701,36 @@ static bool cu_fld_has_subfolders(sqlite3 *psqlite, uint64_t folder_id)
 	return pstmt != nullptr && pstmt.step() == SQLITE_ROW;
 }
 
-static ec_error_t cu_calc_folder_path(uint64_t folder_id,
-    sqlite3 *psqlite, std::string &path)
+static ec_error_t cu_calc_folder_path(const db_conn &db, uint64_t folder_id,
+    std::string &path)
 {
 	static constexpr char delim[] = "\xEF\xBF\xBE";
-	uint64_t tmp_fid;
-	char sql_string[128];
 	path.clear();
-	
-	tmp_fid = folder_id;
+	xstmt own_stmt;
+	auto pstmt = cu_optim_stmt(db, &prepared_statements::fld_name_parent,
+	             "SELECT p.propval, f.parent_id FROM folders AS f "
+	             "LEFT JOIN folder_properties AS p ON p.folder_id=f.folder_id "
+	             "AND p.proptag=?2 WHERE f.folder_id=?1", own_stmt);
+	if (pstmt == nullptr)
+		return ecError;
+	auto cl_0 = HX::make_scope_exit([&]() { sqlite3_reset(pstmt); });
+	sqlite3_bind_int64(pstmt, 2, PR_DISPLAY_NAME);
 	auto b_private = exmdb_server::is_private();
+	auto root = b_private ? PRIVATE_FID_ROOT : PUBLIC_FID_ROOT;
+	auto ipmsub = b_private ? PRIVATE_FID_IPMSUBTREE : PUBLIC_FID_IPMSUBTREE;
+	auto tmp_fid = folder_id;
 	while (true) {
-		auto is_root = (b_private && tmp_fid == PRIVATE_FID_ROOT) ||
-		               (!b_private && tmp_fid == PUBLIC_FID_ROOT);
-		if (is_root) {
+		if (tmp_fid == root) {
 			if (path.empty())
 				path = delim;
 			break;
 		}
-		auto is_ipmsub = (b_private && tmp_fid == PRIVATE_FID_IPMSUBTREE) ||
-		                 (!b_private && tmp_fid == PUBLIC_FID_IPMSUBTREE);
+		auto is_ipmsub = tmp_fid == ipmsub;
 		if (is_ipmsub && !path.empty())
 			break;
-		snprintf(sql_string, std::size(sql_string), "SELECT propval FROM"
-				" folder_properties WHERE proptag=%u AND "
-		        "folder_id=%llu", PR_DISPLAY_NAME, LLU{tmp_fid});
-		auto pstmt = gx_sql_prep(psqlite, sql_string);
-		if (pstmt == nullptr)
-			return ecError;
-		auto ret = pstmt.step();
+		sqlite3_reset(pstmt);
+		sqlite3_bind_int64(pstmt, 1, tmp_fid);
+		auto ret = gx_sql_step(pstmt);
 		if (ret == SQLITE_DONE)
 			return ecNotFound;
 		else if (ret != SQLITE_ROW)
@@ -727,22 +740,14 @@ static ec_error_t cu_calc_folder_path(uint64_t folder_id,
 			return ecNotFound;
 		if (dnlen > 255 || path.size() + dnlen + 1 >= 4096)
 			return ecQuotaExceeded;
-		auto dispname = pstmt.col_text(0);
-		if (*dispname == '\0')
+		auto dispname = reinterpret_cast<const char *>(sqlite3_column_text(pstmt, 0));
+		if (dispname == nullptr || *dispname == '\0')
 			return ecNotFound;
 		path.insert(0, dispname);
 		path.insert(0, delim);
 		if (is_ipmsub)
 			break;
-		snprintf(sql_string, std::size(sql_string), "SELECT parent_id FROM "
-		          "folders WHERE folder_id=%llu", LLU{tmp_fid});
-		pstmt = gx_sql_prep(psqlite, sql_string);
-		if (pstmt == nullptr)
-			return ecError;
-		ret = pstmt.step();
-		if (ret != SQLITE_ROW)
-			return ecNotFound;
-		tmp_fid = sqlite3_column_int64(pstmt, 0);
+		tmp_fid = sqlite3_column_int64(pstmt, 1);
 	}
 	return ecSuccess;
 }
@@ -1788,8 +1793,9 @@ gp_folder_counts(sqlite3 *db, uint64_t id, cu_folder_memo &memo)
 }
 
 static GP_RESULT gp_folderprop(proptag_t tag, TAGGED_PROPVAL &pv,
-    sqlite3 *db, uint64_t id, cu_folder_memo &memo)
+    const db_conn &db_conn, uint64_t id, cu_folder_memo &memo)
 {
+	auto &db = db_conn.psqlite;
 	uint32_t *v = nullptr;
 	uint64_t *w = nullptr;
 	switch (tag) {
@@ -1865,7 +1871,7 @@ static GP_RESULT gp_folderprop(proptag_t tag, TAGGED_PROPVAL &pv,
 	}
 	case PR_FOLDER_PATHNAME: {
 		std::string path;
-		auto err = cu_calc_folder_path(id, db, path);
+		auto err = cu_calc_folder_path(db_conn, id, path);
 		if (err == ecError)
 			return GP_ERR;
 		else if (err != ecSuccess)
@@ -1881,7 +1887,7 @@ static GP_RESULT gp_folderprop(proptag_t tag, TAGGED_PROPVAL &pv,
 	case PR_CONTENT_COUNT: *v = gp_folder_counts(db, id, memo).first; break;
 	case PR_ASSOC_CONTENT_COUNT: *v = cu_folder_counts(db, id, TABLE_FLAG_ASSOCIATED).first; break;
 	case PR_CONTENT_UNREAD: *v = gp_folder_counts(db, id, memo).second; break;
-	case PR_FOLDER_CHILD_COUNT: *v = common_util_calculate_childcount(id, db); break;
+	case PR_FOLDER_CHILD_COUNT: *v = cu_fld_count_subfolders(db_conn, id); break;
 	case PR_MESSAGE_SIZE: *v = std::min(common_util_get_folder_message_size(db, id, TRUE, TRUE), static_cast<uint64_t>(INT32_MAX)); break;
 	case PR_MESSAGE_SIZE_EXTENDED: *w = common_util_get_folder_message_size(db, id, TRUE, TRUE); break;
 	case PR_ASSOC_MESSAGE_SIZE: *v = std::min(common_util_get_folder_message_size(db, id, false, TRUE), static_cast<uint64_t>(INT32_MAX)); break;
@@ -2109,7 +2115,7 @@ static GP_RESULT gp_spectableprop(mapi_object_type table_type, proptag_t tag,
 	}
 	switch (table_type) {
 	case MAPI_STORE:    return gp_storeprop(tag, pv, db);
-	case MAPI_FOLDER:   return gp_folderprop(tag, pv, db, id, memo);
+	case MAPI_FOLDER:   return gp_folderprop(tag, pv, db_conn, id, memo);
 	case MAPI_MESSAGE:  return gp_msgprop(tag, pv, db_conn, id, cpid);
 	case MAPI_MAILUSER: return GP_UNHANDLED;
 	case MAPI_ATTACH:   return gp_atxprop(tag, pv, db, id);

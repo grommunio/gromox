@@ -688,6 +688,9 @@ BOOL exmdb_server::get_hierarchy_sync(const char *dir,
 	                      "SELECT folder_id FROM changes ORDER BY idx ASC");
 	if (stm_select_chg == nullptr)
 		return FALSE;
+	if (!pdb->begin_optim())
+		return FALSE;
+	auto cl_1 = HX::make_scope_exit([&]() { pdb->end_optim(); });
 	for (size_t i = 0; i < pfldchgs->count; ++i) {
 		if (stm_select_chg.step() != SQLITE_ROW)
 			return FALSE;
