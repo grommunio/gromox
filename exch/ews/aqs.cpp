@@ -17,6 +17,7 @@
 #include <gromox/mapitags.hpp>
 #include <gromox/namedtags.hpp>
 #include <gromox/rop_util.hpp>
+#include <gromox/textmaps.hpp>
 #include <gromox/util.hpp>
 #include "../wsbase/resbuild.hpp"
 #include "aqs.hpp"
@@ -251,37 +252,46 @@ static parse_error bad_value(const char *field, const std::string &v)
 	       ": \"" + v + "\"");
 }
 
-static bool field_is(const std::string &f,
-    std::initializer_list<const char *> names)
+static bool field_is(const char *f, std::initializer_list<const char *> names)
 {
 	for (auto n : names)
-		if (strcasecmp(f.c_str(), n) == 0)
+		if (strcasecmp(f, n) == 0)
 			return true;
 	return false;
+}
+
+/* @v in English or in the language of @locale */
+static std::optional<bool> bool_value(const std::string &v, const char *locale)
+{
+	auto b = parse_bool_strict(v.c_str());
+	return b ? b : parse_bool_strict(search_keyword(locale, v));
 }
 
 SRestriction parser::term(const token &t)
 {
 	const auto &v = t.text;
+	auto field = search_keyword(env.locale, t.field);
+	if (field == nullptr)
+		field = t.field.c_str();
 	SRestriction r;
 	if (t.field.empty()) {
 		r = contains(PR_SEARCH_ALL_INDEXED_PROPS, v);
-	} else if (field_is(t.field, {"subject", "title"})) {
+	} else if (field_is(field, {"subject", "title"})) {
 		r = contains(PR_SUBJECT, v);
-	} else if (field_is(t.field, {"body", "content"})) {
+	} else if (field_is(field, {"body", "content"})) {
 		r = contains(PR_BODY, v);
-	} else if (field_is(t.field, {"from"})) {
+	} else if (field_is(field, {"from"})) {
 		r = list(RES_OR, {contains(PR_SENDER_NAME, v),
 		    contains(PR_SENDER_SMTP_ADDRESS, v),
 		    contains(PR_SENT_REPRESENTING_NAME, v),
 		    contains(PR_SENT_REPRESENTING_SMTP_ADDRESS, v)});
-	} else if (field_is(t.field, {"to"})) {
+	} else if (field_is(field, {"to"})) {
 		r = contains(PR_DISPLAY_TO, v);
-	} else if (field_is(t.field, {"cc"})) {
+	} else if (field_is(field, {"cc"})) {
 		r = contains(PR_DISPLAY_CC, v);
-	} else if (field_is(t.field, {"bcc"})) {
+	} else if (field_is(field, {"bcc"})) {
 		r = contains(PR_DISPLAY_BCC, v);
-	} else if (field_is(t.field, {"participants", "recipients"})) {
+	} else if (field_is(field, {"participants", "recipients"})) {
 		r = list(RES_OR, {contains(PR_SENDER_NAME, v),
 		    contains(PR_SENDER_SMTP_ADDRESS, v),
 		    contains(PR_SENT_REPRESENTING_NAME, v),
@@ -290,22 +300,22 @@ SRestriction parser::term(const token &t)
 		        contains(PR_DISPLAY_NAME, v),
 		        contains(PR_SMTP_ADDRESS, v),
 		        contains(PR_EMAIL_ADDRESS, v)}))});
-	} else if (field_is(t.field, {"attachment", "attachments",
+	} else if (field_is(field, {"attachment", "attachments",
 	    "attachmentnames"})) {
 		r = sub(PR_MESSAGE_ATTACHMENTS, list(RES_OR, {
 		    contains(PR_ATTACH_LONG_FILENAME, v),
 		    contains(PR_ATTACH_FILENAME, v)}));
-	} else if (field_is(t.field, {"category", "categories", "keywords"})) {
+	} else if (field_is(field, {"category", "categories", "keywords"})) {
 		auto id = env.getId ? env.getId(NtCategories) : 0;
 		r = id == 0 ? never() :
 		    contains(PROP_TAG(PT_MV_UNICODE, id), v);
-	} else if (field_is(t.field, {"hasattachment", "hasattachments"})) {
-		auto b = parse_bool_strict(v.c_str());
+	} else if (field_is(field, {"hasattachment", "hasattachments"})) {
+		auto b = bool_value(v, env.locale);
 		if (!b)
 			throw bad_value("hasattachment", v);
 		r = eq_bool(PR_HASATTACH, *b);
-	} else if (field_is(t.field, {"isread", "read"})) {
-		auto b = parse_bool_strict(v.c_str());
+	} else if (field_is(field, {"isread", "read"})) {
+		auto b = bool_value(v, env.locale);
 		if (!b)
 			throw bad_value("isread", v);
 		auto bm = mk<SBitMaskRestriction>();
@@ -313,9 +323,9 @@ SRestriction parser::term(const token &t)
 		bm->proptag = PR_MESSAGE_FLAGS;
 		bm->mask = MSGFLAG_READ;
 		r = res(RES_BITMASK, bm);
-	} else if (field_is(t.field, {"received", "datereceived"})) {
+	} else if (field_is(field, {"received", "datereceived"})) {
 		r = date(PR_MESSAGE_DELIVERY_TIME, v);
-	} else if (field_is(t.field, {"sent", "datesent"})) {
+	} else if (field_is(field, {"sent", "datesent"})) {
 		r = date(PR_CLIENT_SUBMIT_TIME, v);
 	} else {
 		/* The field is unknown. Search for the literal text. */

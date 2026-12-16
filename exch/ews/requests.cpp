@@ -42,6 +42,7 @@ namespace {
 struct finditem_arg {
 	const gromox::EWS::Structures::mFindItemRequest &request;
 	const gromox::EWS::Structures::tBasePagingType *paging = nullptr;
+	const char *locale = nullptr;
 };
 
 }
@@ -783,6 +784,7 @@ static RESTRICTION *finditem_res(void *arg, const sGetNameId &getId,
 	AQS::Env env;
 	env.alloc = [](size_t z) -> void * { return EWSContext::alloc<char>(z); };
 	env.getId = getId;
+	env.locale = a.locale;
 	try {
 		return tRestriction::all(res, AQS::build(*a.request.QueryString, env));
 	} catch (const AQS::parse_error &e) {
@@ -818,7 +820,7 @@ void process(mFindItemRequest &&request, XMLElement *response, const EWSContext 
 	              request.CalendarView ? &*request.CalendarView :
 	              request.ContactsView ? &*request.ContactsView :
 	              static_cast<tBasePagingType *>(nullptr);
-	finditem_arg arg{request, paging};
+	finditem_arg arg{request, paging, ctx.culture()};
 	find_query q;
 	q.table_flags = request.Traversal == Enum::SoftDeleted ? TABLE_FLAG_SOFTDELETES :
 	                request.Traversal == Enum::Associated ? TABLE_FLAG_ASSOCIATED :
