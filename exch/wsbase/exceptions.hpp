@@ -730,6 +730,7 @@ E(3658, "failed to read the delegates of the mailbox");
 E(3659, "failed to write the delegates of the mailbox");
 E(3660, "out of memory forwarding a meeting");
 E(3661, "failed to save the forwarded meeting");
+E(3662, "failed to mark the item replied to or forwarded");
 E(3680, "failed to reset the next occurrence of a recurring task");
 E(3681, "failed to write the next occurrence of a recurring task");
 E(3682, "failed to mark the completed occurrence of a recurring task");

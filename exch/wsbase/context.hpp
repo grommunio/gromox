@@ -166,6 +166,7 @@ class GX_EXPORT context {
 	void sendMeetingCancellation(const std::string &, const Structures::sMessageEntryId &, const Structures::sFolderSpec &, bool, std::optional<uint32_t> = std::nullopt, const std::string * = nullptr) const;
 	void sendOccurrenceUpdate(const std::string &, const Structures::sMessageEntryId &, const Structures::sFolderSpec &, bool, uint32_t) const;
 	void suppressReadReceipt(const Structures::tItemId&) const;
+	void markResponded(const Structures::tItemId &, uint32_t) const;
 	void cancelCalendarItem(const Structures::tItemId &, bool, const std::string * = nullptr) const;
 	bool forwardMeeting(const Structures::tItemId &, const std::vector<Structures::tEmailAddressType> &, const std::string &, bool) const;
 	static void commentBody(TPROPVAL_ARRAY &, const std::string &);
