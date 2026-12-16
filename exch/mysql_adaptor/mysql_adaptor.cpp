@@ -45,12 +45,12 @@ enum class mlist_priv {
 	" LEFT JOIN orgparam AS op4 ON orgs.id=op4.org_id AND op4.key='ldap_basedn'" \
 	" LEFT JOIN orgparam AS op5 ON orgs.id=op5.org_id AND op5.key='ldap_mail_attr'" \
 	" LEFT JOIN orgparam AS op6 ON orgs.id=op6.org_id AND op6.key='ldap_start_tls'" \
-	" LEFT JOIN default_orgparam AS dop1 ON orgs.id=op1.org_id AND dop1.key='ldap_uri'" \
-	" LEFT JOIN default_orgparam AS dop2 ON orgs.id=op2.org_id AND dop2.key='ldap_binddn'" \
-	" LEFT JOIN default_orgparam AS dop3 ON orgs.id=op3.org_id AND dop3.key='ldap_bindpw'" \
-	" LEFT JOIN default_orgparam AS dop4 ON orgs.id=op4.org_id AND dop4.key='ldap_basedn'" \
-	" LEFT JOIN default_orgparam AS dop5 ON orgs.id=op5.org_id AND dop5.key='ldap_mail_attr'" \
-	" LEFT JOIN default_orgparam AS dop6 ON orgs.id=op6.org_id AND dop6.key='ldap_start_tls'"
+	" LEFT JOIN default_orgparam AS dop1 ON dop1.key='ldap_uri'" \
+	" LEFT JOIN default_orgparam AS dop2 ON dop2.key='ldap_binddn'" \
+	" LEFT JOIN default_orgparam AS dop3 ON dop3.key='ldap_bindpw'" \
+	" LEFT JOIN default_orgparam AS dop4 ON dop4.key='ldap_basedn'" \
+	" LEFT JOIN default_orgparam AS dop5 ON dop5.key='ldap_mail_attr'" \
+	" LEFT JOIN default_orgparam AS dop6 ON dop6.key='ldap_start_tls'"
 
 /*
  * Terminology you might encounter in this file
