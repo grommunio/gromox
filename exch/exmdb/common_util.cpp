@@ -2880,61 +2880,6 @@ static BOOL cu_update_object_cid(sqlite3 *psqlite, mapi_object_type table_type,
 	return pstmt.step() == SQLITE_DONE ? TRUE : false;
 }
 
-static int subj_pfxlen2(const char *s)
-{
-	auto p = strchr(s, ':');
-	if (p == nullptr)
-		return 0;
-	if (!HX_isspace(*++p))
-		return 0;
-	++p;
-	size_t len = p - s;
-	return std::clamp(len, size_t{0}, size_t{20});
-}
-
-/**
- * @s: input string in UTF-8 encoding
- *
- * Determines the length of the message prefix. The prefix may consist of only
- * up to three _codepoints_ (followed by colon and space), otherwise it is not
- * treated as a prefix. Returns the number of _bytes_ in @s that constitute the
- * prefix.
- */
-static int subj_pfxlen(const char *s) try
-{
-	/*
-	 * ICU is a large build dependency that we want to do without. NF[K]D
-	 * is not overly prevalent, and iconv & wchar are sufficient in
-	 * practice, e.g. supporting CJK.
-	 *
-	 * iconv to UTF-32 would add a BOM; conversion to UTF-32LE would need a
-	 * subsequent le32_to_cpu call (like what html_utf8_to_utf16 is doing).
-	 * The isw* functions still may not cover the entire Unicode range. So
-	 * we might as well just stay with wchar_t throughout.
-	 */
-	auto ustr = iconvtext(s, "UTF-8", "wchar_t");
-	if (errno != 0)
-		return -1;
-	wchar_t uc[6]{};
-	auto units = std::min(ustr.size() / sizeof(wchar_t), std::size(uc));
-	memcpy(uc, ustr.data(), units * sizeof(wchar_t));
-	if (uc[0] == L'\0' || !iswalnum(uc[0]))
-		return 0;
-	if (uc[1] == L':' && iswspace(uc[2]))
-		return subj_pfxlen2(s);
-	if (!iswalnum(uc[1]))
-		return 0;
-	if (uc[2] == L':' && iswspace(uc[3]))
-		return subj_pfxlen2(s);
-	if (!iswalnum(uc[2]))
-		return 0;
-	if (uc[3] == L':' && iswspace(uc[4]))
-		return subj_pfxlen2(s);
-	return 0;
-} catch (const std::bad_alloc &) {
-	return -1;
-}
-
 bool cu_rebuild_subjects(const char *&subj, const char *&pfx, const char *&norm)
 {
 	if (pfx == nullptr && norm != nullptr) {
@@ -2960,7 +2905,7 @@ bool cu_rebuild_subjects(const char *&subj, const char *&pfx, const char *&norm)
 		norm = p;
 		return true;
 	}
-	auto pfxlen = subj_pfxlen(subj);
+	auto pfxlen = calc_subject_prefix_len(subj);
 	if (pfxlen < 0 || pfxlen >= INT32_MAX)
 		return false;
 	auto newpfx = cu_alloc<char>(static_cast<size_t>(pfxlen) + 1);

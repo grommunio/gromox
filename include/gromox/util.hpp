@@ -204,5 +204,6 @@ extern GX_EXPORT bool simple_zone_to_minwest(const char *s, int *west, char **en
 extern GX_EXPORT bool rfc822_zone_to_minwest(const char *s, int *west, char **end);
 extern GX_EXPORT size_t mail_lwsp_len(const char *p, const char *end);
 extern GX_EXPORT int icu_available();
+extern GX_EXPORT int calc_subject_prefix_len(const char *);
 
 }
