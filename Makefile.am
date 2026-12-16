@@ -147,7 +147,7 @@ libgromox_rfr_la_SOURCES = exch/rfr.cpp
 libgromox_rfr_la_LDFLAGS = ${default_SYFLAGS}
 libgromox_rfr_la_LIBADD = ${fmt_LIBS} ${libHX_LIBS} libgromox_common.la libgromox_ndr.la libgxs_mysql_adaptor.la
 EXTRA_libgromox_rfr_la_DEPENDENCIES = default.sym
-libgromox_wsbase_la_SOURCES = exch/wsbase/backend.cpp exch/wsbase/backend.hpp exch/wsbase/context.cpp exch/wsbase/context.hpp exch/wsbase/enums.hpp exch/wsbase/exceptions.hpp exch/wsbase/hash.hpp exch/wsbase/ops.cpp exch/wsbase/ops.hpp exch/wsbase/resbuild.hpp exch/wsbase/rules.cpp exch/wsbase/rules.hpp exch/wsbase/structures.cpp exch/wsbase/structures.hpp
+libgromox_wsbase_la_SOURCES = exch/wsbase/backend.cpp exch/wsbase/backend.hpp exch/wsbase/context.cpp exch/wsbase/context.hpp exch/wsbase/enums.hpp exch/wsbase/exceptions.hpp exch/wsbase/hash.hpp exch/wsbase/ops.cpp exch/wsbase/ops.hpp exch/wsbase/resbuild.hpp exch/wsbase/rules.cpp exch/wsbase/rules.hpp exch/wsbase/search.cpp exch/wsbase/search.hpp exch/wsbase/structures.cpp exch/wsbase/structures.hpp
 libgromox_wsbase_la_LIBADD = ${libHX_LIBS} ${fmt_LIBS} ${jsoncpp_LIBS} ${vmime_LIBS} libgromox_abtree.la libgromox_common.la libgromox_mapi.la libgromox_exrpc.la libgxs_mysql_adaptor.la
 libgromox_ews_la_SOURCES = exch/ews/aqs.cpp exch/ews/aqs.hpp exch/ews/ewsctx.cpp exch/ews/plugin.cpp exch/ews/plugin.hpp exch/ews/requests.cpp exch/ews/requests.hpp exch/ews/rules_xml.cpp exch/ews/rules_xml.hpp exch/ews/serialization.cpp exch/ews/serialization.hpp exch/ews/soaperror.hpp exch/ews/soaputil.cpp exch/ews/soaputil.hpp exch/ews/structures_xml.cpp
 libgromox_ews_la_LDFLAGS = ${default_SYFLAGS}
@@ -236,7 +236,7 @@ mapi_la_LDFLAGS += -Wl,--allow-shlib-undefined
 endif
 EXTRA_mapi_la_DEPENDENCIES = default.sym
 
-noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/dnsbl_check tests/ewsaqs tests/ewsrules tests/exrpctest tests/gxl-383 tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tests/xoauth2 tests/zcore_oidc tools/tzdump
+noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/dnsbl_check tests/ewsaqs tests/ewsrules tests/ewssearch tests/exrpctest tests/gxl-383 tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tests/xoauth2 tests/zcore_oidc tools/tzdump
 if HAVE_ESEDB
 noinst_PROGRAMS += tests/epv_unpack
 endif
@@ -245,7 +245,7 @@ noinst_PROGRAMS += tests/gssauth
 endif
 dldcheck_SOURCES = tools/dldcheck.cpp
 dldcheck_LDADD = ${dl_LIBS} ${libHX_LIBS}
-TESTS = tests/bodyconv tests/ewsaqs tests/ewsrules tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/utiltest tests/xoauth2 tests/zcore_oidc
+TESTS = tests/bodyconv tests/ewsaqs tests/ewsrules tests/ewssearch tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/utiltest tests/xoauth2 tests/zcore_oidc
 tests_bodyconv_SOURCES = tests/bodyconv.cpp
 tests_bodyconv_LDADD = ${libHX_LIBS} libgromox_common.la libgromox_mapi.la
 tests_compress_SOURCES = tests/compress.cpp
@@ -260,6 +260,9 @@ tests_ewsaqs_CXXFLAGS = ${AM_CXXFLAGS}
 tests_ewsrules_SOURCES = tests/ewsrules.cpp exch/wsbase/resbuild.hpp exch/wsbase/rules.cpp exch/wsbase/rules.hpp exch/ews/rules_xml.cpp exch/ews/rules_xml.hpp
 tests_ewsrules_LDADD = ${fmt_LIBS} ${libHX_LIBS} ${tinyxml2_LIBS} libgromox_common.la libgromox_mapi.la
 tests_ewsrules_CXXFLAGS = ${AM_CXXFLAGS}
+tests_ewssearch_SOURCES = tests/ewssearch.cpp exch/wsbase/search.cpp exch/wsbase/search.hpp
+tests_ewssearch_LDADD = ${libHX_LIBS} libgromox_common.la
+tests_ewssearch_CXXFLAGS = ${AM_CXXFLAGS}
 tests_exrpctest_SOURCES = tests/exrpctest.cpp
 tests_exrpctest_LDADD = libgromox_common.la libgromox_exrpc.la libgromox_mapi.la
 EXTRA_DIST += tests/ews_golden.py

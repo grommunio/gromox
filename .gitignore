@@ -82,6 +82,7 @@ Makefile.in
 /tests/ewsaqs
 /tests/exrpctest
 /tests/ewsrules
+/tests/ewssearch
 /tests/gssauth
 /tests/gxl-383
 /tests/http_auth

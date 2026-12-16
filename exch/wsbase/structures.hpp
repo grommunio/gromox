@@ -2195,9 +2195,9 @@ struct GX_EXPORT tItem : public NS_Types {
 	//<xs:element name="BlockStatus" type="xs:boolean" minOccurs="0" />
 	//<xs:element name="HasBlockedImages" type="xs:boolean" minOccurs="0" />
 	std::optional<tBody> TextBody;
-	//<xs:element name="IconIndex" type="t:IconIndexType" minOccurs="0"/>
-	//<xs:element name="SearchKey" type="xs:base64Binary" minOccurs="0" />
-	//<xs:element name="SortKey" type="xs:long" minOccurs="0" />
+	std::optional<std::string> IconIndex; ///< PR_ICON_INDEX
+	std::optional<sBase64Binary> SearchKey; ///< PR_SEARCH_KEY
+	std::optional<int64_t> SortKey; ///< Only set by ExecuteSearch
 	//<xs:element name="Hashtags" type="t:ArrayOfStringsType" minOccurs="0" />
 	//<xs:element name="Mentions" type="t:ArrayOfRecipientsType" minOccurs="0" />
 	//<xs:element name="MentionedMe" type="xs:boolean" minOccurs="0" />
@@ -4640,6 +4640,152 @@ struct GX_EXPORT mAddEntityFeedbackResponse : public mResponseMessageType {
 	std::string ErrorDetails;
 
 	void serialize(tinyxml2::XMLElement *) const;
+};
+
+/**
+ * Types.xsd:9062
+ *
+ * Only scopes within the primary mailbox are evaluated.
+ */
+struct GX_EXPORT sSearchScope {
+	sSearchScope() = default;
+	explicit sSearchScope(const tinyxml2::XMLElement *);
+
+	struct Primary {
+		/* Types.xsd:9008. Neither set means the whole mailbox. */
+		std::optional<tDistinguishedFolderId> WellKnownFolder;
+		std::optional<std::string> FolderId; ///< Depends on IdFormat
+	};
+
+	bool any = false; ///< At least one scope is named
+	std::vector<Primary> PrimaryMailboxSearchScope;
+};
+
+/**
+ * Messages.xsd:4311
+ */
+struct GX_EXPORT mStartSearchSessionRequest {
+	explicit mStartSearchSessionRequest(const tinyxml2::XMLElement *);
+
+	std::optional<std::string> SearchSessionId;
+	std::optional<std::string> WarmupOptions;
+	//<xs:element name="SuggestionTypes" type="t:SuggestionKindType" minOccurs="1" maxOccurs="1" />
+	sSearchScope SearchScope;
+	std::optional<Enum::IdFormatType> IdFormat;
+	//<xs:element name="ApplicationId" type="xs:string" minOccurs="0" maxOccurs="1" />
+	//<xs:element name="Scenario" type="xs:string" minOccurs="0" maxOccurs="1" />
+};
+
+/**
+ * Messages.xsd:4337
+ */
+struct GX_EXPORT mGetSearchSuggestionsRequest {
+	explicit mGetSearchSuggestionsRequest(const tinyxml2::XMLElement *);
+
+	std::optional<std::string> SearchSessionId;
+	//<xs:element name="Query" type="xs:string" minOccurs="0" maxOccurs="1" />
+	std::optional<std::string> SuggestionTypes;
+	//<xs:element name="SuggestionsPrimer" type="xs:boolean" minOccurs="0" maxOccurs="1" />
+	std::optional<int64_t> MaxSuggestionsCountPerSuggestionType;
+	//<xs:element name="SearchScope" type="t:ArrayOfSearchScopeType" minOccurs="0" maxOccurs="1" />
+	//<xs:element name="Scenario" type="xs:string" minOccurs="0" maxOccurs="1"/>
+};
+
+/**
+ * Types.xsd:9136
+ */
+struct GX_EXPORT tSearchSuggestions {
+	int64_t TDSuggestionsBatchId = 0;
+	std::string TDSuggestionsInstanceId;
+	//<xs:element name="Suggestion" type="t:SuggestionType" minOccurs="0" maxOccurs="unbounded"/>
+	//<xs:element name="DiagnosticsData" type="t:SearchDiagnosticsType" minOccurs="0" maxOccurs="1" />
+
+	void serialize(tinyxml2::XMLElement *) const;
+};
+
+/**
+ * Messages.xsd:4354
+ */
+struct GX_EXPORT mGetSearchSuggestionsResponse : public mResponseMessageType {
+	using mResponseMessageType::success;
+
+	std::optional<tSearchSuggestions> SearchSuggestions;
+
+	void serialize(tinyxml2::XMLElement *) const;
+};
+
+/**
+ * Messages.xsd:4393
+ */
+struct GX_EXPORT mExecuteSearchRequest {
+	explicit mExecuteSearchRequest(const tinyxml2::XMLElement *);
+
+	//<xs:element name="ApplicationId" type="t:SearchApplicationIdType" minOccurs="1" maxOccurs="1"/>
+	//<xs:element name="Scenario" type="xs:string" minOccurs="1" maxOccurs="1"/>
+	std::optional<std::string> SearchSessionId;
+	sSearchScope SearchScope;
+	std::optional<std::string> Query;
+	//<xs:element name="AnalyzedQuery" type="t:AnalyzedQuery" minOccurs="0" maxOccurs="1" />
+	std::optional<int64_t> ResultRowCount;
+	std::optional<int64_t> ResultRowOffset;
+	//<xs:element name="MaxResultsCountHint" type="xs:long" minOccurs="0" maxOccurs="1" />
+	std::optional<int64_t> MaxPreviewLength;
+	//<xs:element name="SearchRefiners" minOccurs="0" maxOccurs="1">
+	//<xs:element name="ExtendedKeywords" minOccurs="0" maxOccurs="1">
+	//<xs:element name="RetrieveRefiners" type="xs:boolean" minOccurs="0" maxOccurs="1" />
+	//<xs:element name="MaxRefinersCountPerRefinerType" type="xs:long" minOccurs="0" maxOccurs="1" />
+	std::optional<Enum::IdFormatType> IdFormat;
+	std::optional<std::string> ItemTypes;
+	//<xs:element name="PropertySetName" type="t:SearchResultsPropertySetNameType" minOccurs="0" maxOccurs="1" />
+	std::optional<tRestriction> SearchRestrictions;
+	std::optional<bool> IncludeDeleted;
+	std::optional<std::string> SortOrder;
+	//<xs:element name="KeywordMatchOption" type="t:MatchOptionsType" default="Prefix" minOccurs="0" maxOccurs="1"/>
+	std::optional<bool> ReturnAdditionalIds;
+};
+
+/**
+ * Types.xsd:9255
+ * @hexIds: IdFormat of the request is HexEntryId
+ * @additionalIds: ReturnAdditionalIds of the request
+ */
+struct GX_EXPORT tSearchResults {
+	std::vector<sItem> Items;
+	//<xs:element name="Conversations" minOccurs="0" maxOccurs="1">
+	//<xs:element name="People" minOccurs="0" maxOccurs="1">
+	bool MoreResultsAvailable = false;
+	int32_t RefinerTelemetryBatchId = 0;
+	//<xs:element name="SearchRefiners" minOccurs="0" maxOccurs="1">
+	//<xs:element name="DiagnosticsData" type="t:SearchDiagnosticsType" minOccurs="0" maxOccurs="1" />
+	int32_t SearchResultsCount = 0;
+	int32_t TotalResultsCount = 0;
+	std::vector<std::string> SearchTerms;
+	std::string QueryId;
+	//<xs:element name="MailboxesInformation" minOccurs="0" maxOccurs="1">
+
+	bool hexIds = false, additionalIds = false;
+
+	void serialize(tinyxml2::XMLElement *) const;
+};
+
+/**
+ * Messages.xsd:4437
+ */
+struct GX_EXPORT mExecuteSearchResponse : public mResponseMessageType {
+	using mResponseMessageType::success;
+
+	std::optional<tSearchResults> SearchResults;
+
+	void serialize(tinyxml2::XMLElement *) const;
+};
+
+/**
+ * Messages.xsd:4449
+ */
+struct GX_EXPORT mEndSearchSessionRequest {
+	explicit mEndSearchSessionRequest(const tinyxml2::XMLElement *);
+
+	std::optional<std::string> SearchSessionId;
 };
 
 /**

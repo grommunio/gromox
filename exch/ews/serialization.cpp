@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <ctime>
 #include <libHX/endian.h>
+#include <libHX/string.h>
 #include <gromox/ext_buffer.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
@@ -1404,6 +1405,9 @@ void tItem::serialize(XMLElement *xml) const
 	XMLDUMPT(Flag);
 	XMLDUMPT(Preview);
 	XMLDUMPT(TextBody);
+	XMLDUMPT(IconIndex);
+	XMLDUMPT(SearchKey);
+	XMLDUMPT(SortKey);
 }
 
 tItemChange::tItemChange(const XMLElement *xml) :
@@ -1481,6 +1485,8 @@ void tMessage::serialize(tinyxml2::XMLElement *xml) const
 	XMLDUMPT(BccRecipients);
 	XMLDUMPT(IsReadReceiptRequested);
 	XMLDUMPT(IsDeliveryReceiptRequested);
+	XMLDUMPT(ConversationIndex);
+	XMLDUMPT(ConversationTopic);
 	XMLDUMPT(From);
 	XMLDUMPT(InternetMessageId);
 	XMLDUMPT(IsRead);
@@ -2683,6 +2689,166 @@ void mAddEntityFeedbackResponse::serialize(XMLElement *xml) const
 	XMLDUMPM(ErrorCount);
 	XMLDUMPM(ErrorDetails);
 }
+
+sSearchScope::sSearchScope(const XMLElement *xml)
+{
+	if (xml == nullptr)
+		return;
+	any = xml->FirstChildElement() != nullptr;
+	for (auto e = xml->FirstChildElement("PrimaryMailboxSearchScope"); e != nullptr;
+	     e = e->NextSiblingElement("PrimaryMailboxSearchScope")) {
+		auto &scope = PrimaryMailboxSearchScope.emplace_back();
+		auto folder = e->FirstChildElement("FolderScope");
+		if (folder == nullptr)
+			continue;
+		if (auto id = folder->FirstChildElement("FolderId")) {
+			auto attr = id->Attribute("Id");
+			scope.FolderId.emplace(znul(attr));
+		} else if (auto wk = folder->FirstChildElement("WellKnownFolder")) {
+			auto name = wk->GetText();
+			scope.WellKnownFolder.emplace(std::string_view(znul(name)));
+		}
+	}
+}
+
+mStartSearchSessionRequest::mStartSearchSessionRequest(const XMLElement *xml) :
+	XMLINIT(SearchSessionId), XMLINIT(WarmupOptions),
+	SearchScope(xml->FirstChildElement("SearchScope")), XMLINIT(IdFormat)
+{}
+
+mGetSearchSuggestionsRequest::mGetSearchSuggestionsRequest(const XMLElement *xml) :
+	XMLINIT(SearchSessionId), XMLINIT(SuggestionTypes),
+	XMLINIT(MaxSuggestionsCountPerSuggestionType)
+{}
+
+void tSearchSuggestions::serialize(XMLElement *xml) const
+{
+	XMLDUMPT(TDSuggestionsBatchId);
+	XMLDUMPT(TDSuggestionsInstanceId);
+	xml->InsertNewChildElement("t:Suggestions");
+}
+
+void mGetSearchSuggestionsResponse::serialize(XMLElement *xml) const
+{
+	mResponseMessageType::serialize(xml);
+	XMLDUMPM(SearchSuggestions);
+}
+
+mExecuteSearchRequest::mExecuteSearchRequest(const XMLElement *xml) :
+	XMLINIT(SearchSessionId),
+	SearchScope(xml->FirstChildElement("SearchScope")), XMLINIT(Query),
+	XMLINIT(ResultRowCount), XMLINIT(ResultRowOffset),
+	XMLINIT(MaxPreviewLength), XMLINIT(IdFormat), XMLINIT(ItemTypes),
+	XMLINIT(SearchRestrictions), XMLINIT(IncludeDeleted),
+	XMLINIT(SortOrder), XMLINIT(ReturnAdditionalIds)
+{}
+
+/**
+ * Return the name of an item type as ExecuteSearch reports it
+ *
+ * EXC names most types like the schema does, but not for messages.
+ */
+static const char *searchTypeName(const sItem &item)
+{
+	return std::visit([](const auto &i) STATIC_IN_CXX23 -> const char * {
+		using T = std::decay_t<decltype(i)>;
+		if constexpr (std::is_same_v<T, tMessage>)
+			return "Message";
+		else if constexpr (std::is_same_v<T, tMeetingMessage>)
+			return "MeetingMessageType";
+		else if constexpr (std::is_same_v<T, tMeetingRequestMessage>)
+			return "MeetingRequestMessageType";
+		else if constexpr (std::is_same_v<T, tMeetingResponseMessage>)
+			return "MeetingResponseMessageType";
+		else if constexpr (std::is_same_v<T, tMeetingCancellationMessage>)
+			return "MeetingCancellationMessageType";
+		else if constexpr (std::is_same_v<T, tCalendarItem>)
+			return "CalendarItemType";
+		else if constexpr (std::is_same_v<T, tContact>)
+			return "ContactItemType";
+		else if constexpr (std::is_same_v<T, tTask>)
+			return "TaskType";
+		else
+			return "ItemType";
+	}, item);
+}
+
+static std::string hexId(const std::string &bin)
+{
+	auto hex = bin2hex(bin);
+	HX_strupper(hex.data());
+	return hex;
+}
+
+/* Rewrite the ids of a search result item after it was serialized */
+static void searchResultIds(XMLElement *e, const tItem &item, bool hexIds,
+    bool additionalIds)
+{
+	auto iid = e->FirstChildElement("t:ItemId");
+	auto pid = e->FirstChildElement("t:ParentFolderId");
+	auto cid = e->FirstChildElement("t:ConversationId");
+	if (hexIds) {
+		if (iid != nullptr && item.ItemId) {
+			iid->SetAttribute("Id", hexId(item.ItemId->Id).c_str());
+			iid->DeleteAttribute("ChangeKey");
+		}
+		if (pid != nullptr && item.ParentFolderId) {
+			pid->SetAttribute("Id", hexId(item.ParentFolderId->Id).c_str());
+			pid->DeleteAttribute("ChangeKey");
+		}
+		if (cid != nullptr && item.ConversationId)
+			cid->SetAttribute("Id", hexId(item.ConversationId->Id).c_str());
+		return;
+	}
+	if (!additionalIds)
+		return;
+	if (iid != nullptr && item.ItemId) {
+		iid->SetAttribute("xsi:type", "SearchResultItemIdType");
+		toXMLNode(iid, "t:EntryId", sBase64Binary(std::string(item.ItemId->Id)));
+	}
+	if (cid != nullptr && item.ConversationId) {
+		cid->SetAttribute("xsi:type", "SearchResultConversationIdType");
+		toXMLNode(cid, "t:OutlookConversationId",
+			sBase64Binary("\x04" + item.ConversationId->Id));
+	}
+}
+
+void tSearchResults::serialize(XMLElement *xml) const
+{
+	if (!Items.empty()) {
+		auto list = xml->InsertNewChildElement("t:Items");
+		for (const sItem &item : Items) {
+			auto e = list->InsertNewChildElement("t:Item");
+			e->SetAttribute("xsi:type", searchTypeName(item));
+			const auto &base = std::visit([e](const auto &i) -> const tItem & {
+				i.serialize(e);
+				return i;
+			}, item);
+			searchResultIds(e, base, hexIds, additionalIds);
+		}
+	}
+	XMLDUMPT(MoreResultsAvailable);
+	XMLDUMPT(RefinerTelemetryBatchId);
+	XMLDUMPT(SearchResultsCount);
+	XMLDUMPT(TotalResultsCount);
+	if (!SearchTerms.empty()) {
+		auto terms = xml->InsertNewChildElement("t:SearchTerms");
+		for (const auto &term : SearchTerms)
+			terms->InsertNewChildElement("t:SearchTerm")->SetText(term.c_str());
+	}
+	if (!QueryId.empty())
+		xml->InsertNewChildElement("t:QueryId")->SetAttribute("Id", QueryId.c_str());
+}
+
+void mExecuteSearchResponse::serialize(XMLElement *xml) const
+{
+	mResponseMessageType::serialize(xml);
+	XMLDUMPM(SearchResults);
+}
+
+mEndSearchSessionRequest::mEndSearchSessionRequest(const XMLElement *xml) :
+	XMLINIT(SearchSessionId)
+{}
 
 mFindPeopleRequest::mFindPeopleRequest(const XMLElement *xml) :
 	XMLINIT(QueryString)

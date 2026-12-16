@@ -207,6 +207,8 @@ const std::unordered_map<std::string, EWSPlugin::Handler> EWSPlugin::requestMap 
 	{"DeleteItem", process<Structures::mDeleteItemRequest>},
 	{"DeleteUserConfiguration", process<Structures::mDeleteUserConfigurationRequest>},
 	{"EmptyFolder", process<Structures::mEmptyFolderRequest>},
+	{"EndSearchSession", process<Structures::mEndSearchSessionRequest>},
+	{"ExecuteSearch", process<Structures::mExecuteSearchRequest>},
 	{"ExpandDL", process<Structures::mExpandDLRequest>},
 	{"FindFolder", process<Structures::mFindFolderRequest>},
 	{"FindItem", process<Structures::mFindItemRequest>},
@@ -223,6 +225,7 @@ const std::unordered_map<std::string, EWSPlugin::Handler> EWSPlugin::requestMap 
 	{"GetPersona", process<Structures::mGetPersonaRequest>},
 	{"GetRoomLists", process<Structures::mGetRoomListsRequest>},
 	{"GetRooms", process<Structures::mGetRoomsRequest>},
+	{"GetSearchSuggestions", process<Structures::mGetSearchSuggestionsRequest>},
 	{"GetServerTimeZones", process<Structures::mGetServerTimeZonesRequest>},
 	{"GetServiceConfiguration", process<Structures::mGetServiceConfigurationRequest>},
 	{"GetStreamingEvents", process<Structures::mGetStreamingEventsRequest>},
@@ -239,6 +242,7 @@ const std::unordered_map<std::string, EWSPlugin::Handler> EWSPlugin::requestMap 
 	{"UpdateDelegate", process<Structures::mUpdateDelegateRequest>},
 	{"SendItem", process<Structures::mSendItemRequest>},
 	{"SetUserOofSettingsRequest", process<Structures::mSetUserOofSettingsRequest>},
+	{"StartSearchSession", process<Structures::mStartSearchSessionRequest>},
 	{"Subscribe", process<Structures::mSubscribeRequest>},
 	{"SyncFolderHierarchy", process<Structures::mSyncFolderHierarchyRequest>},
 	{"SyncFolderItems", process<Structures::mSyncFolderItemsRequest>},
@@ -455,7 +459,7 @@ static constexpr cfg_directive ews_cfg_defaults[] = {
 };
 
 static constexpr struct cfg_directive ews_gxcfg_deflt[] = {
-	{"reported_server_version", "15.00.0847.4040"},
+	{"reported_server_version", "15.02.2562.057"},
 	CFG_TABLE_END,
 };
 

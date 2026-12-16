@@ -72,10 +72,12 @@ class GX_EXPORT mb_error : public DispatchError {
 	ERR(ImpersonationFailed) ///< Impersonation could not be setup properly
 	ERR(InboxRulesValidationError) ///< At least one inbox rule operation does not validate
 	ERR(InternalServerError) ///< Generic error
+	ERR(InvalidArgument) ///< Value of a request element is not acceptable
 	ERR(InvalidAttachmentId) ///< Cannot deserialize attachment ID
 	ERR(InvalidFolderId) ///< Cannot deserialize folder ID
 	ERR(InvalidFreeBusyViewType) ///< Requested free busy view type is invalid
 	ERR(InvalidId) ///< ItemId or ChangeKey malformed
+	ERR(InvalidIdMalformed) ///< Id is not in the expected format
 	ERR(InvalidIdNotAnItemAttachmentId) ///< Attachment id expected, but got something else
 	ERR(InvalidItemForOperationRemoveItem) ///< RemoveItem not on a cancellation
 	ERR(InvalidMergedFreeBusyInterval) ///< Bad MergedFreeBusyIntervalInMinutes
@@ -84,6 +86,7 @@ class GX_EXPORT mb_error : public DispatchError {
 	ERR(InvalidPercentCompleteValue) ///< PercentComplete outside 0 to 100
 	ERR(InvalidPropertySet) ///< Property cannot be set on this item
 	ERR(InvalidRecipients) ///< Recipient list is malformed
+	ERR(InvalidRequest) ///< Request cannot be understood
 	ERR(InvalidRestriction) ///< Restriction cannot be deserialized
 	ERR(InvalidRoutingType) ///< RoutingType holds an unrecognized value
 	ERR(InvalidSendItemSaveSettings) ///< Specifying target folder when not saving
@@ -698,7 +701,24 @@ E(3630, "only messages of a private store can be sent later");
 E(3631, "the message was submitted before");
 E(3632, "failed to write the sender of the message to send later");
 E(3633, "failed to submit the message for a later send");
-inline std::string E3645(const char *m) {return fmt::format("E-3645: invalid query string: {}", m);}
+E(3634, "SearchSessionId is not a GUID");
+E(3635, "SearchSessionId must not be the null GUID");
+E(3636, "no search scope specified");
+E(3637, "WarmupOptions does not name anything to prepare");
+E(3638, "IdFormat is not supported by this operation");
+E(3639, "SuggestionTypes does not name a kind of suggestion");
+E(3640, "MaxSuggestionsCountPerSuggestionType must not be negative");
+E(3641, "ItemTypes must name exactly one kind of item");
+E(3642, "this kind of item cannot be searched");
+E(3643, "ResultRowCount and ResultRowOffset must not be negative");
+E(3644, "the query has too many terms");
+E(3645, "results cannot be sorted by relevance");
+E(3646, "failed to search a folder");
+E(3647, "insufficient access rights to search the folder");
+E(3648, "Id is malformed");
+E(3649, "failed to list the folders to search");
+E(3650, "MaxPreviewLength must not be negative");
+inline std::string E3651(const char *m) { return fmt::format("E-3651: invalid query string: {}", m); }
 
 #undef E
 }

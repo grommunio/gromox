@@ -19,6 +19,7 @@ Enhancements:
 * exmdb: The MAPI restriction flags FL_IGNORENONSPACE, FL_PREFIX_ON_ANY_WORD
   and FL_PHRASE_MATCH are implemented.
 * ews: FindItem supports the QueryString element.
+* ews: Support for Server 15.1 search operations
 
 Fixes:
 

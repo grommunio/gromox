@@ -243,6 +243,121 @@ void process(mFindPeopleRequest &&request, XMLElement *response, const EWSContex
 	execute(std::move(request), ctx).serialize(response);
 }
 
+///////////////////////////////////////////////////////////////////////////////
+//
+// Instant search
+
+namespace {
+
+/*
+ * Exchange answers a search request that it cannot parse with a SOAP fault,
+ * and any other error with an error response.
+ */
+static mResponseMessageType searchError(const EWSError &err)
+{
+	if (err.type == "ErrorInvalidRequest")
+		throw err;
+	return mResponseMessageType(err);
+}
+
+/*
+ * Move each element into the default namespace. It is declared wherever it
+ * differs from the namespace of the parent.
+ */
+static void searchUnprefix(XMLElement *xml, const char *parentNs)
+{
+	std::string name = xml->Name();
+	const char *ns = name.starts_with("m:") ? NS_Messages::NS_URL :
+	                 name.starts_with("t:") ? NS_Types::NS_URL : parentNs;
+	if (ns != parentNs) {
+		xml->SetName(name.c_str() + 2);
+		xml->SetAttribute("xmlns", ns);
+	} else if (name.starts_with("m:") || name.starts_with("t:")) {
+		xml->SetName(name.c_str() + 2);
+	}
+	for (auto child = xml->FirstChildElement(); child != nullptr;
+	     child = child->NextSiblingElement())
+		searchUnprefix(child, ns);
+}
+
+static void searchNaming(EWSContext &ctx, XMLElement *response)
+{
+	auto &envelope = ctx.response();
+	auto root = envelope.doc.RootElement();
+	root->SetName("s:Envelope");
+	root->DeleteAttribute("xmlns:SOAP");
+	root->SetAttribute("xmlns:s", SOAP::NS_SOAP);
+	envelope.header->SetName("s:Header");
+	envelope.body->SetName("s:Body");
+	response->DeleteAttribute("xmlns:m");
+	response->DeleteAttribute("xmlns:t");
+	searchUnprefix(response, nullptr);
+}
+
+}
+
+void process(mStartSearchSessionRequest &&request, XMLElement *response,
+    EWSContext &ctx)
+{
+	response->SetName("m:StartSearchSessionResponse");
+
+	mResponseMessageType data;
+	try {
+		data = execute(std::move(request), ctx);
+	} catch (const EWSError &err) {
+		data = searchError(err);
+	}
+	data.serialize(response);
+	searchNaming(ctx, response);
+}
+
+void process(mEndSearchSessionRequest &&, XMLElement *response, EWSContext &ctx)
+{
+	response->SetName("m:EndSearchSessionResponse");
+
+	mResponseMessageType data;
+	data.success();
+	data.serialize(response);
+	searchNaming(ctx, response);
+}
+
+void process(mGetSearchSuggestionsRequest &&request, XMLElement *response,
+    EWSContext &ctx)
+{
+	response->SetName("m:GetSearchSuggestionsResponse");
+
+	mGetSearchSuggestionsResponse data;
+	try {
+		data = execute(std::move(request), ctx);
+	} catch (const EWSError &err) {
+		static_cast<mResponseMessageType &>(data) = searchError(err);
+	}
+	data.serialize(response);
+	searchNaming(ctx, response);
+}
+
+static SRestriction *executesearch_res(void *arg, const sGetNameId &getId,
+    const sGetEssdn &getEssdn)
+{
+	auto &request = *static_cast<const mExecuteSearchRequest *>(arg);
+	return request.SearchRestrictions->build(getId, getEssdn);
+}
+
+void process(mExecuteSearchRequest &&request, XMLElement *response, EWSContext &ctx)
+{
+	response->SetName("m:ExecuteSearchResponse");
+
+	mExecuteSearchResponse data;
+	try {
+		data = execute(request, ctx, request.SearchRestrictions ?
+		       executesearch_res : nullptr, &request);
+	} catch (const EWSError &err) {
+		static_cast<mResponseMessageType &>(data) = searchError(err);
+	}
+	data.serialize(response);
+	searchNaming(ctx, response);
+}
+
 void process(mGetPersonaRequest &&request, XMLElement *response, const EWSContext &ctx)
 {
 	response->SetName("m:GetPersonaResponseMessage");
@@ -671,7 +786,7 @@ static RESTRICTION *finditem_res(void *arg, const sGetNameId &getId,
 	try {
 		return tRestriction::all(res, AQS::build(*a.request.QueryString, env));
 	} catch (const AQS::parse_error &e) {
-		throw EWSError::InvalidRestriction(E3645(e.what()));
+		throw EWSError::InvalidRestriction(E3651(e.what()));
 	}
 }
 
@@ -2264,7 +2379,7 @@ static void upd_check_resolved(const EWSContext &ctx, const std::string &dir,
 		    !(*flags & recipSendable))) || ctx.addressable(row))
 			continue;
 		auto name = row.get<const char>(PR_DISPLAY_NAME);
-		throw EWSError::InvalidRecipients(E3618(name != nullptr ? name : ""));
+		throw EWSError::InvalidRecipients(E3618(znul(name)));
 	}
 }
 
