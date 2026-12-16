@@ -73,6 +73,19 @@ BOOL exmdb_server::get_named_propids(const char *dir, BOOL b_create,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
+	/* Existing names need no write lock */
+	if (!common_util_get_named_propids(pdb->psqlite, false,
+	    propnames, ppropids))
+		return false;
+	if (!b_create)
+		return TRUE;
+	bool missing = false;
+	for (size_t i = 0; i < propnames.size() && !missing; ++i)
+		missing = ppropids->at(i) == 0 &&
+		          (propnames[i].kind == MNID_ID ||
+		          propnames[i].kind == MNID_STRING);
+	if (!missing)
+		return TRUE;
 	auto transact = gx_sql_begin(pdb->psqlite, txn_mode::write);
 	if (!transact)
 		return false;
