@@ -127,8 +127,8 @@ Default: \fI100\fP (max: \fI10000\fP)
 \fBexmdb_fts_index\fP
 Maintain a trigram full-text index per store in
 \fImaildir\fP/exmdb/fts.sqlite3. It serves to find the messages that can
-match a content restriction, for content tables and search folders. Results
-do not depend on the index.
+match a content restriction or a string equality, for content tables and
+search folders. Results do not depend on the index.
 The store and its folders report PR_CI_SEARCH_ENABLED while the index is in
 use.
 The file can be deleted at any time and is built anew, and so is a damaged

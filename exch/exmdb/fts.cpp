@@ -346,22 +346,41 @@ static unsigned int fts_colmask(proptag_t tag, ctx_type ctx)
 }
 
 /**
- * Fill @colmask and @needle for a content restriction.
+ * Fill @colmask and @needle for the string @pv that is looked for in @tag.
  *
  * Returns false if the index cannot be used for it.
  */
-static bool fts_leaf(const SContentRestriction &rc, cpid_t cpid, ctx_type ctx,
-    unsigned int &colmask, std::string_view &needle)
+static bool fts_needle(proptag_t tag, const TAGGED_PROPVAL &pv, cpid_t cpid,
+    ctx_type ctx, unsigned int &colmask, std::string_view &needle)
 {
-	if (!rc.comparable() || !is_string_type(PROP_TYPE(rc.proptag)))
+	if (!is_string_type(PROP_TYPE(tag)))
 		return false;
-	auto ntype = PROP_TYPE(rc.propval.proptag);
+	auto ntype = PROP_TYPE(pv.proptag);
 	if (ntype != PT_UNICODE && ntype != PT_STRING8)
 		return false;
 	/* Values are indexed as UTF-8 */
-	auto ltype = PROP_TYPE(rc.proptag);
+	auto ltype = PROP_TYPE(tag);
 	if ((ltype == PT_STRING8 || ltype == PT_MV_STRING8 || ntype == PT_STRING8) &&
 	    cpid != CP_UTF8)
+		return false;
+	if (pv.pvalue == nullptr)
+		return false;
+	colmask = fts_colmask(tag, ctx);
+	if (colmask == 0)
+		return false;
+	auto raw = static_cast<const char *>(pv.pvalue);
+	/* The matcher compares ill-formed bytes as they are. */
+	if (!utf8_valid(raw))
+		return false;
+	needle = raw;
+	return !fts_make_query(needle, colmask).empty();
+}
+
+/* Fill @colmask and @needle for a content restriction. */
+static bool fts_leaf(const SContentRestriction &rc, cpid_t cpid, ctx_type ctx,
+    unsigned int &colmask, std::string_view &needle)
+{
+	if (!rc.comparable())
 		return false;
 	switch (rc.fuzzy_level & 0xFFFF & ~(FL_PREFIX_ON_ANY_WORD | FL_PHRASE_MATCH)) {
 	case FL_FULLSTRING:
@@ -371,17 +390,18 @@ static bool fts_leaf(const SContentRestriction &rc, cpid_t cpid, ctx_type ctx,
 	default:
 		return false;
 	}
-	if (rc.propval.pvalue == nullptr)
-		return false;
-	colmask = fts_colmask(rc.proptag, ctx);
-	if (colmask == 0)
-		return false;
-	auto raw = static_cast<const char *>(rc.propval.pvalue);
-	/* The matcher compares ill-formed bytes as they are. */
-	if (!utf8_valid(raw))
-		return false;
-	needle = raw;
-	return !fts_make_query(needle, colmask).empty();
+	return fts_needle(rc.proptag, rc.propval, cpid, ctx, colmask, needle);
+}
+
+/*
+ * Fill @colmask and @needle for a property restriction. Strings compare
+ * equal regardless of ASCII case, which the folded index covers.
+ */
+static bool fts_prop_leaf(const SPropertyRestriction &rp, cpid_t cpid,
+    ctx_type ctx, unsigned int &colmask, std::string_view &needle)
+{
+	return rp.relop == RELOP_EQ && rp.comparable() &&
+	       fts_needle(rp.proptag, rp.propval, cpid, ctx, colmask, needle);
 }
 
 /**
@@ -444,6 +464,8 @@ static bool fts_narrowable(const SRestriction &res, cpid_t cpid, ctx_type ctx)
 		return true;
 	case RES_CONTENT:
 		return fts_leaf(*res.cont, cpid, ctx, colmask, needle);
+	case RES_PROPERTY:
+		return fts_prop_leaf(*res.prop, cpid, ctx, colmask, needle);
 	case RES_SUBRESTRICTION:
 		if (ctx != ctx_type::message)
 			return false;
@@ -538,6 +560,10 @@ fts_query_ctx::eval(const SRestriction &res, ctx_type ctx)
 	}
 	case RES_CONTENT:
 		if (!fts_leaf(*res.cont, cpid, ctx, colmask, needle))
+			return std::nullopt;
+		return match(needle, colmask);
+	case RES_PROPERTY:
+		if (!fts_prop_leaf(*res.prop, cpid, ctx, colmask, needle))
 			return std::nullopt;
 		return match(needle, colmask);
 	case RES_SUBRESTRICTION:
