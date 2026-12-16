@@ -145,3 +145,4 @@ EXMIDL(read_delegates, (const char *dir, uint32_t mode, IDLOUT std::vector<std::
 EXMIDL(write_delegates, (const char *dir, uint32_t mode, const std::vector<std::string> &userlist))
 EXMIDL(create_store, (const char *dir, IDLOUT ec_error_t *e_result))
 EXMIDL(delete_store, (const char *dir, IDLOUT ec_error_t *e_result))
+EXMIDL(search_messages, (const char *dir, cpid_t cpid, std::span<const eid_t> folder_ids, const SRestriction *prestriction, uint64_t before_time, eid_t before_mid, uint32_t count, IDLOUT std::vector<eid_t> *mids, std::vector<uint64_t> *times, BOOL *more))

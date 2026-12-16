@@ -915,6 +915,25 @@ struct exreq_write_delegates final : public exreq {
 	std::vector<std::string> userlist;
 };
 
+struct exreq_search_messages_v final : public exreq {
+	std::span<const eid_t> folder_ids;
+	const SRestriction *prestriction = nullptr;
+	uint64_t before_time = 0;
+	eid_t before_mid{};
+	uint32_t count = 0;
+	cpid_t cpid{};
+};
+
+struct exreq_search_messages final : public exreq {
+	using view_t = exreq_search_messages_v;
+	std::vector<eid_t> folder_ids;
+	SRestriction *prestriction = nullptr;
+	uint64_t before_time = 0;
+	eid_t before_mid{};
+	uint32_t count = 0;
+	cpid_t cpid{};
+};
+
 /**
  * FOLDERS:     process folders
  * MESSAGES:    process messages
@@ -1361,6 +1380,12 @@ struct exresp_purge_softdelete final : public exresp {
 
 struct exresp_read_delegates final : public exresp {
 	std::vector<std::string> userlist;
+};
+
+struct exresp_search_messages final : public exresp {
+	std::vector<eid_t> mids;
+	std::vector<uint64_t> times;
+	BOOL more = false;
 };
 
 using exreq_ping_store = exreq;

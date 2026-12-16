@@ -2164,6 +2164,52 @@ static pack_result exmdb_pull(EXT_PULL &x, exreq_write_delegates &d)
 	return x.g_str_a(&d.userlist);
 }
 
+static pack_result exmdb_pull(EXT_PULL &x, exreq_search_messages &d)
+{
+	uint8_t has_res = 0;
+	TRY(x.g_nlscp(&d.cpid));
+	TRY(x.g_eid_a(&d.folder_ids));
+	TRY(x.g_uint8(&has_res));
+	if (has_res != 0) {
+		d.prestriction = cu_alloc<SRestriction>();
+		if (d.prestriction == nullptr)
+			return pack_result::alloc;
+		TRY(x.g_restriction(d.prestriction));
+	}
+	TRY(x.g_uint64(&d.before_time));
+	TRY(x.g_uint64(&d.before_mid.m_value));
+	return x.g_uint32(&d.count);
+}
+
+static pack_result exmdb_push(EXT_PUSH &x, const exreq_search_messages::view_t &d)
+{
+	TRY(x.p_uint32(d.cpid));
+	TRY(x.p_eid_a(d.folder_ids));
+	if (d.prestriction == nullptr) {
+		TRY(x.p_uint8(0));
+	} else {
+		TRY(x.p_uint8(1));
+		TRY(x.p_restriction(*d.prestriction));
+	}
+	TRY(x.p_uint64(d.before_time));
+	TRY(x.p_uint64(d.before_mid));
+	return x.p_uint32(d.count);
+}
+
+static pack_result exmdb_push(EXT_PUSH &x, const exresp_search_messages &d)
+{
+	TRY(x.p_eid_a(d.mids));
+	TRY(x.p_uint64_a(d.times));
+	return x.p_bool(d.more);
+}
+
+static pack_result exmdb_pull(EXT_PULL &x, exresp_search_messages &d)
+{
+	TRY(x.g_eid_a(&d.mids));
+	TRY(x.g_uint64_a(&d.times));
+	return x.g_bool(&d.more);
+}
+
 /**
  * This uses *& because we do not know which request type we are going to get
  * (cf. exmdb_ext_pull_response).
