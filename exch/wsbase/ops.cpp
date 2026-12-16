@@ -852,6 +852,22 @@ static const char *default_folder(const sCreateItem &item,
 	return Enum::outbox;
 }
 
+/*
+ * Exchange marks the item that a sent reply or forward refers to. The mail
+ * is out by then, so a failure to mark it does not fail the request.
+ */
+static void mark_responded(const context &ctx, const sCreateItem &item) try
+{
+	if (auto r = std::get_if<tReplyToItem>(&item))
+		ctx.markResponded(r->ReferenceItemId, EXCHIVERB_REPLYTOSENDER);
+	else if (auto ra = std::get_if<tReplyAllToItem>(&item))
+		ctx.markResponded(ra->ReferenceItemId, EXCHIVERB_REPLYTOALL);
+	else if (auto fw = std::get_if<tForwardItem>(&item))
+		ctx.markResponded(fw->ReferenceItemId, EXCHIVERB_FORWARD);
+} catch (const std::exception &e) {
+	mlog(LV_WARN, "%s: %s", __func__, e.what());
+}
+
 /**
  * @brief      Process CreateItem
  *
@@ -1070,8 +1086,10 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 			if (content->proplist.set(PR_CLIENT_SUBMIT_TIME, now) == ecServerOOM)
 				throw mb_error::NotEnoughMemory(E3358);
 		/* Send first so that a failed send leaves no copy behind */
-		if (isMessageLike && !isResponse && send_message)
+		if (isMessageLike && !isResponse && send_message) {
 			ctx.send(dir, 0, *content);
+			mark_responded(ctx, item);
+		}
 		if (persist) {
 			/* Exchange returns the IDs of attachments it was given */
 			bool atts = std::visit([](const auto &i) {

@@ -8265,6 +8265,39 @@ void context::smartResponse(const tItemId &refId, smart_type type,
 }
 
 /**
+ * @brief      Mark the item that a sent reply or forward refers to
+ *
+ * Exchange records a sent ReplyToItem, ReplyAllToItem or ForwardItem on
+ * the referenced item, the way Outlook records its own replies: in
+ * PR_LAST_VERB_EXECUTED, PR_LAST_VERB_EXECUTION_TIME and PR_ICON_INDEX.
+ * Without the right to edit the item, it stays unmarked.
+ *
+ * @param      refId   Item replied to or forwarded
+ * @param      verb    EXCHIVERB_REPLYTOSENDER, _REPLYTOALL or _FORWARD
+ */
+void context::markResponded(const tItemId &refId, uint32_t verb) const
+{
+	assertIdType(refId.type, tItemId::ID_ITEM);
+	sMessageEntryId mid(refId.Id.data(), refId.Id.size());
+	sFolderSpec folder = resolveFolder(mid);
+	std::string dir = getDir(folder);
+	validate(dir, mid);
+	if (!(permissions(dir, folder.folderId) & (frightsOwner | frightsEditAny)))
+		return;
+	uint32_t icon = verb == EXCHIVERB_FORWARD ? MAIL_ICON_FORWARDED :
+	                MAIL_ICON_REPLIED;
+	mapitime_t now = rop_util_current_nttime();
+	const TAGGED_PROPVAL propval_buff[] = {
+		{PR_LAST_VERB_EXECUTED, &verb},
+		{PR_LAST_VERB_EXECUTION_TIME, &now},
+		{PR_ICON_INDEX, &icon},
+	};
+	const TPROPVAL_ARRAY props = {std::size(propval_buff), deconst(propval_buff)};
+	if (!setItemProps(dir, effectiveUser(folder), mid.messageId(), props))
+		throw mb_error::ItemSave(E3652);
+}
+
+/**
  * @brief      Mark folder as updated
  *
  * @param      dir       Home directory of user or domain
