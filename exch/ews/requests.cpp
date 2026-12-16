@@ -1695,6 +1695,10 @@ void process(mCreateItemRequest &&request, XMLElement *response, const EWSContex
 		    !content->proplist.has(PR_CLIENT_SUBMIT_TIME))
 			if (content->proplist.set(PR_CLIENT_SUBMIT_TIME, now) == ecServerOOM)
 				throw EWSError::NotEnoughMemory(E3358);
+		static constexpr uint32_t normal = IMPORTANCE_NORMAL;
+		if (!content->proplist.has(PR_IMPORTANCE) &&
+		    content->proplist.set(PR_IMPORTANCE, &normal) == ecServerOOM)
+			throw EWSError::NotEnoughMemory(E3358);
 		/* Send first so that a failed send leaves no copy behind */
 		if (isMessageLike && !isResponse && send_message)
 			ctx.send(dir, 0, *content);

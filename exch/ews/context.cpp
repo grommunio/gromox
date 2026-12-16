@@ -7510,6 +7510,9 @@ void EWSContext::toContent(const std::string &dir, tCalendarItem &item,
 	shape.write(NtCommonEnd, TAGGED_PROPVAL{PT_SYSTIME, end});
 	shape.write(NtAppointmentEndWhole, TAGGED_PROPVAL{PT_SYSTIME, end});
 	shape.write(TAGGED_PROPVAL{PR_END_DATE, end});
+	if (!shape.writes(NtAppointmentDuration))
+		shape.write(NtAppointmentDuration, TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(
+			*end > *start ? (*end - *start) / 600000000 : 0)});
 
 	shape.write(NtReminderSet, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint32_t>(
 		item.ReminderIsSet && item.ReminderIsSet.value() ? 1 : 0)});
@@ -7596,6 +7599,13 @@ void EWSContext::toContent(const std::string &dir, tCalendarItem &item,
 		shape.write(NtMeetingType, TAGGED_PROPVAL{PT_LONG, meetType});
 		shape.write(NtAppointmentStateFlags, TAGGED_PROPVAL{PT_LONG, apptState});
 		shape.write(NtResponseStatus, TAGGED_PROPVAL{PT_LONG, respStatus});
+	} else {
+		if (!shape.writes(NtAppointmentStateFlags))
+			shape.write(NtAppointmentStateFlags,
+				TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(0)});
+		if (!shape.writes(NtResponseStatus))
+			shape.write(NtResponseStatus,
+				TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(respOrganized)});
 	}
 }
 
