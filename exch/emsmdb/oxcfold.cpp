@@ -353,7 +353,7 @@ ec_error_t rop_setsearchcriteria(RESTRICTION *pres,
 	
 	if (!(search_flags & (RESTART_SEARCH | STOP_SEARCH)))
 		/* make the default search_flags */
-		search_flags |= STOP_SEARCH;
+		search_flags |= RESTART_SEARCH;
 	if (!(search_flags & (RECURSIVE_SEARCH | SHALLOW_SEARCH)))
 		/* make the default search_flags */
 		search_flags |= SHALLOW_SEARCH;
