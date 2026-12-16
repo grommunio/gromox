@@ -1163,6 +1163,18 @@ static bool oxcical_set_stateflags(const char *method,
 		return false;
 	++last_propid;
 
+	/* A published appointment without attendees is the owner's */
+	if (val == 0 &&
+	    (method == nullptr || strcasecmp(method, "PUBLISH") == 0)) {
+		uint32_t rs = respOrganized;
+		pn = {MNID_ID, PSETID_Appointment, PidLidResponseStatus};
+		if (namemap_add(hash, last_propid, std::move(pn)) != ecSuccess)
+			return false;
+		if (msg.proplist.set(PROP_TAG(PT_LONG, last_propid), &rs) != ecSuccess)
+			return false;
+		++last_propid;
+	}
+
 	/* An incoming request should start as respNotResponded. */
 	if (method != nullptr &&
 	    (strcasecmp(method, "REQUEST") == 0 ||
@@ -2662,8 +2674,13 @@ static ec_error_t oxcical_import_internal(const char *method,
 	}
 	if (busy_status == olBusyUnspecified)
 		busy_status = lookup_busy_by_transp(pmain_event->get_line("TRANSP"));
-	if (busy_status == olBusyUnspecified)
+	if (busy_status == olBusyUnspecified) {
 		busy_status = lookup_busy_by_status(pmain_event->get_line("STATUS"));
+		/* Exchange makes it tentative, a cancelled event stays free */
+		if (busy_status != olFree && pexception == nullptr &&
+		    (method == nullptr || strcasecmp(method, "PUBLISH") == 0))
+			busy_status = olTentative;
+	}
 	/*
 	 * N.B.: This edits the MAPI message destined for the Inbox folder; it is not
 	 * editing the Calendar folder MAPI message (this does not exist yet).
