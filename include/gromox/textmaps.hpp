@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <gromox/common_types.hpp>
 #include <gromox/defs.h>
 namespace gromox {
@@ -17,4 +19,6 @@ extern GX_EXPORT const char *folder_namedb_get(const char *resolved_locale, unsi
 extern GX_EXPORT const char *mapitags_namelookup(uint32_t);
 extern GX_EXPORT const char *meeting_subject_prefix(const char *locale, const char *key);
 extern GX_EXPORT std::string forward_header_label(const char *locale, const char *key);
+extern GX_EXPORT const std::unordered_map<std::string, std::string> *search_keywords(const char *locale);
+extern GX_EXPORT const char *search_keyword(const char *locale, std::string_view word);
 }
