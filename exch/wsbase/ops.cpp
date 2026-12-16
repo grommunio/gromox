@@ -3350,8 +3350,8 @@ sFolder update_folder(const context &ctx, const sFolderSpec &folder,
 
 namespace {
 
-/* Largest page that EXC returns */
-static constexpr int64_t searchPageSize = 25;
+/* Largest first and largest later page that EXC returns */
+static constexpr int64_t searchPageSize = 25, searchPageMax = 200;
 /* SortKey counts .NET ticks, whose epoch is 1600 years before FILETIME */
 static constexpr int64_t searchTickOffset = 504911232000000000LL;
 
@@ -4036,7 +4036,8 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 		throw mb_error::InvalidArgument(E3643);
 	if (request.MaxPreviewLength && *request.MaxPreviewLength < 0)
 		throw mb_error::InvalidArgument(E3650);
-	rowCount = std::min(rowCount, searchPageSize);
+	rowCount = std::min(rowCount, offset == 0 ? searchPageSize :
+	           searchPageMax);
 	auto query = Search::parse(request.Query.value_or(std::string()));
 	if (query.tooComplex)
 		throw mb_error::InternalServerError(E3644);
