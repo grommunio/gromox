@@ -1015,54 +1015,87 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 	});
 	sql_transact = xtransaction();
 	bool b_linked = false;
-	for (auto msgid : pmessage_ids) {
-		if (g_dbeng_stop)
+	static constexpr size_t batch_size = 64;
+	std::vector<uint64_t> matched, linked;
+	bool stop = false;
+	for (size_t pos = 0; pos < pmessage_ids.size() && !stop; ) {
+		if (g_dbeng_stop || cancel)
 			break;
+		matched.clear();
+		{
+			auto rd = gx_sql_begin(db.psqlite, txn_mode::read);
+			if (!rd)
+				return false;
+			auto end = std::min(pos + batch_size,
+			           pmessage_ids.size());
+			for (; pos < end; ++pos)
+				if (cu_eval_msg_restriction(db, cpid,
+				    pmessage_ids[pos], prestriction))
+					matched.push_back(pmessage_ids[pos]);
+		}
+		if (matched.empty())
+			continue;
 		auto sql_transact1 = gx_sql_begin(db.psqlite, txn_mode::write);
 		if (!sql_transact1)
 			return false;
 		/* Only now, see db_engine_cancel_populating */
 		if (cancel)
 			break;
-		if (!cu_eval_msg_restriction(db,
-		    cpid, msgid, prestriction))
-			continue;
-		snprintf(sql_string, std::size(sql_string), "INSERT OR IGNORE INTO search_result "
-		         "(folder_id, message_id) VALUES (%llu, %llu)",
-		         LLU{search_fid}, LLU{msgid});
-		auto ret = db.exec(sql_string, SQLEXEC_SILENT_CONSTRAINT);
-		if (ret == SQLITE_CONSTRAINT)
-			/*
-			 * Search folder is closed (deleted) already, INSERT
-			 * does not succeed (FK violation), and neither will
-			 * subsequent queries.
-			 */
-			break;
-		else if (ret != SQLITE_OK)
-			continue;
-		if (sqlite3_changes(db.psqlite) == 0)
-			/*
-			 * Message was already linked by a concurrent dynamic
-			 * evaluation or an overlapping populate run. A second
-			 * add_row would trip UNIQUE t$id.inst_id, so skip.
-			 */
+		linked.clear();
+		for (auto msgid : matched) {
+			/* It may have changed since the first pass */
+			if (!cu_eval_msg_restriction(db, cpid, msgid,
+			    prestriction))
+				continue;
+			snprintf(sql_string, std::size(sql_string),
+			         "INSERT OR IGNORE INTO search_result "
+			         "(folder_id, message_id) VALUES (%llu, %llu)",
+			         LLU{search_fid}, LLU{msgid});
+			auto ret = db.exec(sql_string,
+			           SQLEXEC_SILENT_CONSTRAINT);
+			if (ret == SQLITE_CONSTRAINT) {
+				/*
+				 * Search folder is closed (deleted) already,
+				 * INSERT does not succeed (FK violation), and
+				 * neither will subsequent queries.
+				 */
+				stop = true;
+				break;
+			} else if (ret != SQLITE_OK) {
+				continue;
+			}
+			if (sqlite3_changes(db.psqlite) == 0)
+				/*
+				 * Message was already linked by a concurrent
+				 * dynamic evaluation or an overlapping populate
+				 * run. A second add_row would trip UNIQUE
+				 * t$id.inst_id, so skip.
+				 */
+				continue;
+			linked.push_back(msgid);
+		}
+		if (linked.empty())
 			continue;
 		if (sql_transact1.commit() != SQLITE_OK)
 			return false;
-		/*
-		 * Update other search folders (seems like it is allowed to
-		 * have a search folder have a scope containing another search
-		 * folder; exmdb_provider only does a descendant check).
-		 */
-		db_conn::NOTIFQ notifq;
-		auto dbase = db.lock_base_wr();
-		db.proc_dynamic_event(cpid, dynamic_event::new_msg,
-			search_fid, msgid, 0, *dbase, notifq);
-		/*
-		 * Regular notifications
-		 */
-		db.notify_link_creation(search_fid, msgid, *dbase, notifq, false);
-		dg_notify(std::move(notifq));
+		/* Lock per message to let table readers in */
+		for (auto msgid : linked) {
+			db_conn::NOTIFQ notifq;
+			auto dbase = db.lock_base_wr();
+			/*
+			 * Update other search folders (seems like it is
+			 * allowed to have a search folder have a scope
+			 * containing another search folder; exmdb_provider
+			 * only does a descendant check).
+			 */
+			db.proc_dynamic_event(cpid, dynamic_event::new_msg,
+				search_fid, msgid, 0, *dbase, notifq);
+			/* Regular notifications */
+			db.notify_link_creation(search_fid, msgid, *dbase,
+				notifq, false);
+			dbase.reset();
+			dg_notify(std::move(notifq));
+		}
 		b_linked = true;
 	}
 	if (b_linked) {
