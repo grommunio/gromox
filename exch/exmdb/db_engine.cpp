@@ -67,7 +67,7 @@ struct POPULATING_NODE {
 	std::string dir;
 	uint64_t folder_id = 0;
 	cpid_t cpid = CP_ACP;
-	BOOL b_recursive = false;
+	uint32_t search_flags = 0;
 	RESTRICTION *prestriction = nullptr;
 	std::vector<uint64_t> scope_list;
 	gromox::atomic_bool cancel{false};
@@ -1207,17 +1207,19 @@ static void *sf_popul_thread(void *param)
 		auto cl_2 = HX::make_scope_exit(exmdb_server::free_env);
 		for (auto le_folder : psearch->scope_list) {
 			pfolder_ids.emplace_back(le_folder);
-			if (!psearch->b_recursive)
+			if (!(psearch->search_flags & RECURSIVE_SEARCH))
 				continue;
 			if (!db_engine_load_folder_descendant(psearch->dir.c_str(),
-			    psearch->b_recursive, le_folder, pfolder_ids))
+			    true, le_folder, pfolder_ids))
 				goto NEXT_SEARCH;
 		}
 		auto pdb = db_engine_get_db(psearch->dir.c_str());
 		if (!pdb)
 			continue;
-		auto fts_cand = fts_narrow(*pdb, psearch->dir.c_str(),
-		                psearch->cpid, psearch->prestriction);
+		std::optional<fts_candidates> fts_cand;
+		if (!(psearch->search_flags & NON_CONTENT_INDEXED_SEARCH))
+			fts_cand = fts_narrow(*pdb, psearch->dir.c_str(),
+			           psearch->cpid, psearch->prestriction);
 		for (auto fld : pfolder_ids) {
 			if (g_dbeng_stop || psearch->cancel)
 				break;
@@ -1377,7 +1379,7 @@ void db_engine_stop()
 }
 
 bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t cpid,
-    uint64_t folder_id, bool b_recursive, const RESTRICTION *prestriction,
+    uint64_t folder_id, uint32_t search_flags, const RESTRICTION *prestriction,
     std::vector<uint64_t> &&scope_list) try
 {
 	std::list<POPULATING_NODE> holder;
@@ -1390,7 +1392,7 @@ bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t cpid,
 	psearch->scope_list = std::move(scope_list);
 	psearch->cpid = cpid;
 	psearch->folder_id = folder_id;
-	psearch->b_recursive = b_recursive;
+	psearch->search_flags = search_flags;
 
 	size_t dropped;
 	{
