@@ -1858,6 +1858,9 @@ static bool query_hierarchy(db_conn &db, cpid_t cpid, uint32_t table_id,
 	auto sql_transact = gx_sql_begin(db.psqlite, txn_mode::read);
 	if (!sql_transact)
 		return false;
+	if (!db.begin_optim())
+		return FALSE;
+	auto cl_0 = HX::make_scope_exit([&]() { db.end_optim(); });
 	while (pstmt.step() == SQLITE_ROW) {
 		auto folder_id = pstmt.col_uint64(0);
 		auto mrow = pset->pparray[pset->count] = cu_alloc<TPROPVAL_ARRAY>();
