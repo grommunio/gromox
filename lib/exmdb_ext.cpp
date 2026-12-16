@@ -3528,7 +3528,7 @@ static pack_result exmdb_ext_push_db_notify2(EXT_PUSH &ext_push,
 	case db_notify_type::srchtbl_row_added:
 	case db_notify_type::srchtbl_row_modified:
 	case db_notify_type::srchtbl_row_deleted:
-		ret = pack_result::bad_callid;
+		ret = pack_result::ok;
 		break;
 	default:
 		TRY(ext_push.p_uint64(n.parent_id));
