@@ -3459,6 +3459,10 @@ static SRestriction *resBool(proptag_t tag, bool value)
 	return res;
 }
 
+/* The times that DateTimeReceived falls back to, see tItem::update */
+static constexpr proptag_t receivedTags[] = {PR_MESSAGE_DELIVERY_TIME,
+	PR_CLIENT_SUBMIT_TIME, PR_CREATION_TIME, PR_LAST_MODIFICATION_TIME};
+
 static SRestriction *resSender(const char *text)
 {
 	return resContentAny({PR_SENT_REPRESENTING_NAME, PR_SENDER_NAME,
@@ -3868,8 +3872,9 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 		if (found == 0)
 			continue;
 
-		static constexpr std::array<proptag_t, 3> tags = {PidTagMid,
-			PR_MESSAGE_DELIVERY_TIME, PR_LAST_MODIFICATION_TIME};
+		static constexpr std::array<proptag_t, 5> tags = {PidTagMid,
+			PR_MESSAGE_DELIVERY_TIME, PR_CLIENT_SUBMIT_TIME,
+			PR_CREATION_TIME, PR_LAST_MODIFICATION_TIME};
 		TARRAY_SET table{};
 		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
 		    CP_UTF8, tableId, tags, 0, found, &table))
@@ -3878,10 +3883,13 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 			auto mid = row.get<const uint64_t>(PidTagMid);
 			if (mid == nullptr)
 				continue;
-			/* Drafts have no delivery time */
-			auto time = row.get<const uint64_t>(PR_MESSAGE_DELIVERY_TIME);
-			if (time == nullptr)
-				time = row.get<const uint64_t>(PR_LAST_MODIFICATION_TIME);
+			/* Sort by the time that DateTimeReceived reports */
+			const mapitime_t *time = nullptr;
+			for (auto tag : receivedTags) {
+				time = row.get<const mapitime_t>(tag);
+				if (time != nullptr)
+					break;
+			}
 			hits.emplace_back(SearchHit{time != nullptr ? *time : 0, *mid, i});
 		}
 	}
