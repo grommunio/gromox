@@ -3623,6 +3623,15 @@ static SRestriction *resRecipients(const char *text)
 	       PR_SMTP_ADDRESS, PR_EMAIL_ADDRESS}, text));
 }
 
+static bool searchCheap(const Search::Node &n)
+{
+	/* Times and flags cost less to check than texts */
+	using Field = Search::Field;
+	return n.kind == Search::Node::Kind::term &&
+	       (n.field == Field::received || n.field == Field::sent ||
+	       n.field == Field::isread || n.field == Field::hasattachment);
+}
+
 /**
  * @categories: Tag of the Keywords property in the searched store, or 0
  *
@@ -3638,8 +3647,12 @@ static SRestriction *searchRestriction(const Search::Node &node, proptag_t categ
 	switch (node.kind) {
 	case Kind::all:
 	case Kind::any:
-		for (const auto &child : node.children)
-			nodes.emplace_back(searchRestriction(child, categories));
+		for (const auto &c : node.children)
+			if (searchCheap(c))
+				nodes.emplace_back(searchRestriction(c, categories));
+		for (const auto &c : node.children)
+			if (!searchCheap(c))
+				nodes.emplace_back(searchRestriction(c, categories));
 		return resGroup(node.kind == Kind::all ? RES_AND : RES_OR, nodes);
 	case Kind::negate:
 		return resNot(searchRestriction(node.children.front(),
