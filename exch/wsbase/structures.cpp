@@ -4707,6 +4707,9 @@ void tItem::update(const sShape& shape)
 	/* Only for a client that asked for it, not e.g. for IdOnly */
 	bool wantRcvd = shape.requested(PR_MESSAGE_DELIVERY_TIME);
 	if (!DateTimeReceived && wantRcvd)
+		fromProp(shape.get(PR_CLIENT_SUBMIT_TIME, sShape::FL_ANY),
+		         DateTimeReceived);
+	if (!DateTimeReceived && wantRcvd)
 		fromProp(shape.get(PR_CREATION_TIME, sShape::FL_ANY), DateTimeReceived);
 	if (!DateTimeReceived && wantRcvd)
 		fromProp(shape.get(PR_LAST_MODIFICATION_TIME, sShape::FL_ANY), DateTimeReceived);
@@ -4961,6 +4964,10 @@ void tItemResponseShape::tags(sShape& shape) const
 		shape.add(PR_LOCAL_COMMIT_TIME);
 	if (shape.requested(PR_CLIENT_SUBMIT_TIME))
 		shape.add(PR_CREATION_TIME);
+	/* Fallbacks for a missing PR_MESSAGE_DELIVERY_TIME, see tItem::update */
+	if (shape.requested(PR_MESSAGE_DELIVERY_TIME))
+		shape.add(PR_CLIENT_SUBMIT_TIME).add(PR_CREATION_TIME)
+		     .add(PR_LAST_MODIFICATION_TIME);
 	/*
 	 * The UTC fallback zone of all-day items needs these. Added last so
 	 * that a field request made above keeps its flags.
