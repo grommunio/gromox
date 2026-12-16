@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <ctime>
 #include <libHX/endian.h>
+#include <libHX/string.h>
 #include <gromox/ext_buffer.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/util.hpp>
@@ -2738,7 +2739,7 @@ mExecuteSearchRequest::mExecuteSearchRequest(const XMLElement *xml) :
 	XMLINIT(ResultRowCount), XMLINIT(ResultRowOffset),
 	XMLINIT(MaxPreviewLength), XMLINIT(IdFormat), XMLINIT(ItemTypes),
 	XMLINIT(SearchRestrictions), XMLINIT(IncludeDeleted),
-	XMLINIT(SortOrder)
+	XMLINIT(SortOrder), XMLINIT(ReturnAdditionalIds)
 {}
 
 /**
@@ -2771,6 +2772,46 @@ static const char *searchTypeName(const sItem &item)
 	}, item);
 }
 
+static std::string hexId(const std::string &bin)
+{
+	auto hex = bin2hex(bin);
+	HX_strupper(hex.data());
+	return hex;
+}
+
+/* Rewrite the ids of a search result item after it was serialized */
+static void searchResultIds(XMLElement *e, const tItem &item, bool hexIds,
+    bool additionalIds)
+{
+	auto iid = e->FirstChildElement("t:ItemId");
+	auto pid = e->FirstChildElement("t:ParentFolderId");
+	auto cid = e->FirstChildElement("t:ConversationId");
+	if (hexIds) {
+		if (iid != nullptr && item.ItemId) {
+			iid->SetAttribute("Id", hexId(item.ItemId->Id).c_str());
+			iid->DeleteAttribute("ChangeKey");
+		}
+		if (pid != nullptr && item.ParentFolderId) {
+			pid->SetAttribute("Id", hexId(item.ParentFolderId->Id).c_str());
+			pid->DeleteAttribute("ChangeKey");
+		}
+		if (cid != nullptr && item.ConversationId)
+			cid->SetAttribute("Id", hexId(item.ConversationId->Id).c_str());
+		return;
+	}
+	if (!additionalIds)
+		return;
+	if (iid != nullptr && item.ItemId) {
+		iid->SetAttribute("xsi:type", "SearchResultItemIdType");
+		toXMLNode(iid, "t:EntryId", sBase64Binary(std::string(item.ItemId->Id)));
+	}
+	if (cid != nullptr && item.ConversationId) {
+		cid->SetAttribute("xsi:type", "SearchResultConversationIdType");
+		toXMLNode(cid, "t:OutlookConversationId",
+			sBase64Binary("\x04" + item.ConversationId->Id));
+	}
+}
+
 void tSearchResults::serialize(XMLElement *xml) const
 {
 	if (!Items.empty()) {
@@ -2778,7 +2819,11 @@ void tSearchResults::serialize(XMLElement *xml) const
 		for (const sItem &item : Items) {
 			auto e = list->InsertNewChildElement("t:Item");
 			e->SetAttribute("xsi:type", searchTypeName(item));
-			std::visit([e](const auto &i) { i.serialize(e); }, item);
+			const auto &base = std::visit([e](const auto &i) -> const tItem & {
+				i.serialize(e);
+				return i;
+			}, item);
+			searchResultIds(e, base, hexIds, additionalIds);
 		}
 	}
 	XMLDUMPT(MoreResultsAvailable);

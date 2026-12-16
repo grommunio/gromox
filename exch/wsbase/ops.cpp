@@ -3394,7 +3394,7 @@ static void checkSearchSession(const std::optional<std::string> &id)
 
 static void checkSearchIdFormat(const std::optional<Enum::IdFormatType> &format)
 {
-	if (format && *format != Enum::EwsId)
+	if (format && *format != Enum::EwsId && *format != Enum::HexEntryId)
 		throw mb_error::InvalidArgument(E3638);
 }
 
@@ -3621,10 +3621,16 @@ static void searchMailboxFolders(const context &ctx, const sFolderSpec &root,
 	}
 }
 
-static tFolderId searchFolderId(const std::string &id)
+/* EXC applies IdFormat to the folder ids of the request too */
+static tFolderId searchFolderId(const std::string &id, bool hexIds)
 {
-	auto bin = base64_decode(id);
-	if (bin.size() != 47)
+	std::string bin;
+	if (!hexIds)
+		bin = base64_decode(id);
+	else if (id.size() % 2 == 0)
+		bin = hex2bin(id);
+	/* Unlike an EWS id, a hex entry id has no type tag */
+	if (bin.size() != (hexIds ? 46 : 47))
 		throw mb_error::InvalidIdMalformed(E3648);
 	tFolderId fid(sBase64Binary(std::move(bin)), tFolderId::ID_GUESS);
 	if (fid.type != tFolderId::ID_FOLDER)
@@ -3638,13 +3644,13 @@ static tFolderId searchFolderId(const std::string &id)
  * IsDeepTraversal says. EXC does so as well.
  */
 static std::vector<SearchFolder> searchFolders(const context &ctx,
-    const sSearchScope &scope, SearchKind kind, bool includeDeleted)
+    const sSearchScope &scope, SearchKind kind, bool includeDeleted, bool hexIds)
 {
 	std::vector<SearchFolder> folders;
 	static const tDistinguishedFolderId everything(Enum::msgfolderroot);
 	for (const auto &primary : scope.PrimaryMailboxSearchScope) {
 		sFolderSpec folder = primary.FolderId ?
-			ctx.resolveFolder(searchFolderId(*primary.FolderId)) :
+			ctx.resolveFolder(searchFolderId(*primary.FolderId, hexIds)) :
 			ctx.resolveFolder(primary.WellKnownFolder ? *primary.WellKnownFolder : everything);
 		std::string dir = ctx.getDir(folder);
 		size_t before = folders.size();
@@ -3807,6 +3813,8 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 		throw mb_error::InternalServerError(E3644);
 
 	auto &results = data.SearchResults.emplace();
+	results.hexIds = request.IdFormat && *request.IdFormat == Enum::HexEntryId;
+	results.additionalIds = request.ReturnAdditionalIds.value_or(false);
 	results.SearchTerms = std::move(query.terms);
 	results.QueryId = GUID::random_new().repr();
 	/* Exchange sets MoreResultsAvailable when it did not search at all */
@@ -3815,7 +3823,7 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 	std::vector<SearchFolder> folders;
 	if (!results.MoreResultsAvailable)
 		folders = searchFolders(ctx, request.SearchScope, kind,
-		          request.IncludeDeleted.value_or(false));
+		          request.IncludeDeleted.value_or(false), results.hexIds);
 
 	auto &exmdb = ctx.be().exmdb;
 	SORT_ORDER sortKey{PROP_TYPE(PR_MESSAGE_DELIVERY_TIME),

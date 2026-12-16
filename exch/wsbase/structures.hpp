@@ -4741,10 +4741,13 @@ struct GX_EXPORT mExecuteSearchRequest {
 	std::optional<bool> IncludeDeleted;
 	std::optional<std::string> SortOrder;
 	//<xs:element name="KeywordMatchOption" type="t:MatchOptionsType" default="Prefix" minOccurs="0" maxOccurs="1"/>
+	std::optional<bool> ReturnAdditionalIds;
 };
 
 /**
  * Types.xsd:9255
+ * @hexIds: IdFormat of the request is HexEntryId
+ * @additionalIds: ReturnAdditionalIds of the request
  */
 struct GX_EXPORT tSearchResults {
 	std::vector<sItem> Items;
@@ -4759,6 +4762,8 @@ struct GX_EXPORT tSearchResults {
 	std::vector<std::string> SearchTerms;
 	std::string QueryId;
 	//<xs:element name="MailboxesInformation" minOccurs="0" maxOccurs="1">
+
+	bool hexIds = false, additionalIds = false;
 
 	void serialize(tinyxml2::XMLElement *) const;
 };
