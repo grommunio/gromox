@@ -78,6 +78,9 @@ echo "selecting standard: $best_standard ($cxxmode)"
 my_CPPFLAGS="$my_CPPFLAGS${cxxmode}"
 my_CXXFLAGS="$my_CXXFLAGS${cxxmode}"
 
+AC_ARG_WITH([icu],
+	[AS_HELP_STRING([--without-icu], [Disable use of ICU and its features (e.g. case-folding)])],
+	[want_icu="$withval"], [want_icu=yes])
 AC_ARG_ENABLE([rpcntlm],
 	[AS_HELP_STRING([--disable-rpcntlm], [Disable old-style in-RPC authentication (used by Outlook 2010)])],
 	[enable_rpcntlm="$enableval"], [enable_rpcntlm=yes])
@@ -144,10 +147,19 @@ resolv_LIBS=""
 AH_TEMPLATE([HAVE_CARES], [])
 AH_TEMPLATE([HAVE_ESEDB], [])
 AH_TEMPLATE([HAVE_GSSAPI], [])
+AH_TEMPLATE([HAVE_ICU], [])
 AH_TEMPLATE([HAVE_XXHASH], [])
 PKG_PROG_PKG_CONFIG
 PKG_CHECK_MODULES([fmt], [fmt >= 8])
-PKG_CHECK_MODULES([icu], [icu-uc])
+have_icu=0
+AS_IF([test "$with_icu" != no], [
+	PKG_CHECK_MODULES([icu], [icu-uc], [], [
+		AS_ECHO(["ICU not found. If you really want to build without its features, use --without-icu."])
+		PKG_CHECK_MODULES([icu], [icu-uc])
+	])
+	AC_DEFINE([HAVE_ICU], [1])
+	have_icu=1
+])
 PKG_CHECK_MODULES([jsoncpp], [jsoncpp >= 1.4.0], [], [
 	PKG_CHECK_MODULES([jsoncpp], [jsoncpp >= 0.8 jsoncpp < 1])
 ])
@@ -190,6 +202,7 @@ AM_CONDITIONAL([HAVE_CURL], [test "$have_curl" = 1])
 AS_IF([test "$have_curl" = 1], [AC_DEFINE([HAVE_CURL], [1], [Build OAuth support with libcurl])])
 AM_CONDITIONAL([HAVE_ESEDB], [test "$have_esedb" = 1])
 AM_CONDITIONAL([HAVE_GSSAPI], [test "$have_gssapi" = 1])
+AM_CONDITIONAL([HAVE_ICU], [test "$have_icu" = 1])
 AM_CONDITIONAL([HAVE_PAM], [test "$have_pamheader" = yes])
 AM_CONDITIONAL([HAVE_OLECF], [test "$have_olecf" = 1])
 AM_CONDITIONAL([HAVE_PFF], [test "$have_pff" = 1])

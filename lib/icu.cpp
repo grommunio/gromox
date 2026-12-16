@@ -72,6 +72,12 @@ static UChar32 strip_diacritics(UChar32 c, const UNormalizer2 *nfd)
 	return base;
 }
 
+int icu_available()
+{
+	/* Need not be ICU, just a potent-enough library. */
+	return 1;
+}
+
 /**
  * Fold the case of text and/or remove its diacritics.
  * @s:     UTF-8 text

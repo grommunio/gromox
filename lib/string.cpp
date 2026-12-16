@@ -1452,6 +1452,77 @@ std::string xpg_locale::generate() const
 	return o;
 }
 
+#ifndef HAVE_ICU
+int icu_available()
+{
+	mlog(LV_INFO, "Gromox was built without ICU. "
+	     "For full-text indexing/searching, there will be only trivial case-folding.");
+	return 0;
+}
+
+unsigned int utf8_fold_version()
+{
+	return 1 << 24;
+}
+
+std::string utf8_fold(std::string_view s, unsigned int flags)
+{
+	std::vector<wchar_t> wvec;
+	{
+		auto ustr = iconvtext(s, "UTF-8", "wchar_t");
+		if (errno != 0)
+			return {};
+		wvec.resize(ustr.size() / sizeof(wchar_t));
+		memcpy(wvec.data(), ustr.data(), wvec.size() * sizeof(wchar_t));
+	}
+	std::transform(wvec.begin(), wvec.end(), wvec.begin(), ::towlower);
+	return iconvtext(std::string_view(reinterpret_cast<const char *>(wvec.data()),
+	       wvec.size() * sizeof(wchar_t)), "wchar_t", "UTF-8");
+}
+
+/*
+ * Bytes >= 0x80 (any part of a UTF-8 sequence) count as word characters,
+ * so a match never begins or ends inside a multibyte character.
+ */     
+static inline bool is_word_byte(unsigned char c)
+{       
+	return c >= 0x80 || c == '_' || isalnum(c);
+}
+
+/* Returns whether offset @pos of @s (length @len) is not inside a word. */
+static bool word_boundary(const char *s, size_t len, size_t pos)
+{
+	if (pos == 0 || pos == len)
+		return true;
+	return !is_word_byte(s[pos-1]) || !is_word_byte(s[pos]);
+}   
+
+/**
+ * Search @rhs in @lhs where it does not start inside a word.
+ * @whole_words: it must not end inside a word either
+ *
+ * A word consists of ASCII letters, digits, '_' and any non-ASCII byte.
+ */
+bool content_word_match(const char *lhs, const char *rhs, bool icase,
+    bool whole_words)
+{
+	size_t nlen = strlen(rhs), hlen = strlen(lhs);
+	if (nlen == 0)
+		return true;
+	for (auto p = lhs; *p != '\0'; ) {
+		auto hit = icase ? strcasestr(p, rhs) : strstr(p, rhs);
+		if (hit == nullptr)
+			return false;
+		size_t start = hit - lhs;
+		if (word_boundary(lhs, hlen, start) &&
+		    (!whole_words || word_boundary(lhs, hlen, start + nlen)))
+			return true;
+		p = hit + 1;
+	}
+	return false;
+}
+#endif
+
 }
 
 int XARRAY::append(MITEM &&ptr, unsigned int tag) try

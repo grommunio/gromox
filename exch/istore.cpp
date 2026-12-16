@@ -148,6 +148,7 @@ int main(int argc, char **argv)
 	setup_utf8_locale();
 	if (iconv_validate() != 0)
 		return EXIT_FAILURE;
+	icu_available();
 	textmaps_init();
 	if (service_run() != 0)
 		return EXIT_FAILURE;

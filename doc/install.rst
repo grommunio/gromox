@@ -17,7 +17,6 @@ dependencies are needed:
 * autotools
 * C++2020 compiler (gcc >= 12 / clang++)
 * fmt >= 8
-* ICU (icu-uc)
 * jsoncpp
 * libHX >= 4.28
 * libiconv (OpenBSD)
@@ -46,6 +45,7 @@ Optional deps:
   * libgssglue
   * (even if built with any, you can still use external helpers like
     ``/usr/libexec/squid/negotiate_wrapper_auth`` from Gromox)
+* ICU (icu-uc)
 * mit-krb5-gssapi
 * libesedb
 * libolecf

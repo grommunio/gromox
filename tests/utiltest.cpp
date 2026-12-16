@@ -37,6 +37,8 @@
 #define assert(x) do { if (!(x)) { printf("%s failed\n", #x); return EXIT_FAILURE; } } while (false)
 using namespace gromox;
 
+static int have_icu;
+
 static int t_cookie_jar()
 {
 	cookie_jar jar;
@@ -1342,30 +1344,38 @@ static int t_res_mvprop()
 	return EXIT_SUCCESS;
 }
 
+#define softassert(x) \
+	do { \
+		if (!(x)) { \
+			printf("%s failed\n", #x); \
+			if (have_icu) \
+				return EXIT_FAILURE; \
+		} \
+	} while (false)
 static int t_utf8_fold()
 {
 	static constexpr unsigned int both = UTF8FOLD_CASE | UTF8FOLD_NONSPACE;
 
-	assert(utf8_fold("Ångström", UTF8FOLD_CASE) == "ångström");
-	assert(utf8_fold("Ångström", UTF8FOLD_NONSPACE) == "Angstrom");
-	assert(utf8_fold("ΟΔΥΣΣΕΥΣ", UTF8FOLD_CASE) == "οδυσσευσ");
-	assert(utf8_fold("Ёлка", both) == "елка");
+	softassert(utf8_fold("Ångström", UTF8FOLD_CASE) == "ångström");
+	softassert(utf8_fold("Ångström", UTF8FOLD_NONSPACE) == "Angstrom");
+	softassert(utf8_fold("ΟΔΥΣΣΕΥΣ", UTF8FOLD_CASE) == "οδυσσευσ");
+	softassert(utf8_fold("Ёлка", both) == "елка");
 	/* U+212B ANGSTROM SIGN */
-	assert(utf8_fold("\xe2\x84\xab", both) == "a");
+	softassert(utf8_fold("\xe2\x84\xab", both) == "a");
 	/* U+0130 LATIN CAPITAL LETTER I WITH DOT ABOVE */
-	assert(utf8_fold("\xc4\xb0", both) == "i");
+	softassert(utf8_fold("\xc4\xb0", both) == "i");
 	/* Unicode does not decompose a letter with a stroke. */
-	assert(utf8_fold("Łódź", both) == "łodz");
+	softassert(utf8_fold("Łódź", both) == "łodz");
 	/* Marks are removed from Latin, Greek and Cyrillic letters only. */
-	assert(utf8_fold("が", both) == "が");
+	softassert(utf8_fold("が", both) == "が");
 	/* Bytes that are not UTF-8 stay, and so does an overlong form. */
-	assert(utf8_fold("a\xff" "B", UTF8FOLD_CASE) == "a\xff" "b");
-	assert(utf8_fold("\xc1\x81", UTF8FOLD_CASE) == "\xc1\x81");
+	softassert(utf8_fold("a\xff" "B", UTF8FOLD_CASE) == "a\xff" "b");
+	softassert(utf8_fold("\xc1\x81", UTF8FOLD_CASE) == "\xc1\x81");
 	/* The characters next to A to Z and a to z have no case. */
-	assert(utf8_fold("@AZ[`az{", UTF8FOLD_CASE) == "@az[`az{");
-	assert(utf8_fold("@AZ[`az{", UTF8FOLD_NONSPACE) == "@AZ[`az{");
+	softassert(utf8_fold("@AZ[`az{", UTF8FOLD_CASE) == "@az[`az{");
+	softassert(utf8_fold("@AZ[`az{", UTF8FOLD_NONSPACE) == "@AZ[`az{");
 	/* ASCII ends at U+007F. */
-	assert(utf8_fold("\x7f\xc2\x80", both) == "\x7f\xc2\x80");
+	softassert(utf8_fold("\x7f\xc2\x80", both) == "\x7f\xc2\x80");
 
 	/*
 	 * Text that is the same when folded with one flag must also be the
@@ -1378,16 +1388,16 @@ static int t_utf8_fold()
 			continue;
 		auto s = uchar_to_utf8(c);
 		auto full = utf8_fold(s, both);
-		assert(utf8_fold(utf8_fold(s, UTF8FOLD_CASE), both) == full);
-		assert(utf8_fold(utf8_fold(s, UTF8FOLD_NONSPACE), both) == full);
-		assert(utf8_fold(full, both) == full);
+		softassert(utf8_fold(utf8_fold(s, UTF8FOLD_CASE), both) == full);
+		softassert(utf8_fold(utf8_fold(s, UTF8FOLD_NONSPACE), both) == full);
+		softassert(utf8_fold(full, both) == full);
 	}
 	/*
 	 * It does not hold for other text. Here a mark goes away between two
 	 * bytes that are not UTF-8, and they form a capital sigma that was not
 	 * folded.
 	 */
-	assert(utf8_fold("\xce\xcc\x80\xa3", both) == "\xce\xa3");
+	softassert(utf8_fold("\xce\xcc\x80\xa3", both) == "\xce\xa3");
 	/* The Unicode version is part of the number. */
 	assert(utf8_fold_version() >> 24 != 0);
 	return EXIT_SUCCESS;
@@ -1421,10 +1431,10 @@ static int t_res_content_words()
 
 	assert(test("unreported report", "report", FL_PHRASE_MATCH));
 	/* Quotation marks and a no-break space are not part of a word. */
-	assert(test("the \xc2\xabreport\xc2\xbb", "report", FL_PHRASE_MATCH));
-	assert(test("the\xc2\xa0report", "rep", FL_PREFIX_ON_ANY_WORD));
-	assert(!test("the r\xc3\xa9port", "port", FL_PREFIX_ON_ANY_WORD));
-	assert(!test("report\xc3\xa9", "report", FL_PHRASE_MATCH));
+	softassert(test("the \xc2\xabreport\xc2\xbb", "report", FL_PHRASE_MATCH));
+	softassert(test("the\xc2\xa0report", "rep", FL_PREFIX_ON_ANY_WORD));
+	softassert(!test("the r\xc3\xa9port", "port", FL_PREFIX_ON_ANY_WORD));
+	softassert(!test("report\xc3\xa9", "report", FL_PHRASE_MATCH));
 	/* An end of the needle that is not part of a word needs no boundary. */
 	assert(test("re:report", "re:", FL_PHRASE_MATCH));
 	assert(test("report draft", "report ", FL_PHRASE_MATCH));
@@ -1432,10 +1442,10 @@ static int t_res_content_words()
 	assert(test("the report", " report", FL_PREFIX_ON_ANY_WORD));
 	assert(test("report(draft)", "(draft", FL_PREFIX_ON_ANY_WORD));
 	/* Chinese, Japanese and Thai have no spaces between words. */
-	assert(test("東京都庁舎", "都庁", FL_PREFIX_ON_ANY_WORD));
-	assert(test("東京都庁舎は新宿区にあります", "新宿区", FL_PHRASE_MATCH));
-	assert(test("サーバー2台", "サーバー", FL_PHRASE_MATCH));
-	assert(test("ฉันรักภาษาไทย", "ภาษา", FL_PREFIX_ON_ANY_WORD));
+	softassert(test("東京都庁舎", "都庁", FL_PREFIX_ON_ANY_WORD));
+	softassert(test("東京都庁舎は新宿区にあります", "新宿区", FL_PHRASE_MATCH));
+	softassert(test("サーバー2台", "サーバー", FL_PHRASE_MATCH));
+	softassert(test("ฉันรักภาษาไทย", "ภาษา", FL_PREFIX_ON_ANY_WORD));
 	/* Korean has them. */
 	assert(!test("한국어 사전", "국어", FL_PREFIX_ON_ANY_WORD));
 	/* A stray byte, '_' and a combining mark are parts of a word. */
@@ -1457,19 +1467,19 @@ static int t_res_content_unicode()
 	auto loose = ci | FL_IGNORENONSPACE;
 	assert(test("Herr MÜLLER", "müller", ci));
 	assert(!test("Herr MÜLLER", "müller", FL_SUBSTRING));
-	assert(!test("Herr Müller", "muller", ci));
-	assert(test("Herr Müller", "muller", loose));
+	softassert(!test("Herr Müller", "muller", ci));
+	softassert(test("Herr Müller", "muller", loose));
 	/* The ü is decomposed here. */
-	assert(test("Herr Mu\xcc\x88ller", "MÜLLER", loose));
-	assert(test("ΟΔΥΣΣΕΥΣ", "οδυσσευς", ci));
+	softassert(test("Herr Mu\xcc\x88ller", "MÜLLER", loose));
+	softassert(test("ΟΔΥΣΣΕΥΣ", "οδυσσευς", ci));
 	assert(test("Привет", "ПРИВЕТ", ci));
 	/* Unicode does not decompose a letter with a stroke. */
-	assert(test("Łódź", "łodz", loose));
-	assert(!test("Łódź", "lodz", loose));
+	softassert(test("Łódź", "łodz", loose));
+	softassert(!test("Łódź", "lodz", loose));
 	assert(test("Straße", "STRAẞE", ci));
 	assert(!test("Straße", "strasse", loose));
-	assert(test("Café Crème", "cafe", FL_PREFIX | FL_LOOSE));
-	assert(test("Crème brûlée", "BRULEE", FL_PHRASE_MATCH | FL_LOOSE));
+	softassert(test("Café Crème", "cafe", FL_PREFIX | FL_LOOSE));
+	softassert(test("Crème brûlée", "BRULEE", FL_PHRASE_MATCH | FL_LOOSE));
 	assert(test("ÉTÉ", "été", FL_FULLSTRING | FL_IGNORECASE));
 	/* Marks are removed from Latin, Greek and Cyrillic letters only. */
 	assert(!test("が", "か", loose));
@@ -1705,6 +1715,7 @@ int main(int argc, char **argv)
 	static_assert(sizeof(be32_to_cpu(0)) == sizeof(uint32_t));
 	static_assert(sizeof(be64_to_cpu(0)) == sizeof(uint64_t));
 	setup_utf8_locale();
+	have_icu = icu_available();
 	auto ret = runner();
 	if (ret != EXIT_SUCCESS)
 		printf("FAILED\n");
