@@ -484,7 +484,9 @@ static bool fts_narrowable(const SRestriction &res, cpid_t cpid, ctx_type ctx)
 				return false;
 		return true;
 	case RES_CONTENT:
-		return fts_leaf(*res.cont, cpid, ctx, colmask, needle);
+		/* An uncomparable needle never matches */
+		return !res.cont->comparable() ||
+		       fts_leaf(*res.cont, cpid, ctx, colmask, needle);
 	case RES_PROPERTY:
 		return fts_prop_leaf(*res.prop, cpid, ctx, colmask, needle);
 	case RES_SUBRESTRICTION:
@@ -592,6 +594,8 @@ fts_query_ctx::eval(const SRestriction &res, ctx_type ctx)
 		return acc;
 	}
 	case RES_CONTENT:
+		if (!res.cont->comparable())
+			return std::unordered_set<uint64_t>{};
 		if (!fts_leaf(*res.cont, cpid, ctx, colmask, needle))
 			return std::nullopt;
 		return match(needle, colmask);
