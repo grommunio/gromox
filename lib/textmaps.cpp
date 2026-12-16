@@ -146,8 +146,12 @@ static void folder_namedb_read(const char *file, const char *dirs, folder_name_m
 	}
 }
 
-/* Same layout as folder_names.txt, with names instead of numbers as keys */
-static void mtg_prefix_read(const char *file, const char *dirs, mtg_prefix_map_t &fm)
+/*
+ * Same layout as folder_names.txt, with names instead of numbers as keys.
+ * Every pair is passed to @put along with the map of its section.
+ */
+template<typename M, typename F> static void locale_map_read(const char *file,
+    const char *dirs, M &fm, F &&put)
 {
 	auto filp = fopen_sd(file, dirs);
 	if (filp == nullptr) {
@@ -156,7 +160,7 @@ static void mtg_prefix_read(const char *file, const char *dirs, mtg_prefix_map_t
 	}
 	hxmc_t *line = nullptr;
 	auto cl_0 = HX::make_scope_exit([&]() { HXmc_free(line); });
-	mtg_prefix_map_t::mapped_type *current_locale = nullptr;
+	typename M::mapped_type *current_locale = nullptr;
 	while (HX_getl(&line, filp.get()) != nullptr) {
 		HX_chomp(line);
 		if (*line == '[') { // ]
@@ -173,9 +177,14 @@ static void mtg_prefix_read(const char *file, const char *dirs, mtg_prefix_map_t
 		if (value == nullptr || value == line)
 			continue;
 		*value++ = '\0';
-		/* The space after the prefix is implied */
-		current_locale->emplace(line, value + " "s);
+		put(*current_locale, line, value);
 	}
+}
+
+/* The space after the prefix is implied */
+static void mtg_prefix_put(str_to_str_t &m, const char *key, const char *value)
+{
+	m.emplace(key, value + " "s);
 }
 
 bool acceptable_cpid_for_mapi(uint32_t id)
@@ -464,7 +473,8 @@ void textmaps_init(const char *datapath)
 
 		folder_namedb_read("folder_names.txt", datapath, folder_name_map);
 		mlog(LV_DEBUG, "textmaps: %zu translations in folder namedb", folder_name_map.size());
-		mtg_prefix_read("meeting_prefixes.txt", datapath, g_mtg_prefix_map);
+		locale_map_read("meeting_prefixes.txt", datapath,
+		                g_mtg_prefix_map, mtg_prefix_put);
 		mlog(LV_DEBUG, "textmaps: %zu translations of meeting prefixes", g_mtg_prefix_map.size());
 		mapitags_read(DATADIR "/mapitags/mapitags.txt", g_mapitags);
 		mapitags_read(DATADIR "/mapitags/gromox.txt", g_mapitags);
