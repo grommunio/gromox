@@ -20,6 +20,7 @@
 #include <gromox/mapidefs.h>
 #include <gromox/paths.h>
 #include <gromox/safeint.hpp>
+#include <gromox/textmaps.hpp>
 #include <gromox/util.hpp>
 #include <gromox/zcore_client.hpp>
 #include <gromox/zcore_rpc.hpp>
@@ -4284,6 +4285,27 @@ static ZEND_FUNCTION(mapi_ianatz_to_tzdef)
 }
 
 /**
+ * Return the words of search keywords in @locale, each mapping to its
+ * English name, e.g. "betreff" => "subject".
+ */
+static ZEND_FUNCTION(mapi_search_keywords)
+{
+	char *locale = nullptr;
+	size_t locale_len = 0;
+	if (zend_parse_parameters(ZEND_NUM_ARGS(), "s", &locale,
+	    &locale_len) == FAILURE || locale == nullptr)
+		pthrow(ecInvalidParam);
+	textmaps_init();
+	array_init(return_value);
+	auto map = search_keywords(locale);
+	if (map != nullptr)
+		for (const auto &[word, name] : *map)
+			add_assoc_stringl_ex(return_value, word.c_str(),
+			    word.size(), name.c_str(), name.size());
+	MAPI_G(hr) = ecSuccess;
+}
+
+/**
  * mapi_strerror : string
  *
  * @code:	error code
@@ -4445,6 +4467,7 @@ static zend_function_entry mapi_functions[] = {
 	F(mapi_linkmessage)
 	F(mapi_linkmessages)
 	F(mapi_ianatz_to_tzdef)
+	F(mapi_search_keywords)
 	F(mapi_strerror)
 	{NULL, NULL, NULL}
 #undef A
