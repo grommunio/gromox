@@ -1220,6 +1220,10 @@ static void *sf_popul_thread(void *param)
 		if (!(psearch->search_flags & NON_CONTENT_INDEXED_SEARCH))
 			fts_cand = fts_narrow(*pdb, psearch->dir.c_str(),
 			           psearch->cpid, psearch->prestriction);
+		auto method = fts_cand.has_value() ? CI_TOTALLY : TWIR_TOTALLY;
+		/* Do not restore what set_search_criteria dropped */
+		if (auto dbase = pdb->lock_base_wr(); !psearch->cancel)
+			dbase->search_method[psearch->folder_id] = method;
 		for (auto fld : pfolder_ids) {
 			if (g_dbeng_stop || psearch->cancel)
 				break;

@@ -10,6 +10,7 @@
 #include <shared_mutex>
 #include <sqlite3.h>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <gromox/clock.hpp>
 #include <gromox/database.h>
@@ -149,6 +150,8 @@ struct db_base {
 	} tables;
 	std::vector<nsub_node> nsub_list;
 	std::vector<dynamic_node> dynamic_list; /* dynamic searches */
+	/* search folder => CI_TOTALLY or TWIR_TOTALLY of the last population */
+	std::unordered_map<uint64_t, uint32_t> search_method;
 	std::vector<instance_node> instance_list;
 	std::atomic<bool> timeindex_seen{false};
 

@@ -1871,6 +1871,13 @@ BOOL exmdb_server::get_search_criteria(const char *dir, eid_t folder_id,
 	    !cu_load_search_scopes(pdb->psqlite, fid_val, src_fo))
 		return FALSE;
 	sql_transact = xtransaction();
+	uint32_t method = 0;
+	{
+		auto dbase = pdb->lock_base_rd();
+		auto it = dbase->search_method.find(fid_val);
+		if (it != dbase->search_method.end())
+			method = it->second;
+	}
 	pdb.reset();
 
 	if (pfolder_ids != nullptr) {
@@ -1880,13 +1887,13 @@ BOOL exmdb_server::get_search_criteria(const char *dir, eid_t folder_id,
 	}
 	*psearch_status = 0;
 	if (db_engine_check_populating(dir, fid_val))
-		*psearch_status |= SEARCH_REBUILD | TWIR_TOTALLY;
+		*psearch_status |= SEARCH_REBUILD | method;
 	if (search_flags & STATIC_SEARCH) {
 		if (search_flags & RESTART_SEARCH)
-			*psearch_status |= SEARCH_COMPLETE | TWIR_TOTALLY;
+			*psearch_status |= SEARCH_COMPLETE | method;
 	} else {
 		if (search_flags & RESTART_SEARCH)
-			*psearch_status |= SEARCH_RUNNING | TWIR_TOTALLY;
+			*psearch_status |= SEARCH_RUNNING | method;
 	}
 	if (search_flags & RECURSIVE_SEARCH)
 		*psearch_status |= SEARCH_RECURSIVE;
@@ -2091,6 +2098,7 @@ BOOL exmdb_server::set_search_criteria(const char *dir, cpid_t cpid,
 	auto dbase = pdb->lock_base_wr();
 	if (!folder_clear_search_folder(*pdb, cpid, fid_val, dbase.get(), notifq))
 		return false;
+	dbase->search_method.erase(fid_val);
 	if (search_flags & RESTART_SEARCH) {
 		b_populate = TRUE;
 		if (!(search_flags & STATIC_SEARCH))
