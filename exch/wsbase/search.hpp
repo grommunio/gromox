@@ -51,6 +51,6 @@ struct Query {
 	std::vector<std::string> terms;
 };
 
-extern Query parse(std::string_view);
+extern Query parse(std::string_view, const char *locale = nullptr);
 
 }

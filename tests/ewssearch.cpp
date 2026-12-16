@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include <gromox/textmaps.hpp>
 #include "../exch/wsbase/search.hpp"
 
 using namespace gromox::wsbase::Search;
@@ -41,9 +42,9 @@ static std::string dump(const Node &n)
 	}
 }
 
-static std::string p(const char *text)
+static std::string p(const char *text, const char *locale = nullptr)
 {
-	auto q = parse(text);
+	auto q = parse(text, locale);
 	if (q.tooComplex)
 		return "complex";
 	return q.empty ? "empty" : dump(q.root);
@@ -174,9 +175,36 @@ static int t_searchterms()
 	return EXIT_SUCCESS;
 }
 
+static int t_locales()
+{
+	CHECK(p("betreff:report von:anna", "de-DE") == "all(subject:[report],from:[anna])");
+	CHECK(p("Betreff:report", "de-de") == "subject:[report]");
+	CHECK(p("betreff:report", "de-AT") == "subject:[report]");
+	CHECK(p("subject:report", "de-DE") == "subject:[report]");
+	CHECK(p("betreff:report", "en-US") == "[betreff:report]");
+	CHECK(p("betreff:report") == "[betreff:report]");
+	CHECK(p("hatanlagen:ja", "de-DE") == "hasattachment:[true]");
+	CHECK(p("hatanlagen:falsch", "de-DE") == "hasattachment:[false]");
+	CHECK(p("isread:yes", "de-DE") == "isread:[true]");
+	CHECK(p("empfangen<2026-12-16", "de-DE") == "received[*,1797379200)");
+	CHECK(p("gesendet:16.12.2026", "de-DE") == "sent[1797379200,1797465600)");
+	CHECK(p("empfangen<2026-12-16", "fr-FR") == "[empfangen<2026-12-16]");
+	CHECK(p("objet:report", "fr-CA") == "subject:[report]");
+	/* Case folds beyond ASCII */
+	CHECK(p("ТЕМА:report", "ru-RU") == "subject:[report]");
+	CHECK(p("主旨:report", "zh-TW") == "subject:[report]");
+	CHECK(p("主旨:report", "zh-hk") == "subject:[report]");
+	CHECK(p("主题:report", "zh-CN") == "subject:[report]");
+	CHECK(p("тема:report", "sr_RS") == "subject:[report]");
+	CHECK(p("tema:report", "sr_RS@latin") == "subject:[report]");
+	return EXIT_SUCCESS;
+}
+
 int main()
 {
-	for (auto fn : {t_terms, t_fields, t_tolerance, t_limits, t_dates, t_searchterms})
+	gromox::textmaps_init(getenv("TEST_PATH"));
+	for (auto fn : {t_terms, t_fields, t_tolerance, t_limits, t_dates,
+	     t_searchterms, t_locales})
 		if (fn() != EXIT_SUCCESS)
 			return EXIT_FAILURE;
 	return EXIT_SUCCESS;
