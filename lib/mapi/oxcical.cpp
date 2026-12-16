@@ -1163,6 +1163,18 @@ static bool oxcical_set_stateflags(const char *method,
 		return false;
 	++last_propid;
 
+	/* A published appointment without attendees is the owner's */
+	if (val == 0 &&
+	    (method == nullptr || strcasecmp(method, "PUBLISH") == 0)) {
+		uint32_t rs = respOrganized;
+		pn = {MNID_ID, PSETID_Appointment, PidLidResponseStatus};
+		if (namemap_add(hash, last_propid, std::move(pn)) != ecSuccess)
+			return false;
+		if (msg.proplist.set(PROP_TAG(PT_LONG, last_propid), &rs) != ecSuccess)
+			return false;
+		++last_propid;
+	}
+
 	/* An incoming request should start as respNotResponded. */
 	if (method != nullptr &&
 	    (strcasecmp(method, "REQUEST") == 0 ||
@@ -2153,6 +2165,30 @@ static bool oxcical_parse_valarm(uint32_t reminder_delta, time_t start_time,
 	return true;
 }
 
+static bool oxcical_parse_noalarm(time_t start_time, namemap &phash,
+    uint16_t *plast_propid, MESSAGE_CONTENT *pmsg)
+{
+	uint32_t delta = 0;
+	uint8_t set = 0;
+	uint64_t due = rop_util_unix_to_nttime(start_time);
+	PROPERTY_NAME propname = {MNID_ID, PSETID_Common, PidLidReminderDelta};
+	if (namemap_add(phash, *plast_propid, std::move(propname)) != ecSuccess ||
+	    pmsg->proplist.set(PROP_TAG(PT_LONG, *plast_propid), &delta) != ecSuccess)
+		return false;
+	(*plast_propid) ++;
+	propname = {MNID_ID, PSETID_Common, PidLidReminderTime};
+	if (namemap_add(phash, *plast_propid, std::move(propname)) != ecSuccess ||
+	    pmsg->proplist.set(PROP_TAG(PT_SYSTIME, *plast_propid), &due) != ecSuccess)
+		return false;
+	(*plast_propid) ++;
+	propname = {MNID_ID, PSETID_Common, PidLidReminderSet};
+	if (namemap_add(phash, *plast_propid, std::move(propname)) != ecSuccess ||
+	    pmsg->proplist.set(PROP_TAG(PT_BOOLEAN, *plast_propid), &set) != ecSuccess)
+		return false;
+	(*plast_propid) ++;
+	return true;
+}
+
 static const ical_component *oxcical_main_event(const event_list_t &evlist,
     std::string &errstr) try
 {
@@ -2634,8 +2670,13 @@ static ec_error_t oxcical_import_internal(const char *method,
 	}
 	if (busy_status == olBusyUnspecified)
 		busy_status = lookup_busy_by_transp(pmain_event->get_line("TRANSP"));
-	if (busy_status == olBusyUnspecified)
+	if (busy_status == olBusyUnspecified) {
 		busy_status = lookup_busy_by_status(pmain_event->get_line("STATUS"));
+		/* Exchange makes it tentative, a cancelled event stays free */
+		if (busy_status != olFree && pexception == nullptr &&
+		    (method == nullptr || strcasecmp(method, "PUBLISH") == 0))
+			busy_status = olTentative;
+	}
 	/*
 	 * N.B.: This edits the MAPI message destined for the Inbox folder; it is not
 	 * editing the Calendar folder MAPI message (this does not exist yet).
@@ -2889,6 +2930,12 @@ static ec_error_t oxcical_import_internal(const char *method,
 				return ecInvalidParam;
 			}
 		}
+	}
+	if (!b_alarm && pexception == nullptr &&
+	    (method == nullptr || strcasecmp(method, "PUBLISH") == 0) &&
+	    !oxcical_parse_noalarm(start_time, phash, &last_propid, pmsg)) {
+		errstr = "E-2734";
+		return ecInvalidParam;
 	}
 
 	if (pexception != nullptr) {

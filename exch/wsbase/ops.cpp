@@ -937,19 +937,14 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 				sender = ctx.auth_info().username;
 
 			if (sender != nullptr && *sender != '\0') {
-				/* Like submitIdentity: the address is the last resort */
-				std::string name;
-				if (!mysql_adaptor_get_user_displayname(sender, name) ||
-				    name.empty())
-					name = sender;
 				content->proplist.set(PR_SENT_REPRESENTING_ADDRTYPE, "SMTP");
 				content->proplist.set(PR_SENDER_ADDRTYPE, "SMTP");
 				content->proplist.set(PR_SENT_REPRESENTING_EMAIL_ADDRESS, sender);
 				content->proplist.set(PR_SENDER_EMAIL_ADDRESS, sender);
 				content->proplist.set(PR_SENT_REPRESENTING_SMTP_ADDRESS, sender);
 				content->proplist.set(PR_SENDER_SMTP_ADDRESS, sender);
-				content->proplist.set(PR_SENT_REPRESENTING_NAME, name.c_str());
-				content->proplist.set(PR_SENDER_NAME, name.c_str());
+				content->proplist.set(PR_SENT_REPRESENTING_NAME, sender);
+				content->proplist.set(PR_SENDER_NAME, sender);
 			}
 		}
 
@@ -1069,6 +1064,10 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 		    !content->proplist.has(PR_CLIENT_SUBMIT_TIME))
 			if (content->proplist.set(PR_CLIENT_SUBMIT_TIME, now) == ecServerOOM)
 				throw mb_error::NotEnoughMemory(E3358);
+		static constexpr uint32_t normal = IMPORTANCE_NORMAL;
+		if (!content->proplist.has(PR_IMPORTANCE) &&
+		    content->proplist.set(PR_IMPORTANCE, &normal) == ecServerOOM)
+			throw mb_error::NotEnoughMemory(E3358);
 		/* Send first so that a failed send leaves no copy behind */
 		if (isMessageLike && !isResponse && send_message)
 			ctx.send(dir, 0, *content);
@@ -1131,7 +1130,6 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 	} catch (const mb_error &err) {
 		data.ResponseMessages.emplace_back(err);
 	}
-
 	return data;
 }
 

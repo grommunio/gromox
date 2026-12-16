@@ -1403,6 +1403,7 @@ void tItem::serialize(XMLElement *xml) const
 	XMLDUMPT(ConversationId);
 	XMLDUMPT(UniqueBody);
 	XMLDUMPT(Flag);
+	XMLDUMPT(StoreEntryId);
 	XMLDUMPT(Preview);
 	XMLDUMPT(TextBody);
 	XMLDUMPT(IconIndex);

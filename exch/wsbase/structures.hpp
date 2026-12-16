@@ -428,6 +428,7 @@ class GX_EXPORT sShape {
 	static constexpr uint64_t Redacted =          1 << 19; ///< Private item withheld from the reader
 	static constexpr uint64_t AssociatedCalendarItemId = 1 << 20;
 	static constexpr uint64_t IsOrganizer =       1 << 21;
+	static constexpr uint64_t StoreEntryId =      1 << 22;
 
 	static constexpr uint64_t Recipients = ToRecipients | CcRecipients | BccRecipients | ReplyToRecipients;
 	static constexpr uint64_t Attendees = RequiredAttendees | OptionalAttendees | Resources;
@@ -1150,7 +1151,7 @@ struct GX_EXPORT tFieldURI {
 	//Types.xsd:402
 	static std::unordered_multimap<std::string, proptag_t> tagMap; ///< Mapping for normal properties
 	static std::unordered_multimap<std::string, std::pair<PROPERTY_NAME, proptype_t>> nameMap; ///< Mapping for named properties
-	static std::array<SMEntry, 30> specialMap; ///< Mapping for special properties
+	static std::array<SMEntry, 31> specialMap; ///< Mapping for special properties
 };
 
 /**
@@ -2181,7 +2182,7 @@ struct GX_EXPORT tItem : public NS_Types {
 	std::optional<tItemId> ConversationId;
 	std::optional<tBody> UniqueBody;
 	std::optional<tFlagType> Flag;
-	//<xs:element name="StoreEntryId" type="xs:base64Binary" minOccurs="0" />
+	std::optional<sBase64Binary> StoreEntryId;
 	//<xs:element name="InstanceKey" type="xs:base64Binary" minOccurs="0" />
 	//<xs:element name="NormalizedBody" type="t:BodyType" minOccurs="0"/>
 	//<xs:element name="EntityExtractionResult" type="t:EntityExtractionResultType" minOccurs="0" />
@@ -2657,7 +2658,7 @@ struct GX_EXPORT tItemResponseShape {
 		PR_LAST_MODIFIER_NAME, PR_IN_REPLY_TO_ID,
 		PR_READ_RECEIPT_REQUESTED};
 	static const std::array<std::pair<const PROPERTY_NAME *, proptype_t>, 42> namedTagsDefault;
-	static const std::array<std::pair<const PROPERTY_NAME *, proptype_t>, 10> namedTagsAllProperties;
+	static const std::array<std::pair<const PROPERTY_NAME *, proptype_t>, 13> namedTagsAllProperties;
 };
 
 /**

@@ -1860,6 +1860,41 @@ std::string context::storeOwner(const std::string &dir) const
 }
 
 /**
+ * @brief      Get the store entryid of a store
+ *
+ * @param      dir   Home directory of the store
+ *
+ * @return     Binary entryid, empty on failure
+ */
+std::string context::storeEntryId(const std::string &dir) const
+{
+	unsigned int user_id = 0;
+	bool priv = dir == m_auth_info.maildir ||
+	            mysql_adaptor_get_id_from_maildir(dir.c_str(), &user_id);
+	auto owner = storeOwner(dir);
+	std::string essdn;
+	if (cvt_username_to_essdn(owner.c_str(), m_be.x500_org_name.c_str(),
+	    mysql_adaptor_get_user_ids, mysql_adaptor_get_domain_ids,
+	    essdn) != ecSuccess)
+		return {};
+	auto at = owner.find('@');
+	std::string server = priv || at == owner.npos ? owner : owner.substr(at + 1);
+	STORE_ENTRYID eid{};
+	eid.wrapped_provider_uid = priv ? g_muidStorePrivate : g_muidStorePublic;
+	eid.wrapped_type = OPENSTORE_HOME_LOGON |
+	                   (priv ? OPENSTORE_TAKE_OWNERSHIP : OPENSTORE_PUBLIC);
+	eid.pserver_name = server.data();
+	eid.pmailbox_dn = essdn.data();
+	std::string out(572, '\0');
+	EXT_PUSH ep;
+	if (!ep.init(out.data(), out.size(), EXT_FLAG_UTF16) ||
+	    ep.p_store_eid(eid) != pack_result::ok)
+		return {};
+	out.resize(ep.m_offset);
+	return out;
+}
+
+/**
  * @brief      Check whether the caller acts as the owner of a store
  *
  * Store owners, which is what Full Access amounts to, send as the
@@ -2451,6 +2486,11 @@ void context::loadSpecial(const std::string &dir, uint64_t fid, uint64_t mid,
 			rights &= ~(frightsReadAny | frightsEditAny | frightsEditOwned |
 			          frightsDeleteAny | frightsDeleteOwned);
 		item.EffectiveRights.emplace(rights);
+	}
+	if (special & sShape::StoreEntryId) {
+		auto eid = storeEntryId(dir);
+		if (!eid.empty())
+			item.StoreEntryId.emplace(std::move(eid));
 	}
 }
 
@@ -7486,6 +7526,9 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 	shape.write(NtCommonEnd, TAGGED_PROPVAL{PT_SYSTIME, end});
 	shape.write(NtAppointmentEndWhole, TAGGED_PROPVAL{PT_SYSTIME, end});
 	shape.write(TAGGED_PROPVAL{PR_END_DATE, end});
+	if (!shape.writes(NtAppointmentDuration))
+		shape.write(NtAppointmentDuration, TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(
+			*end > *start ? (*end - *start) / 600000000 : 0)});
 
 	shape.write(NtReminderSet, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint32_t>(
 		item.ReminderIsSet && item.ReminderIsSet.value() ? 1 : 0)});
@@ -7572,6 +7615,13 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 		shape.write(NtMeetingType, TAGGED_PROPVAL{PT_LONG, meetType});
 		shape.write(NtAppointmentStateFlags, TAGGED_PROPVAL{PT_LONG, apptState});
 		shape.write(NtResponseStatus, TAGGED_PROPVAL{PT_LONG, respStatus});
+	} else {
+		if (!shape.writes(NtAppointmentStateFlags))
+			shape.write(NtAppointmentStateFlags,
+				TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(0)});
+		if (!shape.writes(NtResponseStatus))
+			shape.write(NtResponseStatus,
+				TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(respOrganized)});
 	}
 }
 
