@@ -523,6 +523,7 @@ bool cu_get_proptags(mapi_object_type table_type, uint64_t id, sqlite3 *psqlite,
 		gx_strlcpy(sql_string, "SELECT proptag FROM store_properties", std::size(sql_string));
 		tags.emplace_back(PR_INTERNET_ARTICLE_NUMBER);
 		tags.emplace_back(PidTagSerializedReplidGuidMap);
+		tags.emplace_back(PR_CI_SEARCH_ENABLED);
 		break;
 	case MAPI_FOLDER:
 		snprintf(sql_string, std::size(sql_string), "SELECT proptag FROM "
@@ -1746,6 +1747,14 @@ static GP_RESULT gp_storeprop(proptag_t tag, TAGGED_PROPVAL &pv, sqlite3 *db)
 	case PR_OOF_STATE:
 	case PidTagSerializedReplidGuidMap:
 		break;
+	case PR_CI_SEARCH_ENABLED: {
+		auto u = cu_alloc<uint8_t>();
+		pv.pvalue = u;
+		if (u == nullptr)
+			return GP_ERR;
+		*u = fts_enabled();
+		return GP_ADV;
+	}
 	default:
 		return GP_UNHANDLED;
 	}

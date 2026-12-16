@@ -67,9 +67,10 @@ struct POPULATING_NODE {
 	std::string dir;
 	uint64_t folder_id = 0;
 	cpid_t cpid = CP_ACP;
-	BOOL b_recursive = false;
+	uint32_t search_flags = 0;
 	RESTRICTION *prestriction = nullptr;
 	std::vector<uint64_t> scope_list;
+	gromox::atomic_bool cancel{false};
 };
 
 struct rowinfo_node {
@@ -969,7 +970,8 @@ void dg_notify(db_conn::NOTIFQ &&notifq)
 
 static bool db_engine_search_folder(const char *dir, cpid_t cpid,
     uint64_t search_fid, uint64_t scope_fid, const RESTRICTION *prestriction,
-    db_conn &db, const std::optional<fts_candidates> &fts_cand) try
+    db_conn &db, const std::optional<fts_candidates> &fts_cand,
+    const gromox::atomic_bool &cancel) try
 {
 	char sql_string[128];
 	auto sql_transact = gx_sql_begin(db.psqlite, txn_mode::read); // ends before writes take place
@@ -1019,6 +1021,9 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 		auto sql_transact1 = gx_sql_begin(db.psqlite, txn_mode::write);
 		if (!sql_transact1)
 			return false;
+		/* Only now, see db_engine_cancel_populating */
+		if (cancel)
+			break;
 		if (!cu_eval_msg_restriction(db,
 		    cpid, msgid, prestriction))
 			continue;
@@ -1202,27 +1207,36 @@ static void *sf_popul_thread(void *param)
 		auto cl_2 = HX::make_scope_exit(exmdb_server::free_env);
 		for (auto le_folder : psearch->scope_list) {
 			pfolder_ids.emplace_back(le_folder);
-			if (!psearch->b_recursive)
+			if (!(psearch->search_flags & RECURSIVE_SEARCH))
 				continue;
 			if (!db_engine_load_folder_descendant(psearch->dir.c_str(),
-			    psearch->b_recursive, le_folder, pfolder_ids))
+			    true, le_folder, pfolder_ids))
 				goto NEXT_SEARCH;
 		}
 		auto pdb = db_engine_get_db(psearch->dir.c_str());
 		if (!pdb)
 			continue;
-		auto fts_cand = fts_narrow(*pdb, psearch->dir.c_str(),
-		                psearch->cpid, psearch->prestriction);
+		std::optional<fts_candidates> fts_cand;
+		if (!(psearch->search_flags & NON_CONTENT_INDEXED_SEARCH))
+			fts_cand = fts_narrow(*pdb, psearch->dir.c_str(),
+			           psearch->cpid, psearch->prestriction);
+		auto method = fts_cand.has_value() ? CI_TOTALLY : TWIR_TOTALLY;
+		/* Do not restore what set_search_criteria dropped */
+		if (auto dbase = pdb->lock_base_wr(); !psearch->cancel)
+			dbase->search_method[psearch->folder_id] = method;
 		for (auto fld : pfolder_ids) {
-			if (g_dbeng_stop)
+			if (g_dbeng_stop || psearch->cancel)
 				break;
 			if (!db_engine_search_folder(psearch->dir.c_str(),
-			    psearch->cpid, psearch->folder_id,
-			    fld, psearch->prestriction, *pdb, fts_cand))
+			    psearch->cpid, psearch->folder_id, fld,
+			    psearch->prestriction, *pdb, fts_cand,
+			    psearch->cancel))
 				break;
 		}
 		if (g_dbeng_stop)
 			break;
+		if (psearch->cancel)
+			continue;
 		db_conn::NOTIFQ notifq;
 		auto dbase = pdb->lock_base_wr();
 		/* Stop animation (does nothing else in OL really) */
@@ -1369,7 +1383,7 @@ void db_engine_stop()
 }
 
 bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t cpid,
-    uint64_t folder_id, bool b_recursive, const RESTRICTION *prestriction,
+    uint64_t folder_id, uint32_t search_flags, const RESTRICTION *prestriction,
     std::vector<uint64_t> &&scope_list) try
 {
 	std::list<POPULATING_NODE> holder;
@@ -1382,7 +1396,7 @@ bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t cpid,
 	psearch->scope_list = std::move(scope_list);
 	psearch->cpid = cpid;
 	psearch->folder_id = folder_id;
-	psearch->b_recursive = b_recursive;
+	psearch->search_flags = search_flags;
 
 	size_t dropped;
 	{
@@ -1403,6 +1417,24 @@ bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t cpid,
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
 	return false;
+}
+
+/**
+ * Drop the queued populations of a search folder and stop the one that
+ * runs. The caller holds the write transaction in which it empties the
+ * folder. The running population tests the flag only after it has
+ * begun a write transaction of its own, so it cannot link a message
+ * after the folder was emptied.
+ */
+void db_engine_cancel_populating(const char *dir, uint64_t folder_id)
+{
+	std::lock_guard lhold(g_list_lock);
+	std::erase_if(g_populating_list, [&](const POPULATING_NODE &n) {
+		return n.folder_id == folder_id && n.dir == dir;
+	});
+	for (auto &n : g_populating_list_active)
+		if (n.folder_id == folder_id && n.dir == dir)
+			n.cancel = true;
 }
 
 bool db_engine_check_populating(const char *dir, uint64_t folder_id)

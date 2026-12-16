@@ -1871,6 +1871,13 @@ BOOL exmdb_server::get_search_criteria(const char *dir, eid_t folder_id,
 	    !cu_load_search_scopes(pdb->psqlite, fid_val, src_fo))
 		return FALSE;
 	sql_transact = xtransaction();
+	uint32_t method = 0;
+	{
+		auto dbase = pdb->lock_base_rd();
+		auto it = dbase->search_method.find(fid_val);
+		if (it != dbase->search_method.end())
+			method = it->second;
+	}
 	pdb.reset();
 
 	if (pfolder_ids != nullptr) {
@@ -1880,14 +1887,12 @@ BOOL exmdb_server::get_search_criteria(const char *dir, eid_t folder_id,
 	}
 	*psearch_status = 0;
 	if (db_engine_check_populating(dir, fid_val))
-		*psearch_status |= SEARCH_REBUILD | TWIR_TOTALLY;
-	if (search_flags & STATIC_SEARCH) {
-		if (search_flags & RESTART_SEARCH)
-			*psearch_status |= SEARCH_COMPLETE | TWIR_TOTALLY;
-	} else {
-		if (search_flags & RESTART_SEARCH)
-			*psearch_status |= SEARCH_RUNNING | TWIR_TOTALLY;
-	}
+		*psearch_status |= SEARCH_RUNNING | SEARCH_REBUILD | method;
+	if (search_flags & STOP_SEARCH)
+		*psearch_status |= SEARCH_STATIC | method;
+	else if (search_flags & RESTART_SEARCH)
+		*psearch_status |= (search_flags & STATIC_SEARCH ?
+		                   SEARCH_STATIC : SEARCH_RUNNING) | method;
 	if (search_flags & RECURSIVE_SEARCH)
 		*psearch_status |= SEARCH_RECURSIVE;
 	return TRUE;
@@ -1997,6 +2002,25 @@ BOOL exmdb_server::set_search_criteria(const char *dir, cpid_t cpid,
 		return FALSE;
 	uint32_t original_flags = pstmt.col_uint64(0);
 	pstmt.finalize();
+	if (search_flags & STOP_SEARCH) {
+		/* EXC ignores the criteria that came with STOP_SEARCH. */
+		if (original_flags == 0) {
+			*pb_result = TRUE;
+			return TRUE;
+		}
+		snprintf(sql_string, std::size(sql_string), "UPDATE folders SET "
+		        "search_flags=%u WHERE folder_id=%llu",
+		        (original_flags & ~RESTART_SEARCH) | STOP_SEARCH,
+		        LLU{fid_val});
+		if (pdb->exec(sql_string) != SQLITE_OK)
+			return false;
+		db_engine_cancel_populating(dir, fid_val);
+		pdb->delete_dynamic(fid_val, pdb->lock_base_wr().get());
+		if (sql_transact.commit() != SQLITE_OK)
+			return false;
+		*pb_result = TRUE;
+		return TRUE;
+	}
 	/*
 	 * Static searches are exempt because those folders do not get updated
 	 * after the fact, so a restart must take a fresh snapshot.
@@ -2085,12 +2109,13 @@ BOOL exmdb_server::set_search_criteria(const char *dir, cpid_t cpid,
 			return false;
 	}
 
-	BOOL b_recursive = (search_flags & RECURSIVE_SEARCH) ? TRUE : false;
 	BOOL b_update = false, b_populate = false;
 	db_conn::NOTIFQ notifq;
+	db_engine_cancel_populating(dir, fid_val);
 	auto dbase = pdb->lock_base_wr();
 	if (!folder_clear_search_folder(*pdb, cpid, fid_val, dbase.get(), notifq))
 		return false;
+	dbase->search_method.erase(fid_val);
 	if (search_flags & RESTART_SEARCH) {
 		b_populate = TRUE;
 		if (!(search_flags & STATIC_SEARCH))
@@ -2107,7 +2132,7 @@ BOOL exmdb_server::set_search_criteria(const char *dir, cpid_t cpid,
 	pstmt.finalize();
 	pdb.reset();
 	if (b_populate && !db_engine_enqueue_populating_criteria(dir,
-	    cpid, fid_val, b_recursive, prestriction, std::move(scope_list)))
+	    cpid, fid_val, search_flags, prestriction, std::move(scope_list)))
 		return FALSE;
 	*pb_result = TRUE;
 	return TRUE;

@@ -4945,9 +4945,6 @@ ec_error_t zs_setsearchcriteria(GUID hsession, uint32_t hfolder, uint32_t flags,
 			return ecError;
 		if (search_status == SEARCH_STATUS_NOT_INITIALIZED)
 			return ecNotInitialized;
-		if (!(flags & RESTART_SEARCH) && prestriction == nullptr &&
-		    pfolder_array->count == 0)
-			return ecSuccess;
 	}
 
 	std::vector<eid_t> folder_ids;

@@ -10,6 +10,7 @@
 #include <shared_mutex>
 #include <sqlite3.h>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <gromox/clock.hpp>
 #include <gromox/database.h>
@@ -149,6 +150,8 @@ struct db_base {
 	} tables;
 	std::vector<nsub_node> nsub_list;
 	std::vector<dynamic_node> dynamic_list; /* dynamic searches */
+	/* search folder => CI_TOTALLY or TWIR_TOTALLY of the last population */
+	std::unordered_map<uint64_t, uint32_t> search_method;
 	std::vector<instance_node> instance_list;
 	std::atomic<bool> timeindex_seen{false};
 
@@ -290,7 +293,8 @@ extern BOOL db_engine_cgkreset(const char *dir, uint32_t flags);
 BOOL db_engine_unload_db(const char *path);
 extern bool db_engine_claim(const char *path);
 extern void db_engine_release(const char *path);
-extern bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t, uint64_t folder_id, bool recursive, const RESTRICTION *, std::vector<uint64_t> &&scope_list);
+extern bool db_engine_enqueue_populating_criteria(const char *dir, cpid_t, uint64_t folder_id, uint32_t search_flags, const RESTRICTION *, std::vector<uint64_t> &&scope_list);
+extern void db_engine_cancel_populating(const char *dir, uint64_t folder_id);
 extern bool db_engine_check_populating(const char *dir, uint64_t folder_id);
 extern void dg_notify(db_conn::NOTIFQ &&);
 
