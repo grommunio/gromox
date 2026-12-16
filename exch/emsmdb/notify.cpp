@@ -242,16 +242,9 @@ static ec_error_t cvt_hiertbl_changed(notify_response &n)
 	return ecSuccess;
 }
 
-static ec_error_t cvt_cttbl_changed(notify_response &n)
+static ec_error_t cvt_cttbl_changed(notify_response &n, unsigned int extra = 0)
 {
-	n.nflags      = fnevTableModified | NF_BY_MESSAGE;
-	n.table_event = TABLE_EVENT_TABLE_CHANGED;
-	return ecSuccess;
-}
-
-static ec_error_t cvt_srchtbl_changed(notify_response &n)
-{
-	n.nflags      = fnevTableModified | NF_BY_SEARCH | NF_BY_MESSAGE;
+	n.nflags      = fnevTableModified | NF_BY_MESSAGE | extra;
 	n.table_event = TABLE_EVENT_TABLE_CHANGED;
 	return ecSuccess;
 }
@@ -268,25 +261,9 @@ static ec_error_t cvt_hierrow_added(notify_response &n,
 }
 
 static ec_error_t cvt_ctrow_added(notify_response &n,
-    const DB_NOTIFY &x)
+    const DB_NOTIFY &x, unsigned int extra = 0)
 {
-	n.nflags          = fnevTableModified | NF_BY_MESSAGE;
-	n.table_event     = TABLE_EVENT_ROW_ADDED;
-	n.row_folder_id   = eid_t(1, x.row_folder_id);
-	n.row_message_id  = rop_util_nfid_to_eid2(x.row_message_id);
-	n.row_instance    = x.row_instance;
-	n.after_folder_id = x.after_folder_id == 0 ? eid_t(0) :
-	                    eid_t(1, x.after_folder_id);
-	n.after_row_id    = x.after_row_id == 0 ? eid_t(0) :
-	                    rop_util_nfid_to_eid2(x.after_row_id);
-	n.after_instance  = x.after_instance;
-	return ecSuccess;
-}
-
-static ec_error_t cvt_srchrow_added(notify_response &n,
-    const DB_NOTIFY &x)
-{
-	n.nflags          = fnevTableModified | NF_BY_SEARCH | NF_BY_MESSAGE;
+	n.nflags          = fnevTableModified | NF_BY_MESSAGE | extra;
 	n.table_event     = TABLE_EVENT_ROW_ADDED;
 	n.row_folder_id   = eid_t(1, x.row_folder_id);
 	n.row_message_id  = rop_util_nfid_to_eid2(x.row_message_id);
@@ -309,20 +286,9 @@ static ec_error_t cvt_hierrow_deleted(notify_response &n,
 }
 
 static ec_error_t cvt_ctrow_deleted(notify_response &n,
-    const DB_NOTIFY &x)
+    const DB_NOTIFY &x, unsigned int extra = 0)
 {
-	n.nflags         = fnevTableModified | NF_BY_MESSAGE;
-	n.table_event    = TABLE_EVENT_ROW_DELETED;
-	n.row_folder_id  = eid_t(1, x.row_folder_id);
-	n.row_message_id = rop_util_nfid_to_eid2(x.row_message_id);
-	n.row_instance   = x.row_instance;
-	return ecSuccess;
-}
-
-static ec_error_t cvt_srchrow_deleted(notify_response &n,
-    const DB_NOTIFY &x)
-{
-	n.nflags         = fnevTableModified | NF_BY_SEARCH | NF_BY_MESSAGE;
+	n.nflags         = fnevTableModified | NF_BY_MESSAGE | extra;
 	n.table_event    = TABLE_EVENT_ROW_DELETED;
 	n.row_folder_id  = eid_t(1, x.row_folder_id);
 	n.row_message_id = rop_util_nfid_to_eid2(x.row_message_id);
@@ -342,25 +308,9 @@ static ec_error_t cvt_hierrow_modified(notify_response &n,
 }
 
 static ec_error_t cvt_ctrow_modified(notify_response &n,
-    const DB_NOTIFY &x)
+    const DB_NOTIFY &x, unsigned int extra = 0)
 {
-	n.nflags          = fnevTableModified | NF_BY_MESSAGE;
-	n.table_event     = TABLE_EVENT_ROW_MODIFIED;
-	n.row_folder_id   = eid_t(1, x.row_folder_id);
-	n.row_message_id  = rop_util_nfid_to_eid2(x.row_message_id);
-	n.row_instance    = x.row_instance;
-	n.after_folder_id = x.after_folder_id == 0 ? eid_t(0) :
-	                    eid_t(1, x.after_folder_id);
-	n.after_row_id    = x.after_row_id == 0 ? eid_t(0) :
-	                    rop_util_nfid_to_eid2(x.after_row_id);
-	n.after_instance  = x.after_instance;
-	return ecSuccess;
-}
-
-static ec_error_t cvt_srchrow_modified(notify_response &n,
-    const DB_NOTIFY &x)
-{
-	n.nflags          = fnevTableModified | NF_BY_SEARCH | NF_BY_MESSAGE;
+	n.nflags          = fnevTableModified | NF_BY_MESSAGE | extra;
 	n.table_event     = TABLE_EVENT_ROW_MODIFIED;
 	n.row_folder_id   = eid_t(1, x.row_folder_id);
 	n.row_message_id  = rop_util_nfid_to_eid2(x.row_message_id);
@@ -416,25 +366,25 @@ ec_error_t notify_response::cvt_from_dbnotify(BOOL b_cache, const DB_NOTIFY &dbn
 	case cttbl_changed:
 		return cvt_cttbl_changed(n);
 	case srchtbl_changed:
-		return cvt_srchtbl_changed(n);
+		return cvt_cttbl_changed(n, NF_BY_SEARCH);
 	case hiertbl_row_added:
 		return cvt_hierrow_added(n, dbn);
 	case cttbl_row_added:
 		return cvt_ctrow_added(n, dbn);
 	case srchtbl_row_added:
-		return cvt_srchrow_added(n, dbn);
+		return cvt_ctrow_added(n, dbn, NF_BY_SEARCH);
 	case hiertbl_row_deleted:
 		return cvt_hierrow_deleted(n, dbn);
 	case cttbl_row_deleted:
 		return cvt_ctrow_deleted(n, dbn);
 	case srchtbl_row_deleted:
-		return cvt_srchrow_deleted(n, dbn);
+		return cvt_ctrow_deleted(n, dbn, NF_BY_SEARCH);
 	case hiertbl_row_modified:
 		return cvt_hierrow_modified(n, dbn);
 	case cttbl_row_modified:
 		return cvt_ctrow_modified(n, dbn);
 	case srchtbl_row_modified:
-		return cvt_srchrow_modified(n, dbn);
+		return cvt_ctrow_modified(n, dbn, NF_BY_SEARCH);
 	default:
 		return ecInvalidParam;
 	}
