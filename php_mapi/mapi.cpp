@@ -4048,7 +4048,7 @@ static ZEND_FUNCTION(mapi_enable_exceptions)
 		RETVAL_FALSE;
 		return;
 	}
-	auto ce = *reinterpret_cast<zend_class_entry **>(zend_hash_find(CG(class_table), clsname));
+	auto ce = zend_lookup_class(clsname);
 	if (ce != nullptr) {
 		MAPI_G(exceptions_enabled) = 1;
 		MAPI_G(exception_ce) = ce;
