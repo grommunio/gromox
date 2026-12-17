@@ -357,7 +357,8 @@ async_listener::~async_listener()
 int async_listener::process_packet(wrapfd &fd, pollfd &pfd,
     std::string &buff, size_t &offset)
 {
-	if (poll(&pfd, 1, SOCKET_TIMEOUT * 1000) != 1)
+	/* Tolerate one late ping, cf. notification_agent_thread_work */
+	if (poll(&pfd, 1, 2 * SOCKET_TIMEOUT * 1000) != 1)
 		return -1;
 	if (buff.size() == 0) {
 		uint32_t buff_len = 0;
