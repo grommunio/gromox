@@ -143,9 +143,10 @@ struct imap_context final : public schedule_context {
 	fetch_stream_state fstream;
 	char tag_string[32]{};
 	int command_len = 0;
-	char command_buffer[64*1024]{};
+	/* not value-initialized: the constructor zeroes them with imap_scrub_buffer */
+	char command_buffer[64*1024];
 	int read_offset = 0;
-	char read_buffer[64*1024]{};
+	char read_buffer[64*1024];
 	char *literal_ptr = nullptr;
 	int literal_len = 0, current_len = 0;
 	STREAM stream; /* stream for writing to imap client */
