@@ -49,52 +49,40 @@ static void table_object_set_table_id(table_object *ptable, uint32_t table_id)
 	ptable->table_id = table_id;
 }
 
-static ec_error_t storetbl_add_row(table_object *tbl, const USER_INFO &info,
-    proptag_cspan tags, bool is_private, unsigned int user_id)
+/* the store behind row (is_private, account id) of a store table, or nullptr */
+static store_object *storetbl_store(const USER_INFO &info, const std::pair<bool, unsigned int> &row)
 {
-	uint32_t handle = info.ptree->get_store_handle(is_private ? TRUE : false, user_id);
+	uint32_t handle = info.ptree->get_store_handle(row.first ? TRUE : false, row.second);
 	zs_objtype mapi_type = zs_objtype::invalid;
 	auto store = info.ptree->get_object<store_object>(handle, &mapi_type);
-	if (store == nullptr || mapi_type != zs_objtype::store)
-		return ecNotFound;
-	auto props = cu_alloc<TPROPVAL_ARRAY>();
-	if (props == nullptr)
-		return ecServerOOM;
-	auto err = store->get_props(tags, props);
-	if (err != ecSuccess)
-		return err;
-	/* props is from the cu_alloc allocator; by duplication, we make one with me_alloc */
-	tpropval_array_ptr pdup(props->dup());
-	if (pdup == nullptr)
-		return ecServerOOM;
-	err = tbl->fixed_data->append_move(std::move(pdup));
-	if (err == ecMAPIOOM)
-		return ecServerOOM;
-	return err;
+	return store != nullptr && mapi_type == zs_objtype::store ? store : nullptr;
 }
 
+/*
+ * a store table holds which stores it lists, not their properties:
+ * those are read in storetbl_query_rows for the columns asked for. The table
+ * used to read every property of every store (get_store_all_proptags twice, then
+ * all of them, message counts and sizes included) on every load, also when
+ * the caller only wanted PR_ENTRYID and PR_DEFAULT_STORE.
+ */
 static ec_error_t storetbl_refresh(table_object *tbl)
 {
 	auto info = zs_get_info();
 	if (info == nullptr)
 		return ecError;
-	if (tbl->fixed_data != nullptr)
-		tarray_set_free(tbl->fixed_data);
-	tbl->fixed_data = tarray_set_init();
-	if (tbl->fixed_data == nullptr)
-		return ecServerOOM;
-
-	PROPTAG_ARRAY tags{};
-	auto err = table_object_get_store_table_all_proptags(&tags);
-	if (err != ecSuccess)
-		return err;
-	storetbl_add_row(tbl, *info, tags, true, info->user_id);
-	storetbl_add_row(tbl, *info, tags, false, info->domain_id);
+	tbl->m_stores.clear();
+	auto add = [&](bool is_private, unsigned int id) {
+		std::pair<bool, unsigned int> row{is_private, id};
+		/* Table contains _validated_ entries, as before. */
+		if (storetbl_store(*info, row) != nullptr)
+			tbl->m_stores.push_back(row);
+	};
+	add(true, info->user_id);
+	add(false, info->domain_id);
 	std::vector<sql_user> hints;
 	if (mysql_adaptor_scndstore_hints(info->user_id, hints) == 0)
 		for (const auto &user : hints)
-			storetbl_add_row(tbl, *info, tags, true, user.id);
-	/* Table now contains _validated_ entries. */
+			add(true, user.id);
 	return ecSuccess;
 }
 
@@ -340,37 +328,12 @@ static ec_error_t rcpttable_query_rows(const table_object *ptable,
 	return ecSuccess;
 }
 
-/**
- * Deep-copy a row into RPC-scoped (cu_alloc) memory by way of a
- * serialization round trip.
- */
-static TPROPVAL_ARRAY *storetbl_dup_row(const TPROPVAL_ARRAY &row)
-{
-	EXT_PUSH ep;
-	if (!ep.init(nullptr, 0, EXT_FLAG_WCOUNT | EXT_FLAG_ZCORE) ||
-	    ep.p_tpropval_a({row.ppropval, row.count}) != pack_result::ok)
-		return nullptr;
-	auto out = cu_alloc<TPROPVAL_ARRAY>();
-	if (out == nullptr)
-		return nullptr;
-	EXT_PULL eq;
-	eq.init(ep.m_udata, ep.m_offset, common_util_alloc,
-		EXT_FLAG_WCOUNT | EXT_FLAG_ZCORE);
-	if (eq.g_tpropval_a(out) != pack_result::ok)
-		return nullptr;
-	return out;
-}
-
 static ec_error_t storetbl_query_rows(const table_object *ptable,
     proptag_cspan pcolumns, TARRAY_SET *pset, const USER_INFO *pinfo,
     uint32_t row_needed)
 {
-	uint32_t start_pos = ptable->position;
-	uint32_t end_pos = start_pos + row_needed;
-	if (ptable->fixed_data == nullptr)
-		start_pos = end_pos = 0;
-	else if (end_pos >= ptable->fixed_data->count)
-		end_pos = ptable->fixed_data->count;
+	size_t start_pos = ptable->position;
+	size_t end_pos = std::min(start_pos + row_needed, ptable->m_stores.size());
 	if (end_pos < start_pos)
 		end_pos = start_pos;
 	pset->count = 0;
@@ -378,9 +341,15 @@ static ec_error_t storetbl_query_rows(const table_object *ptable,
 	if (pset->pparray == nullptr)
 		return ecServerOOM;
 	for (size_t i = start_pos; i < end_pos; ++i) {
-		auto row = storetbl_dup_row(*ptable->fixed_data->pparray[i]);
+		auto store = storetbl_store(*pinfo, ptable->m_stores[i]);
+		if (store == nullptr)
+			return ecNotFound;
+		auto row = cu_alloc<TPROPVAL_ARRAY>();
 		if (row == nullptr)
 			return ecServerOOM;
+		auto err = store->get_props(pcolumns, row);
+		if (err != ecSuccess)
+			return err;
 		pset->pparray[pset->count++] = row;
 	}
 	return ecSuccess;
@@ -773,7 +742,7 @@ uint32_t table_object::get_total()
 	} else if (ptable->table_type == zcore_tbltype::distlist) {
 		return static_cast<user_object *>(ptable->pparent_obj)->m_members.size();
 	} else if (ptable->table_type == zcore_tbltype::store) {
-		return fixed_data != nullptr ? fixed_data->count : 0;
+		return m_stores.size();
 	}
 	if (!exmdb_client->sum_table(ptable->pstore->get_dir(),
 	    ptable->table_id, &total_rows))
@@ -994,6 +963,18 @@ ec_error_t table_object::filter_rows(uint32_t count, const RESTRICTION *pres,
 	}
 	case zcore_tbltype::store: {
 		auto err = storetbl_refresh(this);
+		if (err != ecSuccess)
+			return err;
+		err = table_object_get_store_table_all_proptags(&proptags);
+		if (err != ecSuccess)
+			return err;
+		auto pinfo = zs_get_info();
+		if (pinfo == nullptr)
+			return ecError;
+		auto saved = ptable->position;
+		ptable->position = 0;
+		err = storetbl_query_rows(ptable, proptags, &tmp_set, pinfo, UINT32_MAX);
+		ptable->position = saved;
 		if (err != ecSuccess)
 			return err;
 		break;

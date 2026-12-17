@@ -790,8 +790,21 @@ bool cu_store_msgsize_limit_reached(const db_conn &psqlite, proptag_t qtag)
 
 static uint32_t cu_get_store_msgcount(sqlite3 *psqlite, unsigned int flags)
 {
-	char sql_string[70];
+	char sql_string[96];
 	
+	/* the running count kept by triggers (db_engine.cpp), else count */
+	snprintf(sql_string, std::size(sql_string),
+	         "SELECT n FROM store_msgcount WHERE is_associated=%u AND is_deleted=%u",
+	         !!(flags & TABLE_FLAG_ASSOCIATED),
+	         !!(flags & TABLE_FLAG_SOFTDELETES));
+	sqlite3_stmt *cst = nullptr;
+	if (sqlite3_prepare_v2(psqlite, sql_string, -1, &cst, nullptr) == SQLITE_OK &&
+	    sqlite3_step(cst) == SQLITE_ROW) {
+		auto n = sqlite3_column_int64(cst, 0);
+		sqlite3_finalize(cst);
+		return n < 0 ? 0 : n;
+	}
+	sqlite3_finalize(cst);
 	snprintf(sql_string, std::size(sql_string),
 	         "SELECT COUNT(*) FROM messages WHERE is_associated=%u AND is_deleted=%u",
 	         !!(flags & TABLE_FLAG_ASSOCIATED),
@@ -813,6 +826,36 @@ static uint32_t common_util_get_store_article_number(sqlite3 *psqlite)
 	       sqlite3_column_int64(pstmt, 0);
 }
 
+/*
+ * a folder's message counts [total, unread] from the running counts
+ * kept by triggers (db_engine.cpp, folder_msgcount); nullopt if the table
+ * is not there.
+ */
+static std::optional<std::pair<uint64_t, uint64_t>>
+folder_msgcount_read(sqlite3 *psqlite, uint64_t folder_id, bool del, bool assoc)
+{
+	sqlite3_stmt *st = nullptr;
+	if (sqlite3_prepare_v2(psqlite, "SELECT is_read, n FROM folder_msgcount"
+	    " WHERE folder_id=? AND is_associated=? AND is_deleted=?", -1, &st,
+	    nullptr) != SQLITE_OK) {
+		sqlite3_finalize(st);
+		return std::nullopt;
+	}
+	sqlite3_bind_int64(st, 1, folder_id);
+	sqlite3_bind_int64(st, 2, assoc);
+	sqlite3_bind_int64(st, 3, del);
+	uint64_t val[2]{};
+	int ret;
+	while ((ret = sqlite3_step(st)) == SQLITE_ROW) {
+		auto n = sqlite3_column_int64(st, 1);
+		val[sqlite3_column_int64(st, 0) != 0] += n < 0 ? 0 : n;
+	}
+	sqlite3_finalize(st);
+	if (ret != SQLITE_DONE)
+		return std::nullopt;
+	return std::pair{val[0] + val[1], val[0]};
+}
+
 std::pair<int32_t, int32_t>
 cu_folder_counts(sqlite3 *psqlite, uint64_t folder_id, unsigned int flags)
 {
@@ -820,10 +863,18 @@ cu_folder_counts(sqlite3 *psqlite, uint64_t folder_id, unsigned int flags)
 	char sql_string[198];
 	const bool del   = flags & TABLE_FLAG_SOFTDELETES;
 	const bool assoc = flags & TABLE_FLAG_ASSOCIATED;
+	static constexpr uint64_t i32max = INT32_MAX;
 	
 	if (exmdb_server::is_private()) {
-		if (common_util_get_folder_type(psqlite, folder_id, &folder_type) &&
-		    folder_type == FOLDER_SEARCH)
+		bool is_search = common_util_get_folder_type(psqlite, folder_id, &folder_type) &&
+		                 folder_type == FOLDER_SEARCH;
+		if (!is_search) {
+			auto c = folder_msgcount_read(psqlite, folder_id, del, assoc);
+			if (c.has_value())
+				return {static_cast<int32_t>(std::min(c->first, i32max)),
+				        static_cast<int32_t>(std::min(c->second, i32max))};
+		}
+		if (is_search)
 			snprintf(sql_string, std::size(sql_string),
 			         "SELECT read_state, COUNT(*) FROM messages AS m "
 			         "JOIN search_result AS s ON s.folder_id=%llu "
@@ -845,15 +896,21 @@ cu_folder_counts(sqlite3 *psqlite, uint64_t folder_id, unsigned int flags)
 	}
 
 	std::pair<int32_t, int32_t> result{};
-	snprintf(sql_string, std::size(sql_string),
-	         "SELECT COUNT(*) FROM messages AS m WHERE parent_fid=%llu "
-	         "AND is_deleted=%u AND is_associated=%u",
-	         LLU{folder_id}, del, assoc);
-	auto pstmt = gx_sql_prep(psqlite, sql_string);
-	if (pstmt != nullptr) {
-		if (pstmt.step() == SQLITE_ROW)
-			result.first = pstmt.col_uint64(0);
-		pstmt.finalize();
+	xstmt pstmt;
+	auto c = folder_msgcount_read(psqlite, folder_id, del, assoc);
+	if (c.has_value()) {
+		result.first = static_cast<int32_t>(std::min(c->first, i32max));
+	} else {
+		snprintf(sql_string, std::size(sql_string),
+		         "SELECT COUNT(*) FROM messages AS m WHERE parent_fid=%llu "
+		         "AND is_deleted=%u AND is_associated=%u",
+		         LLU{folder_id}, del, assoc);
+		pstmt = gx_sql_prep(psqlite, sql_string);
+		if (pstmt != nullptr) {
+			if (pstmt.step() == SQLITE_ROW)
+				result.first = pstmt.col_uint64(0);
+			pstmt.finalize();
+		}
 	}
 
 	auto username = exmdb_pf_read_per_user ? exmdb_server::get_public_username() : "";
@@ -2041,6 +2098,26 @@ static GP_RESULT gp_msgprop(proptag_t tag, TAGGED_PROPVAL &pv,
 	case PidTagMidString: /* self-defined proptag */
 		return common_util_get_mid_string(db_conn, id, reinterpret_cast<char **>(&pv.pvalue)) &&
 		       pv.pvalue != nullptr ? GP_ADV : GP_SKIP;
+	case PidTagMessageChangeSeq: { /* self-defined, see db_engine_msg_changeseq */
+		sqlite3_stmt *st = nullptr;
+		if (sqlite3_prepare_v2(db, "SELECT IFNULL((SELECT seq FROM msg_changeseq WHERE message_id=?),"
+		    " (SELECT v FROM msg_changeseq_state WHERE k='base'))", -1, &st, nullptr) != SQLITE_OK) {
+			sqlite3_finalize(st);
+			return GP_SKIP;
+		}
+		sqlite3_bind_int64(st, 1, id);
+		bool have = sqlite3_step(st) == SQLITE_ROW && sqlite3_column_type(st, 0) != SQLITE_NULL;
+		uint64_t seq = have ? sqlite3_column_int64(st, 0) : 0;
+		sqlite3_finalize(st);
+		if (!have)
+			return GP_SKIP;
+		auto v = cu_alloc<uint64_t>();
+		pv.pvalue = v;
+		if (v == nullptr)
+			return GP_ERR;
+		*v = seq;
+		return GP_ADV;
+	}
 	}
 	return GP_UNHANDLED;
 }
@@ -3286,6 +3363,7 @@ BOOL cu_set_properties(mapi_object_type table_type, uint64_t id, cpid_t cpid,
 			case PR_DISPLAY_CC_A:
 			case PR_DISPLAY_BCC_A:
 			case PidTagMidString: /* self-defined proptag */
+			case PidTagMessageChangeSeq: /* self-defined */
 				pproblems->emplace_back(i, ppropvals->ppropval[i].proptag, ecAccessDenied);
 				continue;
 			case PidTagChangeNumber:

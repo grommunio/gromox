@@ -175,6 +175,24 @@ Default: \fI::1\fP
 \fBexmdb_listen_port\fP
 Deprecated in favor of gromox.cfg:exmdb_listen.
 .TP
+\fBexmdb_msgid_index_batch\fP
+Each store keeps an index of the Message-IDs of its messages
+(PR_INTERNET_MESSAGE_ID). Restrictions that require an exact Message-ID are
+answered from it instead of reading the property of every message. Triggers
+keep it current from the moment it is created, the first time a store is
+opened; the messages that existed then are added by a background thread,
+this many per step. The index is used once it is complete. 0 pauses the
+filling.
+.br
+Default: \fI256\fP
+.TP
+\fBexmdb_msgid_index_pause_ms\fP
+The pause between two steps of filling the Message-ID index, in
+milliseconds. The pause is at least twice as long as the reads of the last
+step took, so the filling takes no more than a third of the disk's time.
+.br
+Default: \fI250\fP
+.TP
 \fBexmdb_pf_read_per_user\fP
 Keep public folder read states per user (1) or keep one state for all
 users (0).
@@ -211,6 +229,20 @@ double its size, so ample disk space may be required.)
 .br
 Default: \fIyes\fP
 .TP
+\fBexmdb_table_park_max\fP
+A content table that its client releases is kept, per store, up to this
+many, and handed to the next load of the same folder with the same flags,
+restriction, sort order and code page, as long as nothing in the folder has
+changed meanwhile. Any change to the folder retires it; it is not
+maintained while kept. 0 turns this off. A change takes effect on SIGHUP.
+.br
+Default: \fI8\fP
+.TP
+\fBexmdb_table_park_seconds\fP
+How long a released content table is kept at most.
+.br
+Default: \fI600\fP
+.TP
 \fBexmdb_eph_prefix\fP
 A path for where variadic data files that are process-temporary can be stored.
 This may be used to keep the tables.sqlite3 file off an NFS-backed homedir.
@@ -240,6 +272,14 @@ are not logged this way, so this will not show exmdb_provider invocations from
 exchange_emsmdb(4gx). Note the daemon log level needs to be "debug" (6), too.
 .br
 Default: \fI0\fP
+.TP
+\fBexrpc_slow_ms\fP
+Log every exmdb call that takes at least this many milliseconds (W-5903),
+with what it worked on: folder, table flags, sort order, restriction present,
+rows; never message content. 0 turns the log off. A change takes effect on
+SIGHUP.
+.br
+Default: \fI1000\fP
 .TP
 \fBlisten_ip\fP
 Deprecated in favor of gromox.cfg:exmdb_listen.

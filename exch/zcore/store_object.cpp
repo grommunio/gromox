@@ -888,6 +888,25 @@ static void set_store_lang(store_object *store, const char *locale)
 	 */
 	if (!store->b_private)
 		return;
+	char mloc[32];
+	gx_strlcpy(mloc, locale, std::size(mloc));
+	auto p = strchr(mloc, '.');
+	if (p != nullptr)
+		*p = '\0';
+	p = strchr(mloc, '@');
+	if (p != nullptr)
+		*p = '\0';
+	/*
+	 * grommunio-web writes PR_EC_USER_LANGUAGE along with every
+	 * settings save, i.e. several times per page load. Renaming the 16
+	 * standard folders each time costs 16 change numbers and 16 folder
+	 * writes (plus their notifications) for nothing and undoes any
+	 * renaming the user did. Only a real change of the language renames.
+	 */
+	sql_meta_result mres;
+	if (mysql_adaptor_meta(store->account, WANTPRIV_METAONLY, mres) == 0 &&
+	    strcasecmp(mres.lang.c_str(), mloc) == 0)
+		return;
 	auto lang = folder_namedb_resolve(locale);
 	if (lang == nullptr) {
 		mlog(LV_WARN, "W-1506: %s requested to set folder names to %s, but this language is unknown.",
@@ -910,14 +929,6 @@ static void set_store_lang(store_object *store, const char *locale)
 		}
 	}
 
-	char mloc[32];
-	gx_strlcpy(mloc, locale, std::size(mloc));
-	auto p = strchr(mloc, '.');
-	if (p != nullptr)
-		*p = '\0';
-	p = strchr(mloc, '@');
-	if (p != nullptr)
-		*p = '\0';
 	mysql_adaptor_set_user_lang(store->account, mloc);
 }
 

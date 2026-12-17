@@ -74,5 +74,23 @@ extern void exmdb_pickup_stop();
 extern std::mutex g_exmdbpickup_tlock;
 extern pthread_t g_exmdbpickup_tid;
 extern std::atomic<unsigned int> g_exrpc_debug, g_enable_dam, g_istore_standalone;
+/*
+ * slow-call log. Calls taking at least exrpc_slow_ms (exmdb_provider.cfg,
+ * 0 = off) are logged with what they worked on; the table functions fill
+ * g_exrpc_note for that, since e.g. query_table only names a table id.
+ */
+extern std::atomic<unsigned int> g_exrpc_slow_ms;
+/* table reuse (table.cpp); 0 = off */
+extern std::atomic<unsigned int> g_table_park_max, g_table_park_seconds;
+struct exrpc_note {
+	uint64_t folder_id = 0;
+	int type = -1; /* enum table_type, -1: not a table call */
+	unsigned int flags = 0, nsorts = 0;
+	uint32_t sort_tags[3]{};
+	bool sort_desc[3]{}, restricted = false, accel = false, window = false;
+	/* Message-ID index: -1 not used, -2 not complete yet, else candidates */
+	int msgid = -1;
+};
+extern thread_local exrpc_note g_exrpc_note;
 extern std::atomic<unsigned int> g_dbengine_wanttoend;
 extern std::string g_host_id;
