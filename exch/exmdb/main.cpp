@@ -82,7 +82,10 @@ static constexpr cfg_directive exmdb_cfg_defaults[] = {
 	{"exmdb_private_folder_softdelete", "1", CFG_BOOL},
 	{"exmdb_schema_upgrades", "auto"},
 	{"exmdb_search_nice", "0"},
+	{"exmdb_table_park_max", "8", CFG_SIZE},
+	{"exmdb_table_park_seconds", "600", CFG_SIZE},
 	{"exrpc_debug", "0"},
+	{"exrpc_slow_ms", "1000", CFG_SIZE},
 	{"listen_port", "exmdb_listen_port", CFG_ALIAS},
 	{"max_ext_rule_number", "20", CFG_SIZE},
 	{"max_router_connections", "4095M", CFG_SIZE},
@@ -120,6 +123,9 @@ static bool exmdb_provider_reload(std::shared_ptr<config_file> gxcfg = nullptr,
 		return false;
 	}
 	g_exrpc_debug = pconfig->get_ll("exrpc_debug");
+	g_exrpc_slow_ms = pconfig->get_ll("exrpc_slow_ms");
+	g_table_park_max = pconfig->get_ll("exmdb_table_park_max");
+	g_table_park_seconds = pconfig->get_ll("exmdb_table_park_seconds");
 	gx_sqlite_debug = pconfig->get_ll("sqlite_debug");
 	g_dbg_synth_content = pconfig->get_ll("dbg_synthesize_content");
 	g_enable_dam = parse_bool(pconfig->get_value("enable_dam"));

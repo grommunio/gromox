@@ -78,6 +78,19 @@ struct table_node {
 	int accel_dir = 0;
 	BOOL b_search = false;
 	BOOL b_hint = false; /* is table touched in batch-mode */
+	/*
+	 * a content table its client released (unload_table) stays
+	 * here as a snapshot and is handed to the next load_content_table with
+	 * identical parameters instead of being built again (table.cpp). Any
+	 * change to its folder marks it stale (no maintenance cost for tables
+	 * nobody looks at; a stale one is dropped, never reused). Parked tables
+	 * notify no one. @park_rkey: the serialized restriction, for comparing.
+	 */
+	bool parked = false;
+	/* a change reached the folder since parking: never handed out again */
+	mutable bool park_stale = false;
+	gromox::time_point parked_since{};
+	std::string park_rkey;
 };
 
 struct nsub_node {

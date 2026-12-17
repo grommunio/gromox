@@ -11,6 +11,7 @@
 #include <iconv.h>
 #include <list>
 #include <map>
+#include <optional>
 #include <string>
 #include <unistd.h>
 #include <utility>
@@ -843,6 +844,7 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 		 */
 		ptnode->accel_tag = accel_pair.tag;
 		ptnode->accel_dir = accel_pair.dir;
+		g_exrpc_note.accel = true;
 		psorts = nullptr;
 	}
 	if (NULL != psorts) {
@@ -1282,6 +1284,133 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 	return FALSE;
 }
 
+/*
+ * table reuse. A client (webmail through zcore, EWS, Outlook) loads a
+ * content table, reads a page of it and releases it, and does the same again
+ * on its next request: every time the whole table is built anew (for a sorted
+ * one, every message's sort keys read). A released content table is therefore
+ * parked: it stays in the table list as a snapshot, notifies no one, and the
+ * next load_content_table with the same folder, flags, code page, user
+ * (public stores), restriction and sort order gets it back, as long as
+ * nothing in its folder changed meanwhile (any add/delete/modify marks it
+ * stale in db_engine.cpp: no maintenance cost for parked tables, and reuse
+ * never depends on incremental maintenance being exact). At most
+ * exmdb_table_park_max per mailbox, for exmdb_table_park_seconds.
+ * Categorized and multi-value-instance tables are not parked (they carry
+ * expand/collapse state of their client).
+ */
+static bool table_parkable(const table_node &t)
+{
+	return g_table_park_max > 0 && t.type == table_type::content &&
+	       !t.cloned && t.instance_tag == 0 &&
+	       (t.psorts == nullptr || t.psorts->ccategories == 0);
+}
+
+/* the restriction as bytes ("" for none); nullopt if it cannot be serialized */
+static std::optional<std::string> park_rkey(const RESTRICTION *r)
+{
+	if (r == nullptr)
+		return std::string();
+	EXT_PUSH ep;
+	if (!ep.init(nullptr, 0, 0) || ep.p_restriction(*r) != pack_result::ok)
+		return std::nullopt;
+	return std::string(reinterpret_cast<const char *>(ep.m_udata), ep.m_offset);
+}
+
+static bool park_sorts_equal(const table_node &t, const SORTORDER_SET *s)
+{
+	if (t.accel_dir != 0)
+		return s != nullptr && s->count == 1 && s->ccategories == 0 &&
+		       PROP_TAG(s->psort[0].type, s->psort[0].propid) == t.accel_tag &&
+		       (s->psort[0].table_sort == TABLE_SORT_ASCEND ? 1 : -1) == t.accel_dir;
+	auto a = t.psorts;
+	if (a == nullptr || s == nullptr)
+		return a == nullptr && s == nullptr;
+	if (a->count != s->count || a->ccategories != s->ccategories ||
+	    a->cexpanded != s->cexpanded)
+		return false;
+	for (unsigned int i = 0; i < a->count; ++i)
+		if (a->psort[i].type != s->psort[i].type ||
+		    a->psort[i].propid != s->psort[i].propid ||
+		    a->psort[i].table_sort != s->psort[i].table_sort)
+			return false;
+	return true;
+}
+
+/*
+ * Moves parked tables past their time, and the oldest beyond the limit, into
+ * @gone; their t$id tables are dropped by the caller after the lock is gone.
+ */
+static void park_expire(std::list<table_node> &table_list, std::list<table_node> &gone)
+{
+	auto now = tp_now();
+	auto ttl = std::chrono::seconds(g_table_park_seconds.load());
+	size_t parked = 0;
+	for (auto it = table_list.begin(); it != table_list.end(); ) {
+		auto next = std::next(it);
+		if (it->parked && (it->park_stale || now - it->parked_since > ttl))
+			gone.splice(gone.end(), table_list, it);
+		else if (it->parked)
+			++parked;
+		it = next;
+	}
+	while (parked > g_table_park_max) {
+		auto oldest = table_list.end();
+		for (auto it = table_list.begin(); it != table_list.end(); ++it)
+			if (it->parked && (oldest == table_list.end() ||
+			    it->parked_since < oldest->parked_since))
+				oldest = it;
+		if (oldest == table_list.end())
+			break;
+		gone.splice(gone.end(), table_list, oldest);
+		--parked;
+	}
+}
+
+static void park_drop(db_conn &db, const std::list<table_node> &gone)
+{
+	for (const auto &t : gone)
+		if (db.eph_exec(fmt::format("DROP TABLE t{}", t.table_id)) != SQLITE_OK)
+			/* ignore - table ids are never reused */;
+}
+
+/* A parked table equal to this load, handed over to the caller; nullptr if none. */
+static table_node *park_take(db_base &dbase, uint64_t fid_val, cpid_t cpid,
+    const char *username, uint8_t table_flags, const RESTRICTION *prestriction,
+    const SORTORDER_SET *psorts)
+{
+	if (g_table_park_max == 0)
+		return nullptr;
+	auto key = park_rkey(prestriction);
+	if (!key.has_value())
+		return nullptr;
+	auto ttl = std::chrono::seconds(g_table_park_seconds.load());
+	auto now = tp_now();
+	bool pvt = exmdb_server::is_private();
+	for (auto &t : dbase.tables.table_list) {
+		if (!t.parked || t.park_stale || t.folder_id != fid_val || t.table_flags != table_flags ||
+		    t.cpid != cpid || now - t.parked_since > ttl ||
+		    t.park_rkey != *key || !park_sorts_equal(t, psorts))
+			continue;
+		if (!pvt && strcmp(znul(t.username), znul(username)) != 0)
+			continue;
+		auto rid = exmdb_server::get_remote_id();
+		char *nrid = nullptr;
+		if (rid != nullptr && (nrid = strdup(rid)) == nullptr)
+			return nullptr;
+		if (t.remote_id != nullptr)
+			free(t.remote_id);
+		t.remote_id = nrid;
+		t.parked = false;
+		t.park_rkey.clear();
+		t.b_hint = false;
+		mlog(LV_DEBUG, "exmdb: %s: reusing parked table %u (folder 0x%llx)",
+		        exmdb_server::get_dir(), t.table_id, LLU{t.folder_id});
+		return &t;
+	}
+	return nullptr;
+}
+
 /**
  * @ptable_id:  Output table id
  * @username:   Used for retrieving public store readstates
@@ -1312,6 +1441,14 @@ BOOL exmdb_server::load_content_table(const char *dir, cpid_t cpid,
 	*ptable_id = 0;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	auto fid_val = folder_id.gcv();
+	auto parked = park_take(*dbase, fid_val, cpid, username, table_flags,
+	              prestriction, psorts);
+	if (parked != nullptr) {
+		*ptable_id = parked->table_id;
+		*prow_count = 0;
+		g_exrpc_note.accel = parked->accel_dir != 0;
+		return table_sum_table_count(*pdb, parked->table_id, prow_count);
+	}
 	return table_load_content_table(*pdb, dbase, cpid, fid_val, username,
 	       table_flags, prestriction, psorts, exmdb_server::get_remote_id(),
 	       ptable_id, prow_count);
@@ -1342,12 +1479,31 @@ BOOL exmdb_server::reload_content_table(const char *dir, uint32_t table_id)
 	snprintf(sql_string, std::size(sql_string), "DROP TABLE t%u", table_id);
 	if (pdb->eph_exec(sql_string) != SQLITE_OK)
 		/* ignore; the id won't be reused anyway */;
+	if (ptnode->parked)
+		/* nobody uses it; the next load builds it fresh */
+		return TRUE;
+	/*
+	 * an accel-sorted table keeps its order only in accel_tag/
+	 * accel_dir (psorts is null), so give that back to the loader;
+	 * the reload used to come back unsorted.
+	 */
+	SORT_ORDER accel_so{};
+	SORTORDER_SET accel_set{};
+	const SORTORDER_SET *sorts = ptnode->psorts;
+	if (ptnode->accel_dir != 0) {
+		accel_so.type = PROP_TYPE(ptnode->accel_tag);
+		accel_so.propid = PROP_ID(ptnode->accel_tag);
+		accel_so.table_sort = ptnode->accel_dir > 0 ? TABLE_SORT_ASCEND : TABLE_SORT_DESCEND;
+		accel_set.count = 1;
+		accel_set.psort = &accel_so;
+		sorts = &accel_set;
+	}
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::read);
 	if (!sql_transact)
 		return false;
 	b_result = table_load_content_table(*pdb, dbase, ptnode->cpid,
 			ptnode->folder_id, ptnode->username, ptnode->table_flags,
-			ptnode->prestriction, ptnode->psorts, ptnode->remote_id,
+			ptnode->prestriction, sorts, ptnode->remote_id,
 			&table_id, &row_count);
 	pdb->notify_cttbl_reload(table_id, *dbase, notifq);
 	dg_notify(std::move(notifq));
@@ -1647,6 +1803,24 @@ BOOL exmdb_server::unload_table(const char *dir, uint32_t table_id)
 	            [&](const table_node &t) { return t.table_id == table_id; });
 	if (iter == table_list.end())
 		return TRUE;
+	if (iter->parked)
+		return TRUE;
+	if (table_parkable(*iter)) {
+		auto key = park_rkey(iter->prestriction);
+		if (key.has_value()) {
+			iter->parked = true;
+			iter->park_stale = false;
+			iter->parked_since = tp_now();
+			iter->park_rkey = std::move(*key);
+			iter->b_hint = false;
+			std::list<table_node> gone;
+			park_expire(table_list, gone);
+			dbase.reset();
+			mlog(LV_DEBUG, "exmdb: %s: parked table %u, dropped %zu", dir, table_id, gone.size());
+			park_drop(*pdb, gone);
+			return TRUE;
+		}
+	}
 
 	std::list<table_node> holder;
 	holder.splice(holder.end(), table_list, iter);
@@ -2133,6 +2307,28 @@ static bool query_rule(db_conn &db, cpid_t cpid, uint32_t table_id,
  * XXX: But that's stupid for rules, which are not objects and cannot be opened
  * any other way.
  */
+/* what the table of this call is, for the slow-call log (parser.cpp) */
+static void exrpc_note_table(const table_node &t)
+{
+	auto &n = g_exrpc_note;
+	n.folder_id = t.folder_id;
+	n.type = static_cast<int>(t.type);
+	n.flags = t.table_flags;
+	n.restricted = t.prestriction != nullptr;
+	n.accel = t.accel_dir != 0;
+	n.nsorts = 0;
+	if (n.accel) {
+		n.sort_tags[0] = t.accel_tag;
+		n.sort_desc[0] = t.accel_dir < 0;
+		n.nsorts = 1;
+	} else if (t.psorts != nullptr) {
+		for (unsigned int i = 0; i < t.psorts->count && n.nsorts < std::size(n.sort_tags); ++i, ++n.nsorts) {
+			n.sort_tags[n.nsorts] = PROP_TAG(t.psorts->psort[i].type, t.psorts->psort[i].propid);
+			n.sort_desc[n.nsorts] = t.psorts->psort[i].table_sort != TABLE_SORT_ASCEND;
+		}
+	}
+}
+
 BOOL exmdb_server::query_table(const char *dir, const char *username,
     cpid_t cpid, uint32_t table_id, proptag_cspan pproptags,
     uint32_t start_pos, int32_t row_needed, TARRAY_SET *pset) try
@@ -2147,6 +2343,7 @@ BOOL exmdb_server::query_table(const char *dir, const char *username,
 	auto ptnode = dbase->find_table(table_id);
 	if (ptnode == nullptr)
 		return TRUE;
+	exrpc_note_table(*ptnode);
 	if (!exmdb_server::is_private())
 		exmdb_server::set_public_username(username);
 	auto cl_0 = HX::make_scope_exit([]() STATIC_IN_CXX23 { exmdb_server::set_public_username(nullptr); });

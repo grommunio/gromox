@@ -23,6 +23,7 @@
 #include <vector>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <fmt/core.h>
 #include <libHX/io.h>
 #include <libHX/socket.h>
 #include <libHX/string.h>
@@ -77,6 +78,9 @@ static gromox::atomic_bool g_exmdblisten_stop, g_exmdbpickup_running;
 static std::vector<std::string> g_acl_list;
 static listener_ctx exmdb_listen_ctx;
 std::atomic<unsigned int> g_enable_dam, g_istore_standalone, g_dbengine_wanttoend;
+std::atomic<unsigned int> g_exrpc_slow_ms{1000};
+std::atomic<unsigned int> g_table_park_max{8}, g_table_park_seconds{600};
+thread_local exrpc_note g_exrpc_note;
 std::string g_host_id;
 pthread_t g_exmdbpickup_tid;
 std::mutex g_exmdbpickup_tlock;
@@ -262,13 +266,91 @@ static BOOL exmdb_parser_dispatch2(const exreq *prequest, std::unique_ptr<exresp
 	return false;
 }
 
+static std::string exrpc_sorts(const SORTORDER_SET *s)
+{
+	std::string out;
+	if (s == nullptr)
+		return out;
+	for (unsigned int i = 0; i < s->count; ++i)
+		out += fmt::format("{}{:x}{}", i == 0 ? " sort=" : ",",
+		       static_cast<uint32_t>(PROP_TAG(s->psort[i].type, s->psort[i].propid)),
+		       s->psort[i].table_sort == TABLE_SORT_ASCEND ? "+" : "-");
+	if (s->ccategories > 0)
+		out += fmt::format(" categories={}", s->ccategories);
+	return out;
+}
+
+/* what a slow call worked on (never message content) */
+static std::string exrpc_slow_detail(const exreq *rq, const exresp *rs)
+{
+	const auto &n = g_exrpc_note;
+	std::string out;
+	switch (rq->call_id) {
+	case exmdb_callid::load_content_table: {
+		auto q = static_cast<const exreq_load_content_table *>(rq);
+		out = fmt::format(" folder=0x{:x} flags=0x{:x}{}{}{}", q->folder_id.gcv(),
+		      q->table_flags, exrpc_sorts(q->psorts),
+		      q->prestriction != nullptr ? " restricted" : "", n.accel ? " accel" : "");
+		if (rs != nullptr)
+			out += fmt::format(" rows={}", static_cast<const exresp_load_content_table *>(rs)->row_count);
+		return out;
+	}
+	case exmdb_callid::load_hierarchy_table: {
+		auto q = static_cast<const exreq_load_hierarchy_table *>(rq);
+		out = fmt::format(" folder=0x{:x} flags=0x{:x}{}", q->folder_id.gcv(),
+		      q->table_flags, q->prestriction != nullptr ? " restricted" : "");
+		if (rs != nullptr)
+			out += fmt::format(" rows={}", static_cast<const exresp_load_hierarchy_table *>(rs)->row_count);
+		return out;
+	}
+	case exmdb_callid::query_table: {
+		auto q = static_cast<const exreq_query_table *>(rq);
+		out = fmt::format(" table={} start={} want={} columns={}", q->table_id,
+		      q->start_pos, q->row_needed, q->pproptags.size());
+		if (rs != nullptr)
+			out += fmt::format(" rows={}", static_cast<const exresp_query_table *>(rs)->set.count);
+		break;
+	}
+	case exmdb_callid::read_message:
+		return fmt::format(" message=0x{:x}", static_cast<const exreq_read_message *>(rq)->message_id.gcv());
+	case exmdb_callid::get_message_properties:
+		return fmt::format(" message=0x{:x}", static_cast<const exreq_get_message_properties *>(rq)->message_id.gcv());
+	default:
+		break;
+	}
+	if (n.type >= 0) {
+		static constexpr const char *names[] = {"hierarchy", "content", "permission", "rule"};
+		out += fmt::format(" {} folder=0x{:x} flags=0x{:x}",
+		       static_cast<size_t>(n.type) < std::size(names) ? names[n.type] : "table",
+		       n.folder_id, n.flags);
+		for (unsigned int i = 0; i < n.nsorts && i < std::size(n.sort_tags); ++i)
+			out += fmt::format("{}{:x}{}", i == 0 ? " sort=" : ",", n.sort_tags[i], n.sort_desc[i] ? "-" : "+");
+		if (n.restricted)
+			out += " restricted";
+		if (n.accel)
+			out += " accel";
+	}
+	return out;
+}
+
 static BOOL exmdb_parser_dispatch(const exreq *prequest, std::unique_ptr<exresp> &presponse)
 {
 	auto tstart = tp_now();
 	exmdb_server::set_dir(prequest->dir);
+	g_exrpc_note = {};
 	auto ret = exmdb_parser_dispatch2(prequest, presponse);
 	if (ret)
 		presponse->call_id = prequest->call_id;
+	auto slow = g_exrpc_slow_ms.load();
+	if (slow != 0) {
+		auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(tp_now() - tstart).count();
+		if (ms >= slow)
+			mlog(LV_NOTICE, "W-5903: slow exmdb call %s %lld ms %s%s%s",
+			        exmdb_rpc_idtoname(prequest->call_id),
+			        static_cast<long long>(ms), znul(prequest->dir),
+			        ret ? "" : " FAILED",
+			        exrpc_slow_detail(prequest, ret ? presponse.get() : nullptr).c_str());
+	}
 	auto dbg = g_exrpc_debug.load();
 	if (dbg == 0)
 		return ret;

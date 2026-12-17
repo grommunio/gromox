@@ -598,7 +598,7 @@ table_node::table_node(const table_node &o, clone_t) :
 	prestriction(o.prestriction), psorts(o.psorts),
 	instance_tag(o.instance_tag), extremum_tag(o.extremum_tag),
 	header_id(o.header_id), accel_tag(o.accel_tag), accel_dir(o.accel_dir),
-	b_search(o.b_search), b_hint(o.b_hint)
+	b_search(o.b_search), b_hint(o.b_hint), parked(o.parked)
 {}
 
 table_node::~table_node()
@@ -2023,6 +2023,9 @@ static inline void *pick_single_val(proptype_t type, void *mv, size_t j)
 
 static db_conn::ID_ARRAYS table_to_idarray(const table_node &o)
 {
+	if (o.parked)
+		/* a parked table has no client to tell */
+		return {};
 	return db_conn::ID_ARRAYS{{o.remote_id, {o.table_id}}};
 }
 
@@ -2150,6 +2153,125 @@ static int ctar_unsorted(db_conn &db, const table_node &table,
 	return 0;
 }
 
+/*
+ * does message @message_id (sort values @propvals) go before row
+ * @inst? Same rule as the walk in ctar_uncateg_sort: first differing key in
+ * its direction, then message_id in the primary direction.
+ */
+static int ctar_goes_before(db_conn &db, const table_node &table,
+    uint64_t message_id, const TAGGED_PROPVAL *propvals, const proptype_t *sort_type,
+    const bool *sort_asc, size_t sort_count, uint64_t inst)
+{
+	for (size_t i = 0; i < sort_count; ++i) {
+		void *pvalue = nullptr;
+		if (!cu_get_property(MAPI_MESSAGE, inst, table.cpid, db,
+		    propvals[i].proptag, &pvalue))
+			return -1;
+		auto result = db_engine_compare_propval(sort_type[i], propvals[i].pvalue, pvalue);
+		if (result != 0)
+			return (sort_asc[i] && result < 0) || (!sort_asc[i] && result > 0);
+	}
+	return (sort_asc[0] && message_id < inst) || (!sort_asc[0] && message_id > inst);
+}
+
+static bool ctar_row_at(db_conn &db, uint32_t table_id, uint32_t idx,
+    uint64_t &row_id, uint64_t &inst_id)
+{
+	char qstr[96];
+	snprintf(qstr, std::size(qstr), "SELECT row_id, inst_id FROM t%u WHERE idx=%u",
+	         table_id, idx);
+	auto stm = db.eph_prep(qstr);
+	if (stm == nullptr || stm.step() != SQLITE_ROW)
+		return false;
+	row_id  = stm.col_int64(0);
+	inst_id = stm.col_int64(1);
+	return true;
+}
+
+/*
+ * Sets idx/row ids the way the walk would leave them. Returns 1 if done,
+ * 0 to fall back to the walk, -1 on error.
+ */
+static int ctar_bisect(db_conn &db, const table_node &table, uint64_t message_id,
+    const TAGGED_PROPVAL *propvals, const proptype_t *sort_type, const bool *sort_asc,
+    size_t sort_count, uint32_t &idx, uint64_t &row_id, uint64_t &inst_id,
+    uint64_t &row_id1, uint64_t &inst_id1, bool &b_break)
+{
+	char qstr[96];
+	snprintf(qstr, std::size(qstr), "SELECT COUNT(*), MIN(idx), MAX(idx) FROM t%u", table.table_id);
+	auto stm = db.eph_prep(qstr);
+	if (stm == nullptr || stm.step() != SQLITE_ROW)
+		return 0;
+	uint32_t n = stm.col_int64(0);
+	if (n == 0)
+		return 1; /* empty: idx stays 0 */
+	if (stm.col_int64(1) != 1 || stm.col_int64(2) != n)
+		return 0;
+	stm.finalize();
+	uint32_t lo = 1, hi = n + 1; /* first idx the message goes before; n+1: none */
+	while (lo < hi) {
+		uint32_t mid = lo + (hi - lo) / 2;
+		uint64_t r = 0, inst = 0;
+		if (!ctar_row_at(db, table.table_id, mid, r, inst))
+			return 0;
+		auto before = ctar_goes_before(db, table, message_id, propvals,
+		              sort_type, sort_asc, sort_count, inst);
+		if (before < 0)
+			return -1;
+		if (before)
+			hi = mid;
+		else
+			lo = mid + 1;
+	}
+	if (lo > n) {
+		/* after the last row */
+		if (!ctar_row_at(db, table.table_id, n, row_id1, inst_id1))
+			return 0;
+		idx = n;
+		b_break = false;
+		return 1;
+	}
+	if (!ctar_row_at(db, table.table_id, lo, row_id1, inst_id1))
+		return 0;
+	if (lo > 1 && !ctar_row_at(db, table.table_id, lo - 1, row_id, inst_id))
+		return 0;
+	idx = lo;
+	b_break = true;
+	return 1;
+}
+
+/*
+ * an accel (msgtime_index) table keeps rows in (time, message_id)
+ * order, but a modified message was only reported, never moved, so a changed
+ * delivery/submit/modification time left it at its old place. True if the
+ * row now sits out of order between its neighbours (then it is deleted and
+ * inserted again, as for stbl-sorted tables).
+ */
+static bool accel_row_misplaced(db_conn &db, const table_node &table, uint64_t message_id)
+{
+	char qstr[128];
+	snprintf(qstr, std::size(qstr), "SELECT idx FROM t%u WHERE inst_id=%llu AND inst_num=0",
+	         table.table_id, LLU{message_id});
+	auto stm = db.eph_prep(qstr);
+	if (stm == nullptr || stm.step() != SQLITE_ROW)
+		return false;
+	uint32_t idx = stm.col_int64(0);
+	stm.finalize();
+	TAGGED_PROPVAL pv{table.accel_tag, nullptr};
+	if (!cu_get_property(MAPI_MESSAGE, message_id, table.cpid, db, pv.proptag, &pv.pvalue))
+		return false;
+	proptype_t type = PROP_TYPE(table.accel_tag);
+	bool asc = table.accel_dir > 0;
+	uint64_t r = 0, inst = 0;
+	if (idx > 1 && ctar_row_at(db, table.table_id, idx - 1, r, inst) &&
+	    ctar_goes_before(db, table, message_id, &pv, &type, &asc, 1, inst) == 1)
+		return true;
+	if (ctar_row_at(db, table.table_id, idx + 1, r, inst) &&
+	    ctar_goes_before(db, table, message_id, &pv, &type, &asc, 1, inst) == 0)
+		return true;
+	return false;
+}
+
 /**
  * Uncategorized sort, or an accel/msgtime_index table (psorts is null; the
  * single sort key lives in accel_tag/accel_dir). Compute the insertion point
@@ -2184,15 +2306,26 @@ static int ctar_uncateg_sort(db_conn &db, const table_node &table,
 		    &propvals[i].pvalue))
 			return -1;
 	char qstr[148];
-	snprintf(qstr, std::size(qstr), "SELECT row_id, inst_id,"
-		" idx FROM t%u ORDER BY idx ASC", table.table_id);
-	auto stm = db.eph_prep(qstr);
-	if (stm == nullptr)
-		return 0;
-
 	uint32_t idx = 0;
 	uint64_t row_id = 0, row_id1 = 0, inst_id = 0, inst_id1 = 0;
 	bool b_break = false;
+	/*
+	 * the rows are in sort order, so find the first row the new
+	 * message goes before by bisection over idx: O(log n) sort-key reads.
+	 * The whole table used to be walked, reading every row's sort keys
+	 * from the message store (66k reads for a 66k-message Inbox, per open
+	 * table, per new message). Falls back to that walk if idx has a gap.
+	 */
+	int bis = ctar_bisect(db, table, message_id, propvals, sort_type,
+	          sort_asc, sort_count, idx, row_id, inst_id, row_id1, inst_id1, b_break);
+	if (bis < 0)
+		return -1;
+	snprintf(qstr, std::size(qstr), "SELECT row_id, inst_id,"
+		" idx FROM t%u ORDER BY idx ASC", table.table_id);
+	auto stm = db.eph_prep(bis > 0 ? "SELECT 1 WHERE 0" : qstr);
+	if (stm == nullptr)
+		return 0;
+
 	while (stm.step() == SQLITE_ROW) {
 		row_id   = row_id1;
 		inst_id  = inst_id1;
@@ -2325,6 +2458,11 @@ static void dbeng_notify_cttbl_add_row(db_conn &db, uint64_t folder_id,
 		if (ptable->type != table_type::content ||
 		    folder_id != ptable->folder_id)
 			continue;
+		if (ptable->parked) {
+			/* a parked snapshot is not maintained, just retired */
+			ptable->park_stale = true;
+			continue;
+		}
 		if (!!(ptable->table_flags & TABLE_FLAG_ASSOCIATED) == !b_fai)
 			continue;
 		if (!!(ptable->table_flags & TABLE_FLAG_SOFTDELETES) == !b_del)
@@ -3112,6 +3250,11 @@ static void dbeng_notify_cttbl_delete_row(db_conn &db, uint64_t folder_id,
 		if (ptable->type != table_type::content ||
 		    folder_id != ptable->folder_id)
 			continue;
+		if (ptable->parked) {
+			/* a parked snapshot is not maintained, just retired */
+			ptable->park_stale = true;
+			continue;
+		}
 		if (dbase.tables.b_batch && ptable->b_hint)
 			continue;
 
@@ -3717,6 +3860,11 @@ static void dbeng_notify_cttbl_modify_row(db_conn &db, uint64_t folder_id,
 		if (ptable->type != table_type::content ||
 		    folder_id != ptable->folder_id)
 			continue;
+		if (ptable->parked) {
+			/* a parked snapshot is not maintained, just retired */
+			ptable->park_stale = true;
+			continue;
+		}
 		if (ptable->instance_tag == 0)
 			snprintf(sql_string, std::size(sql_string), "SELECT count(*) "
 				"FROM t%u WHERE inst_id=%llu AND inst_num=0",
@@ -3726,10 +3874,24 @@ static void dbeng_notify_cttbl_modify_row(db_conn &db, uint64_t folder_id,
 							" FROM t%u WHERE inst_id=%llu",
 							ptable->table_id, LLU{message_id});
 		auto pstmt = pdb->eph_prep(sql_string);
-		if (pstmt == nullptr || pstmt.step() != SQLITE_ROW ||
-		    sqlite3_column_int64(pstmt, 0) == 0)
+		if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
 			continue;
+		bool b_present = sqlite3_column_int64(pstmt, 0) != 0;
 		pstmt.finalize();
+		/*
+		 * a modified message can start or stop matching the
+		 * table's restriction. Only rows already in the table used to be
+		 * updated, so it was never added (or removed). The refresh below
+		 * deletes and re-adds, and both steps evaluate the restriction.
+		 */
+		if (ptable->prestriction != nullptr && ptable->instance_tag == 0 &&
+		    (ptable->psorts == nullptr || ptable->psorts->ccategories == 0) &&
+		    !(dbase.tables.b_batch && ptable->b_hint) &&
+		    cu_eval_msg_restriction(db, ptable->cpid, message_id,
+		    ptable->prestriction) != b_present)
+			goto REFRESH_TABLE;
+		if (!b_present)
+			continue;
 		if (NULL == pmodified_row) {
 			pmodified_row = &datagram.db_notify;
 			if (!common_util_get_message_parent_folder(pdb->psqlite,
@@ -3738,6 +3900,9 @@ static void dbeng_notify_cttbl_modify_row(db_conn &db, uint64_t folder_id,
 		}
 		datagram.id_array[0] = ptable->table_id; // reserved earlier
 		if (NULL == ptable->psorts) {
+			if (ptable->accel_dir != 0 &&
+			    accel_row_misplaced(db, *ptable, message_id))
+				goto REFRESH_TABLE;
 			if (ptable->table_flags & TABLE_FLAG_NONOTIFICATIONS)
 				continue;
 			pmodified_row->row_folder_id = row_folder_id;
@@ -4214,7 +4379,7 @@ static void dbeng_notify_cttbl_modify_row(db_conn &db, uint64_t folder_id,
 		}
  REFRESH_TABLE:
 		auto &stor = tmp_list.emplace_back(*ptable, table_node::clone_t{});
-		if (ptable->psorts->ccategories != 0)
+		if (ptable->psorts != nullptr && ptable->psorts->ccategories != 0)
 			stor.table_flags |= TABLE_FLAG_NONOTIFICATIONS;
 
 		/* Else, some methods will need to be written */
@@ -4239,7 +4404,7 @@ static void dbeng_notify_cttbl_modify_row(db_conn &db, uint64_t folder_id,
 			if (ptable->table_id != ptnode->table_id)
 				continue;
 			ptnode->header_id = ptable->header_id;
-			if (ptable->psorts->ccategories == 0 ||
+			if (ptable->psorts == nullptr || ptable->psorts->ccategories == 0 ||
 			    (ptnode->table_flags & TABLE_FLAG_NONOTIFICATIONS))
 				break;
 			datagram.db_notify.type = ptnode->b_search ?
