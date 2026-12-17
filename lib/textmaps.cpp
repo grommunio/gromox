@@ -375,7 +375,11 @@ const char *meeting_subject_prefix(const char *locale, const char *key) try
 }
 
 /**
- * @locale:	user language, e.g. the EWS MailboxCulture
+ * @locale:	Language identifier
+ *
+ * Ideally, @locale should be an XPG identifier, because that is what we use
+ * most of the time, but as a transient measure, any identifier which is
+ * present in search_keywords.txt is usable.
  *
  * Returns the words of data/search_keywords.txt for @locale in folded case,
  * mapping to their name on the left-hand side, or nullptr.

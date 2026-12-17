@@ -53,10 +53,18 @@ static constexpr Keyword date_keywords[] = {
 	{"received", Field::received}, {"sent", Field::sent},
 };
 
-/* @name in English or in the language of @locale */
+/**
+ * @name:   name in English or in the language of @locale
+ * @locale: BCP-47 identifier
+ */
 static std::optional<Field> find_keyword(std::span<const Keyword> table,
     std::string_view name, const char *locale)
 {
+	/*
+	 * XXX: Missing translation from BCP-47 to XPG. It is mostly
+	 * compatible, because lib/textmaps.cpp substitutes s/-/_/, but that
+	 * won't work for sr-Cyrl-RS <=> sr_RS / sr-Latn-RS <=> sr_RS@latin.
+	 */
 	auto en = gromox::search_keyword(locale, name);
 	if (en != nullptr)
 		name = en;

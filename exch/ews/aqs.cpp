@@ -270,6 +270,7 @@ static std::optional<bool> bool_value(const std::string &v, const char *locale)
 SRestriction parser::term(const token &t)
 {
 	const auto &v = t.text;
+	/* XXX: Missing translation from BCP-47 to XPG. */
 	auto field = search_keyword(env.locale, t.field);
 	if (field == nullptr)
 		field = t.field.c_str();
