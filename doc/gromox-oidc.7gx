@@ -125,8 +125,9 @@ rejected. The raw Host header is validated. Forwarded headers do not select the
 authority.
 .TP
 \fBauthority\fP
-Default auto: derive https://HOST/adfs from the validated Host. An explicit
-HTTPS URL must have the /adfs path. Requests still require an allowed Host.
+Default auto: derive https://\fIhost\fP/adfs from the validated Host. An
+explicit HTTPS URL must have the /adfs path. Requests still require an allowed
+Host.
 .TP
 \fBresources\fP
 Optional nonempty array of exact Microsoft resource URLs. If omitted, only
@@ -242,6 +243,52 @@ and port numbers are not allowed in this list.
 The XPI adds a custom OAuth provider to Thunderbird. Configure the mail account
 to use OAuth2 and TLS, and enable the corresponding HTTP or IMAP verifier with
 its fixed audience. Outgoing SMTP authentication is configured separately.
+.SH Reverse proxy
+A reverse proxy in front of gromox-http must relay the locations /adfs/, /oidc/
+and the exact path /common/v2.0/.well-known/openid-configuration to
+gromox-http, in addition to others like /mapi/. Without these paths being
+relayed, Outlook receives the Bearer challenge but cannot reach the advertised
+authority, and adding the account fails. The proxy must pass on the Host header
+of the client request, because the bridge derives the authority from it and
+answers only for public_hosts. The proxy must not log the query strings or
+request bodies of the /adfs/ paths. The hiddenform adjustment belongs in the
+proxy location for Keycloak's /auth/realms (see doc/oidc-interop.rst).
+.SH Troubleshooting
+In mixed mode, Outlook keeps using Basic or Negotiate without any error when it
+receives no usable Bearer challenge. A POST to /Autodiscover/Autodiscover.xml
+with the header "Authorization: Bearer" and no token must be answered with HTTP
+401 and a "WWW-Authenticate: Bearer" challenge whose authorization_uri is
+https://\fIhost\fP/adfs/oauth2/authorize. When this challenge is missing, two
+conditions need to be tested.
+.IP 1. 4
+http_auth_outlook must be "mixed" or "oidc", and gromox-http must have been
+restarted after the change.
+.IP 2. 4
+The hostname used by the client, including a separate Autodiscover host, must
+be listed in the public_hosts variable of the oidc_bridge.json file.
+.PP
+When the challenge is present but Outlook never opens a sign-in window, the
+Windows authority trust or EnableExchangeOnPremModernAuth is missing, or
+Outlook was not restarted after these settings were deployed. When the
+sign-in window opens but fails, then three conditions need to be tested.
+.IP 1. 4
+https://\fIhost\fP/adfs/.well-known/openid-configuration must answer with HTTP
+200 through the reverse proxy. HTTP 404 means that the proxy does not forward
+/adfs/. HTTP 503 means that the bridge cannot complete Keycloak discovery:
+gromox-http must reach keycloak_issuer over HTTPS with a certificate that it
+trusts (see ca_file).
+.IP 2. 4
+Keycloak must know the Outlook client with the exact broker redirect URI (see
+doc/oidc-keycloak.rst). Otherwise, Keycloak shows an error page in place of its
+sign-in form.
+.IP 3. 4
+Error 0xCAA90019 from the Windows broker after a successful Keycloak sign-in
+indicates that the hiddenform adjustment is missing.
+.PP
+When the sign-in completes but Outlook still asks for a password, gromox-http
+rejects the token and logs "HTTP bearer auth rejected" with the reason. Compare
+the issuer, audience and identity claim of the token with oidc_issuer,
+oidc_audiences and oidc_userid_claim, see \fBoidc_adaptor\fP(4gx).
 .SH Validation
 Validate interactive sign-in, Bearer mailbox access and automatic refresh on the
 deployed client versions. Keep TLS enabled and private backend listeners
