@@ -4,10 +4,16 @@
 #include <algorithm>
 #include <atomic>
 #include <climits>
+#include <compare>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <limits>
+#include <list>
+#include <mutex>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 #include <libHX/ctype_helper.h>
@@ -3344,8 +3350,8 @@ sFolder update_folder(const context &ctx, const sFolderSpec &folder,
 
 namespace {
 
-/* Largest page that EXC returns */
-static constexpr int64_t searchPageSize = 25;
+/* Largest first and largest later page that EXC returns */
+static constexpr int64_t searchPageSize = 25, searchPageMax = 200;
 /* SortKey counts .NET ticks, whose epoch is 1600 years before FILETIME */
 static constexpr int64_t searchTickOffset = 504911232000000000LL;
 
@@ -3365,10 +3371,96 @@ struct SearchFolder {
 	bool hidePrivate = false;
 };
 
+/* @folder: Index into the SearchFolder or SearchCursor::Group list */
 struct SearchHit {
 	uint64_t time = 0, mid = 0;
 	size_t folder = 0;
+
+	auto operator<=>(const SearchHit &o) const {
+		return std::pair(time, eid_t(mid).gcv()) <=>
+		       std::pair(o.time, eid_t(o.mid).gcv());
+	}
 };
+
+/* Hits of a search so far, for the next page of its session */
+struct SearchCursor {
+	/*
+	 * Folders of one store with one restriction. @time and @mid are where
+	 * search_messages goes on.
+	 */
+	struct Group {
+		std::string dir;
+		std::vector<eid_t> fids;
+		bool hidePrivate = false;
+		uint64_t time = UINT64_MAX, mid = UINT64_MAX;
+		std::deque<SearchHit> pending;
+		bool done = false;
+	};
+
+	std::string key;
+	std::vector<Group> groups;
+	std::vector<SearchHit> hits;
+	bool done = false;
+	gromox::time_point used;
+};
+
+static constexpr size_t searchCursorMax = 64;
+static constexpr auto searchCursorLife = std::chrono::minutes(15);
+static std::mutex searchCursorLock;
+static std::list<SearchCursor> searchCursors;
+
+/* The cursor stays out of the cache while a request uses it */
+static std::optional<SearchCursor> searchCursorTake(const std::string &key)
+{
+	std::lock_guard lk(searchCursorLock);
+	auto now = tp_now();
+	std::erase_if(searchCursors, [&](const SearchCursor &c)
+		{ return now - c.used > searchCursorLife; });
+	auto it = std::find_if(searchCursors.begin(), searchCursors.end(),
+	          [&](const SearchCursor &c) { return c.key == key; });
+	if (it == searchCursors.end())
+		return std::nullopt;
+	std::optional<SearchCursor> cur(std::move(*it));
+	searchCursors.erase(it);
+	return cur;
+}
+
+static void searchCursorPut(SearchCursor &&cur)
+{
+	cur.used = tp_now();
+	std::lock_guard lk(searchCursorLock);
+	searchCursors.emplace_front(std::move(cur));
+	while (searchCursors.size() > searchCursorMax)
+		searchCursors.pop_back();
+}
+
+static std::string searchCursorKey(const std::string &session,
+    const context &ctx, const std::string &query, SearchKind kind,
+    bool includeDeleted, const std::vector<SearchFolder> &folders)
+{
+	auto key = fmt::format("{}\n{}\n{}\n{}\n{}", session,
+	           znul(ctx.auth_info().username), query,
+	           static_cast<int>(kind), includeDeleted);
+	for (const auto &f : folders)
+		key += fmt::format("\n{}:{:x}:{}", f.dir, f.fid, f.hidePrivate);
+	return key;
+}
+
+static std::vector<SearchCursor::Group>
+searchGroups(const std::vector<SearchFolder> &folders)
+{
+	std::vector<SearchCursor::Group> groups;
+	for (const auto &f : folders) {
+		auto same = [&](const SearchCursor::Group &x) {
+			return x.dir == f.dir && x.hidePrivate == f.hidePrivate;
+		};
+		auto g = std::find_if(groups.begin(), groups.end(), same);
+		if (g == groups.end())
+			g = groups.insert(g, {f.dir, {}, f.hidePrivate});
+		g->fids.push_back(f.fid);
+	}
+	return groups;
+}
 
 static bool listNamesAny(const std::optional<std::string> &list)
 {
@@ -3459,6 +3551,65 @@ static SRestriction *resBool(proptag_t tag, bool value)
 	return res;
 }
 
+static SRestriction *resNot(const SRestriction *inner)
+{
+	auto xnot = context::construct<SNotRestriction>();
+	xnot->res = *inner;
+	auto res  = context::construct<SRestriction>();
+	res->rt   = RES_NOT;
+	res->xnot = xnot;
+	return res;
+}
+
+static SRestriction *resExist(proptag_t tag)
+{
+	auto exist = context::construct<SExistRestriction>();
+	exist->proptag = tag;
+	auto res   = context::construct<SRestriction>();
+	res->rt    = RES_EXIST;
+	res->exist = exist;
+	return res;
+}
+
+/* The time of @tag lies in [@from, @until), in UTC seconds */
+static SRestriction *resTimeRange(proptag_t tag, int64_t from, int64_t until)
+{
+	std::vector<SRestriction *> nodes{resExist(tag)};
+	auto edge = [&](relop op, int64_t t) {
+		auto prop = context::construct<SPropertyRestriction>();
+		prop->relop = op;
+		prop->proptag = prop->propval.proptag = tag;
+		prop->propval.pvalue = context::construct<uint64_t>(
+		                       rop_util_unix_to_nttime(t));
+		auto res  = context::construct<SRestriction>();
+		res->rt   = RES_PROPERTY;
+		res->prop = prop;
+		nodes.emplace_back(res);
+	};
+	if (from != INT64_MIN)
+		edge(relop::ge, from);
+	if (until != INT64_MAX)
+		edge(relop::lt, until);
+	return resGroup(RES_AND, nodes);
+}
+
+/* The times that DateTimeReceived falls back to, see tItem::update */
+static constexpr proptag_t receivedTags[] = {PR_MESSAGE_DELIVERY_TIME,
+	PR_CLIENT_SUBMIT_TIME, PR_CREATION_TIME, PR_LAST_MODIFICATION_TIME};
+
+/* DateTimeReceived lies in [@from, @until) */
+static SRestriction *resReceived(int64_t from, int64_t until)
+{
+	std::vector<SRestriction *> alts, missing;
+	for (auto tag : receivedTags) {
+		auto nodes = missing;
+		nodes.emplace_back(resTimeRange(tag, from, until));
+		alts.emplace_back(resGroup(RES_AND, nodes));
+		missing.emplace_back(resNot(resExist(tag)));
+	}
+	return resGroup(RES_OR, alts);
+}
+
 static SRestriction *resSender(const char *text)
 {
 	return resContentAny({PR_SENT_REPRESENTING_NAME, PR_SENDER_NAME,
@@ -3470,6 +3621,15 @@ static SRestriction *resRecipients(const char *text)
 {
 	return resSub(PR_MESSAGE_RECIPIENTS, resContentAny({PR_DISPLAY_NAME,
 	       PR_SMTP_ADDRESS, PR_EMAIL_ADDRESS}, text));
+}
+
+static bool searchCheap(const Search::Node &n)
+{
+	/* Times and flags cost less to check than texts */
+	using Field = Search::Field;
+	return n.kind == Search::Node::Kind::term &&
+	       (n.field == Field::received || n.field == Field::sent ||
+	       n.field == Field::isread || n.field == Field::hasattachment);
 }
 
 /**
@@ -3487,17 +3647,16 @@ static SRestriction *searchRestriction(const Search::Node &node, proptag_t categ
 	switch (node.kind) {
 	case Kind::all:
 	case Kind::any:
-		for (const auto &child : node.children)
-			nodes.emplace_back(searchRestriction(child, categories));
+		for (const auto &c : node.children)
+			if (searchCheap(c))
+				nodes.emplace_back(searchRestriction(c, categories));
+		for (const auto &c : node.children)
+			if (!searchCheap(c))
+				nodes.emplace_back(searchRestriction(c, categories));
 		return resGroup(node.kind == Kind::all ? RES_AND : RES_OR, nodes);
-	case Kind::negate: {
-		auto xnot = context::construct<SNotRestriction>();
-		xnot->res = *searchRestriction(node.children.front(), categories);
-		auto res  = context::construct<SRestriction>();
-		res->rt   = RES_NOT;
-		res->xnot = xnot;
-		return res;
-	}
+	case Kind::negate:
+		return resNot(searchRestriction(node.children.front(),
+		              categories));
 	case Kind::none:
 		/* An empty disjunction matches nothing */
 		return resGroup(RES_OR, nodes);
@@ -3532,6 +3691,11 @@ static SRestriction *searchRestriction(const Search::Node &node, proptag_t categ
 		return resBool(PR_HASATTACH, node.text == "true");
 	case Field::isread:
 		return resBool(PR_READ, node.text == "true");
+	case Field::received:
+		return resReceived(node.from, node.until);
+	case Field::sent:
+		return resTimeRange(PR_CLIENT_SUBMIT_TIME, node.from,
+		                    node.until);
 	case Field::any:
 		break;
 	}
@@ -3685,6 +3849,61 @@ static std::vector<SearchFolder> searchFolders(const context &ctx,
 	return folders;
 }
 
+/*
+ * For an exmdb without search_messages. Returns the number of matches, all of
+ * which go to @hits, newest first.
+ */
+template<typename F> static uint64_t searchTables(const context &ctx,
+    const std::vector<SearchFolder> &folders, F &&restrictionFor,
+    std::vector<SearchHit> &hits)
+{
+	auto &exmdb = ctx.be().exmdb;
+	SORT_ORDER sortKey{PROP_TYPE(PR_MESSAGE_DELIVERY_TIME),
+		PROP_ID(PR_MESSAGE_DELIVERY_TIME), TABLE_SORT_DESCEND};
+	const SORTORDER_SET sort{1, 0, 0, &sortKey};
+	uint64_t total = 0;
+
+	for (size_t i = 0; i < folders.size(); ++i) {
+		const auto &folder = folders[i];
+		const std::string &dir = folder.dir;
+		uint32_t tableId = 0, found = 0;
+		if (!exmdb.load_content_table(dir.c_str(), CP_UTF8, folder.fid,
+		    nullptr, TABLE_FLAG_NONOTIFICATIONS,
+		    restrictionFor(dir, folder.hidePrivate), &sort,
+		    &tableId, &found))
+			throw mb_error::InternalServerError(E3646);
+		auto unloadTable = HX::make_scope_exit([&, tableId] {
+			exmdb.unload_table(dir.c_str(), tableId);
+		});
+		total += found;
+		if (found == 0)
+			continue;
+
+		static constexpr std::array<proptag_t, 5> tags = {PidTagMid,
+			PR_MESSAGE_DELIVERY_TIME, PR_CLIENT_SUBMIT_TIME,
+			PR_CREATION_TIME, PR_LAST_MODIFICATION_TIME};
+		TARRAY_SET table{};
+		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
+		    CP_UTF8, tableId, tags, 0, found, &table))
+			throw mb_error::InternalServerError(E3646);
+		for (const TPROPVAL_ARRAY &row : table) {
+			auto mid = row.get<const uint64_t>(PidTagMid);
+			if (mid == nullptr)
+				continue;
+			/* Sort by the time that DateTimeReceived reports */
+			const uint64_t *time = nullptr;
+			for (auto tag : receivedTags) {
+				time = row.get<const uint64_t>(tag);
+				if (time != nullptr)
+					break;
+			}
+			hits.emplace_back(SearchHit{time != nullptr ? *time : 0, *mid, i});
+		}
+	}
+	std::stable_sort(hits.begin(), hits.end(), std::greater<>());
+	return total;
+}
+
 /* EXC reports these elements for every PropertySetName */
 static void searchShape(sShape &shape)
 {
@@ -3758,6 +3977,22 @@ mResponseMessageType execute(mStartSearchSessionRequest &&request, const context
 	return data;
 }
 
+/* A session keeps nothing but the cursors of its searches */
+mResponseMessageType execute(mEndSearchSessionRequest &&request,
+    const context &ctx)
+{
+	if (request.SearchSessionId) {
+		auto prefix = fmt::format("{}\n{}\n", *request.SearchSessionId,
+		              znul(ctx.auth_info().username));
+		std::lock_guard lk(searchCursorLock);
+		std::erase_if(searchCursors, [&](const SearchCursor &c)
+			{ return c.key.starts_with(prefix); });
+	}
+	mResponseMessageType data;
+	data.success();
+	return data;
+}
+
 /*
  * The list of suggestions is always empty. Exchange sends the same when it
  * has nothing to suggest.
@@ -3814,7 +4049,8 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 		throw mb_error::InvalidArgument(E3643);
 	if (request.MaxPreviewLength && *request.MaxPreviewLength < 0)
 		throw mb_error::InvalidArgument(E3650);
-	rowCount = std::min(rowCount, searchPageSize);
+	rowCount = std::min(rowCount, offset == 0 ? searchPageSize :
+	           searchPageMax);
 	auto query = Search::parse(request.Query.value_or(std::string()));
 	if (query.tooComplex)
 		throw mb_error::InternalServerError(E3644);
@@ -3826,24 +4062,16 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 	results.QueryId = GUID::random_new().repr();
 	/* Exchange sets MoreResultsAvailable when it did not search at all */
 	results.MoreResultsAvailable = query.empty || rowCount == 0;
-	std::vector<SearchHit> hits;
+	bool includeDeleted = request.IncludeDeleted.value_or(false);
 	std::vector<SearchFolder> folders;
 	if (!results.MoreResultsAvailable)
 		folders = searchFolders(ctx, request.SearchScope, kind,
-		          request.IncludeDeleted.value_or(false), results.hexIds);
+		          includeDeleted, results.hexIds);
 
-	auto &exmdb = ctx.be().exmdb;
-	SORT_ORDER sortKey{PROP_TYPE(PR_MESSAGE_DELIVERY_TIME),
-		PROP_ID(PR_MESSAGE_DELIVERY_TIME), TABLE_SORT_DESCEND};
-	const SORTORDER_SET sort{1, 0, 0, &sortKey};
-	uint64_t wanted = static_cast<uint64_t>(offset) + rowCount, total = 0;
-	std::string lastDir;
-	SRestriction *res = nullptr;
-
-	for (size_t i = 0; i < folders.size(); ++i) {
-		const auto &folder = folders[i];
-		const std::string &dir = folder.dir;
-		if (dir != lastDir) {
+	std::unordered_map<std::string, SRestriction *> dirRes;
+	auto restrictionFor = [&](const std::string &dir, bool hidePrivate) {
+		auto &res = dirRes[dir];
+		if (res == nullptr) {
 			sGetNameId getId = [&](const property_name &name) {
 				return ctx.getNamedPropId(dir, name);
 			};
@@ -3852,55 +4080,105 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 			res = searchRestriction(query.root, catTag);
 			if (filter != nullptr)
 				res = tRestriction::all(res, filter(arg, getId, essdnResolver(ctx)));
-			lastDir = dir;
 		}
-		const auto *folderRes = !folder.hidePrivate ? res :
-		                        tRestriction::all(context::construct<SRestriction>(*res), matchPrivate(false));
-		uint32_t tableId = 0, found = 0;
-		if (!exmdb.load_content_table(dir.c_str(), CP_UTF8, folder.fid,
-		    nullptr, TABLE_FLAG_NONOTIFICATIONS, folderRes, &sort,
-		    &tableId, &found))
-			throw mb_error::InternalServerError(E3646);
-		auto unloadTable = HX::make_scope_exit([&, tableId] {
-			exmdb.unload_table(dir.c_str(), tableId);
-		});
-		total += found;
-		if (found == 0)
-			continue;
+		if (!hidePrivate)
+			return res;
+		return tRestriction::all(context::construct<SRestriction>(*res),
+		       matchPrivate(false));
+	};
 
-		static constexpr std::array<proptag_t, 3> tags = {PidTagMid,
-			PR_MESSAGE_DELIVERY_TIME, PR_LAST_MODIFICATION_TIME};
-		TARRAY_SET table{};
-		if (!exmdb.query_table(dir.c_str(), ctx.auth_info().username,
-		    CP_UTF8, tableId, tags, 0, found, &table))
-			throw mb_error::InternalServerError(E3646);
-		for (const TPROPVAL_ARRAY &row : table) {
-			auto mid = row.get<const uint64_t>(PidTagMid);
-			if (mid == nullptr)
-				continue;
-			/* Drafts have no delivery time */
-			auto time = row.get<const uint64_t>(PR_MESSAGE_DELIVERY_TIME);
-			if (time == nullptr)
-				time = row.get<const uint64_t>(PR_LAST_MODIFICATION_TIME);
-			hits.emplace_back(SearchHit{time != nullptr ? *time : 0, *mid, i});
+	auto &exmdb = ctx.be().exmdb;
+	uint64_t wanted = static_cast<uint64_t>(offset) + rowCount;
+	std::vector<SearchHit> hits;
+	std::vector<std::string> dirs; /* of SearchHit::folder */
+	bool more = false;
+
+	/* Get the next hits of @g */
+	auto fetch = [&](SearchCursor::Group &g, size_t gi, uint64_t want) {
+		std::vector<eid_t> mids;
+		std::vector<uint64_t> times;
+		BOOL more_hits = false;
+		if (!exmdb.search_messages(g.dir.c_str(), CP_UTF8, g.fids,
+		    restrictionFor(g.dir, g.hidePrivate), g.time, g.mid,
+		    std::min<uint64_t>(want, UINT32_MAX), &mids, &times,
+		    &more_hits) || mids.size() != times.size())
+			return false;
+		for (size_t i = 0; i < mids.size(); ++i)
+			g.pending.emplace_back(SearchHit{times[i], mids[i], gi});
+		if (!mids.empty()) {
+			g.time = times.back();
+			g.mid  = mids.back();
 		}
-	}
+		g.done = !more_hits || mids.empty();
+		return true;
+	};
 
-	std::stable_sort(hits.begin(), hits.end(), [](const SearchHit &a, const SearchHit &b)
-		{ return a.time > b.time; });
-	if (static_cast<uint64_t>(offset) < hits.size())
-		hits.erase(hits.begin(), hits.begin() + offset);
-	else
+	/* SearchRestrictions are not part of the key, so those are not kept */
+	auto paged = [&]() {
+		auto key = searchCursorKey(*request.SearchSessionId, ctx,
+		           request.Query.value_or(""), kind, includeDeleted,
+		           folders);
+		std::optional<SearchCursor> cur;
+		if (filter == nullptr)
+			cur = searchCursorTake(key);
+		if (!cur) {
+			cur.emplace();
+			cur->key    = std::move(key);
+			cur->groups = searchGroups(folders);
+		}
+		auto &groups = cur->groups;
+		/* One more than the page tells whether there are more */
+		uint64_t need = wanted + 1;
+		while (cur->hits.size() < need && !cur->done) {
+			SearchCursor::Group *best = nullptr;
+			for (size_t gi = 0; gi < groups.size(); ++gi) {
+				auto &g = groups[gi];
+				if (g.pending.empty() && !g.done &&
+				    !fetch(g, gi, need - cur->hits.size()))
+					return false;
+				if (!g.pending.empty() && (best == nullptr ||
+				    g.pending.front() > best->pending.front()))
+					best = &g;
+			}
+			if (best == nullptr) {
+				cur->done = true;
+				break;
+			}
+			cur->hits.push_back(best->pending.front());
+			best->pending.pop_front();
+		}
+		more = cur->hits.size() > wanted;
+		auto end = std::min<uint64_t>(wanted, cur->hits.size());
+		if (static_cast<uint64_t>(offset) < end)
+			hits.assign(cur->hits.begin() + offset,
+			            cur->hits.begin() + end);
+		for (const auto &g : groups)
+			dirs.emplace_back(g.dir);
+		if (filter == nullptr)
+			searchCursorPut(std::move(*cur));
+		return true;
+	};
+
+	if (!folders.empty() && !paged()) {
 		hits.clear();
-	if (hits.size() > static_cast<uint64_t>(rowCount))
-		hits.resize(rowCount);
+		auto total = searchTables(ctx, folders, restrictionFor, hits);
+		if (static_cast<uint64_t>(offset) < hits.size())
+			hits.erase(hits.begin(), hits.begin() + offset);
+		else
+			hits.clear();
+		if (hits.size() > static_cast<uint64_t>(rowCount))
+			hits.resize(rowCount);
+		for (const auto &f : folders)
+			dirs.push_back(f.dir);
+		more = total > wanted;
+	}
 	if (!folders.empty())
-		results.MoreResultsAvailable = total > wanted;
+		results.MoreResultsAvailable = more;
 
 	sShape shape{tItemResponseShape()};
 	searchShape(shape);
 	for (const auto &hit : hits) try {
-		const std::string &dir = folders[hit.folder].dir;
+		const std::string &dir = dirs[hit.folder];
 		ctx.getNamedTags(dir, shape);
 		auto props = ctx.getItemProps(dir, hit.mid, shape.proptags_vec());
 		shape.clean();

@@ -12,12 +12,14 @@ namespace gromox::wsbase::Search {
 
 enum class Field : uint8_t {
 	any, subject, body, from, to, cc, participants, attachment, category,
-	hasattachment, isread,
+	hasattachment, isread, received, sent,
 };
 
 /**
  * @field: What a term is matched against
  * @text:  Literal "true" or "false" if @field is boolean
+ * @from:  Start of the time range of a received or sent term, in UTC seconds
+ * @until: End of that range, which it does not include
  */
 struct Node {
 	enum class Kind : uint8_t {
@@ -31,6 +33,7 @@ struct Node {
 	Kind kind = Kind::none;
 	Field field = Field::any;
 	std::string text;
+	int64_t from = INT64_MIN, until = INT64_MAX;
 	std::vector<Node> children;
 };
 

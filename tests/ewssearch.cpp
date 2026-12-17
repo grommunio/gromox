@@ -20,6 +20,13 @@ static std::string dump(const Node &n)
 		"hasattachment:", "isread:"};
 	switch (n.kind) {
 	case K::term:
+		if (n.field == Field::received || n.field == Field::sent) {
+			auto edge = [](int64_t v, int64_t open) {
+				return v == open ? std::string("*") : std::to_string(v);
+			};
+			return std::string(n.field == Field::received ? "received" : "sent") +
+			       "[" + edge(n.from, INT64_MIN) + "," + edge(n.until, INT64_MAX) + ")";
+		}
 		return std::string(fields[static_cast<size_t>(n.field)]) + "[" + n.text + "]";
 	case K::none:
 		return "none";
@@ -123,6 +130,42 @@ static int t_limits()
 	return EXIT_SUCCESS;
 }
 
+/* Times in UTC, as EXC reads them */
+static int t_dates()
+{
+	/* Outlook asks for the results older than the last one it shows */
+	CHECK(p("report received<2025-05-22T12:52:37") == "all([report],received[*,1747918357))");
+	CHECK(p("received<=2026-12-16T14:47:34") == "received[*,1797432455)");
+	CHECK(p("received>2026-12-16T14:47:34") == "received[1797432455,*)");
+	CHECK(p("received>=2026-12-16T14:47:34") == "received[1797432454,*)");
+	CHECK(p("received=2026-12-16T14:47:34") == "received[1797432454,1797432455)");
+	CHECK(p("received:2026-12-16T14:47:34") == "received[1797432454,1797432455)");
+	/* A date is a day, a time without seconds a minute */
+	CHECK(p("received:2026-12-16") == "received[1797379200,1797465600)");
+	CHECK(p("received: 2026-12-16") == "received[1797379200,1797465600)");
+	CHECK(p("received<=2026-12-16") == "received[*,1797465600)");
+	CHECK(p("received=2026-12-16T14:47") == "received[1797432420,1797432480)");
+	CHECK(p("received<2026-12-16T14:47:34Z") == "received[*,1797432454)");
+	CHECK(p("received>2026-12-16T14:47:34.5") == "received[1797432455,*)");
+	CHECK(p("received<\"2026-12-16 14:47:34\"") == "received[*,1797432454)");
+	CHECK(p("received<16.12.2026") == "received[*,1797379200)");
+	CHECK(p("received<12/16/2026") == "received[*,1797379200)");
+	CHECK(p("RECEIVED<2026-12-16") == "received[*,1797379200)");
+	CHECK(p("sent>=2026-12-16") == "sent[1797379200,*)");
+	CHECK(p("NOT received<2026-12-16") == "!received[*,1797379200)");
+	CHECK(p("a received<2026-12-16 OR b") == "any(all([a],received[*,1797379200)),[b])");
+	/* What is no date stays a word */
+	CHECK(p("received<foo") == "[received<foo]");
+	CHECK(p("received<2026-13-45") == "[received<2026-13-45]");
+	CHECK(p("received<2026-04-31") == "[received<2026-04-31]");
+	CHECK(p("received:2026-12-16T14") == "[received:2026-12-16T14]");
+	CHECK(p("received") == "[received]");
+	CHECK(p("receivedx<2026-12-16") == "[receivedx<2026-12-16]");
+	CHECK(p("received=<2026-12-16") == "[received=<2026-12-16]");
+	CHECK(parse("report received<2026-12-16").terms == std::vector<std::string>{"report"});
+	return EXIT_SUCCESS;
+}
+
 static int t_searchterms()
 {
 	auto q = parse("subject:Gamma \"Alpha Beta\" gamma hasattachment:true -Delta");
@@ -133,7 +176,7 @@ static int t_searchterms()
 
 int main()
 {
-	for (auto fn : {t_terms, t_fields, t_tolerance, t_limits, t_searchterms})
+	for (auto fn : {t_terms, t_fields, t_tolerance, t_limits, t_dates, t_searchterms})
 		if (fn() != EXIT_SUCCESS)
 			return EXIT_FAILURE;
 	return EXIT_SUCCESS;

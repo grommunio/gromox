@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -29,6 +30,7 @@ struct Token {
 	Field field = Field::any;
 	bool group = false;
 	std::string text;
+	int64_t from = INT64_MIN, until = INT64_MAX;
 };
 
 struct Keyword {
@@ -44,12 +46,55 @@ static constexpr Keyword keywords[] = {
 	{"hasattachment", Field::hasattachment}, {"isread", Field::isread},
 };
 
+/* Keywords that compare a date */
+static constexpr Keyword date_keywords[] = {
+	{"received", Field::received}, {"sent", Field::sent},
+};
+
 static std::optional<Field> find_keyword(std::string_view name)
 {
 	for (const auto &kw : keywords)
 		if (name.size() == strlen(kw.name) &&
 		    strncasecmp(name.data(), kw.name, name.size()) == 0)
 			return kw.field;
+	return std::nullopt;
+}
+
+/**
+ * Parse a date or a time in UTC, in a form that EXC accepts. Returns the
+ * start and the length of the span the value stands for.
+ */
+static std::optional<std::pair<int64_t, int64_t>>
+date_value(const std::string &s)
+{
+	static constexpr struct {
+		const char *fmt;
+		int64_t span;
+	} forms[] = {
+		{"%Y-%m-%dT%H:%M:%S", 1}, {"%Y-%m-%d %H:%M:%S", 1},
+		{"%Y-%m-%dT%H:%M", 60}, {"%Y-%m-%d %H:%M", 60},
+		{"%Y-%m-%d", 86400}, {"%d.%m.%Y", 86400}, {"%m/%d/%Y", 86400},
+	};
+	for (const auto &f : forms) {
+		struct tm tm{};
+		auto end = strptime(s.c_str(), f.fmt, &tm);
+		if (end == nullptr)
+			continue;
+		if (f.span == 1 && *end == '.')
+			end += 1 + strspn(end + 1, "0123456789");
+		if (f.span < 86400 && *end == 'Z')
+			++end;
+		if (*end != '\0')
+			continue;
+		auto mday = tm.tm_mday;
+		auto t = timegm(&tm);
+		/*
+		 * timegm can normalize e.g. 31 April into 1 May.
+		 * Reject such odd input strings.
+		 */
+		if (tm.tm_mday == mday)
+			return std::pair<int64_t, int64_t>{t, f.span};
+	}
 	return std::nullopt;
 }
 
@@ -62,6 +107,7 @@ class Lexer {
 	private:
 	std::string quoted(bool *closed = nullptr);
 	std::string bare();
+	bool comparison();
 	void advance();
 
 	std::string_view m_in;
@@ -119,6 +165,50 @@ std::string Lexer::bare()
 	return text;
 }
 
+/* `received` or `sent` with an operator and a date, else nothing */
+bool Lexer::comparison()
+{
+	/* Ends of the range in spans after the date, -1 for an open end */
+	static constexpr struct {
+		std::string_view op;
+		int from, until;
+	} ops[] = {
+		{"<=", -1, 1}, {">=", 0, -1}, {"<", -1, 0}, {">", 1, -1},
+		{"=", 0, 1}, {":", 0, 1},
+	};
+	auto rest = m_in.substr(m_pos);
+	for (const auto &kw : date_keywords) {
+		auto len = strlen(kw.name);
+		if (rest.size() <= len ||
+		    strncasecmp(rest.data(), kw.name, len) != 0)
+			continue;
+		auto tail = rest.substr(len);
+		auto o = std::find_if(std::begin(ops), std::end(ops),
+		         [&](const auto &x) { return tail.starts_with(x.op); });
+		if (o == std::end(ops))
+			return false;
+		auto start = m_pos;
+		m_pos += len + o->op.size();
+		while (m_pos < m_in.size() && HX_isspace(m_in[m_pos]))
+			++m_pos;
+		auto value = date_value(m_pos < m_in.size() && m_in[m_pos] == '"' ?
+		             quoted() : bare());
+		if (!value) {
+			m_pos = start;
+			return false;
+		}
+		auto [t, span] = *value;
+		m_cur.kind  = Token::Kind::word;
+		m_cur.field = kw.field;
+		if (o->from >= 0)
+			m_cur.from = t + o->from * span;
+		if (o->until >= 0)
+			m_cur.until = t + o->until * span;
+		return true;
+	}
+	return false;
+}
+
 void Lexer::advance()
 {
 	m_cur = {};
@@ -146,6 +236,8 @@ void Lexer::advance()
 			m_cur.kind = Token::Kind::end;
 		return;
 	}
+	if (comparison())
+		return;
 	auto colon = m_pos;
 	while (colon < m_in.size() && !HX_isspace(m_in[colon]) &&
 	       m_in[colon] != '(' && m_in[colon] != ')' &&
@@ -289,6 +381,13 @@ std::optional<Node> Parser::term(Token &&tok)
 	}
 	Node n;
 	n.field = tok.field;
+	if (tok.field == Field::received || tok.field == Field::sent) {
+		/* A date is no search term */
+		n.kind  = Node::Kind::term;
+		n.from  = tok.from;
+		n.until = tok.until;
+		return n;
+	}
 	if (tok.field == Field::hasattachment || tok.field == Field::isread) {
 		auto v = gromox::parse_bool_strict(tok.text.c_str());
 		if (v) {
@@ -327,7 +426,8 @@ namespace gromox::wsbase::Search {
  * leading minus signifies exclusion, parentheses do group, and quotes keep
  * words together. Operators are only recognized in upper case. A term may be
  * limited to a field with a keyword prefix such as `subject:` or `from:`, any
- * other prefix is part of the term.
+ * other prefix is part of the term. `received` and `sent` compare with `:`,
+ * `=`, `<`, `<=`, `>` or `>=` against a date or a time in UTC.
  */
 Query parse(std::string_view text)
 {

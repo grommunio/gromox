@@ -1317,6 +1317,96 @@ BOOL exmdb_server::load_content_table(const char *dir, cpid_t cpid,
 	       ptable_id, prow_count);
 }
 
+/**
+ * Look up the messages of @folder_ids that match @prestriction, newest first
+ * by delivery, submit, creation or modification time, then by message id.
+ * Only those after @before_time/@before_mid in that order count. Returns up
+ * to @count of them, @more says whether there are others.
+ */
+BOOL exmdb_server::search_messages(const char *dir, cpid_t cpid,
+    std::span<const eid_t> folder_ids, const SRestriction *prestriction,
+    uint64_t before_time, eid_t before_mid, uint32_t count,
+    std::vector<eid_t> *mids, std::vector<uint64_t> *times, BOOL *more) try
+{
+	mids->clear();
+	times->clear();
+	*more = false;
+	auto pdb = db_engine_get_db(dir);
+	if (!pdb)
+		return false;
+	/* As for a table load, see fts_narrow */
+	auto dbase = pdb->lock_base_rd();
+	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::read);
+	if (!sql_transact)
+		return false;
+	std::unordered_set<uint64_t> fids;
+	for (auto fid : folder_ids)
+		fids.insert(cu_resolve_folder(pdb->psqlite, fid).gcv());
+
+	std::string timeSql = "COALESCE(";
+	for (auto tag : {PR_MESSAGE_DELIVERY_TIME, PR_CLIENT_SUBMIT_TIME,
+	     PR_CREATION_TIME, PR_LAST_MODIFICATION_TIME})
+		timeSql += fmt::format("(SELECT propval FROM message_properties "
+		           "AS p WHERE p.message_id=m.message_id AND "
+		           "p.proptag={}), ", static_cast<uint32_t>(tag));
+	timeSql += "0)";
+	struct hit {
+		uint64_t time, mid;
+		auto operator<=>(const hit &) const = default;
+	};
+	const hit before{before_time, before_mid.gcv()};
+	std::vector<hit> hits;
+	auto add = [&](uint64_t time, uint64_t mid) {
+		hit h{time, mid};
+		if (before > h)
+			hits.emplace_back(h);
+	};
+	auto cand = prestriction != nullptr ?
+	            fts_narrow(*pdb, dir, cpid, prestriction) : std::nullopt;
+	if (cand.has_value()) {
+		auto stm = pdb->prep("SELECT m.parent_fid, " + timeSql +
+		           " FROM messages AS m WHERE m.message_id=? AND "
+		           "m.is_associated=0 AND m.is_deleted=0");
+		if (stm == nullptr)
+			return false;
+		for (auto mid : cand->mids) {
+			stm.bind_int64(1, mid);
+			if (stm.step() == SQLITE_ROW &&
+			    fids.contains(stm.col_uint64(0)))
+				add(stm.col_uint64(1), mid);
+			stm.reset();
+		}
+	} else {
+		auto stm = pdb->prep("SELECT m.message_id, " + timeSql +
+		           " FROM messages AS m WHERE m.parent_fid=? AND "
+		           "m.is_associated=0 AND m.is_deleted=0");
+		if (stm == nullptr)
+			return false;
+		for (auto fid : fids) {
+			stm.bind_int64(1, fid);
+			while (stm.step() == SQLITE_ROW)
+				add(stm.col_uint64(1), stm.col_uint64(0));
+			stm.reset();
+		}
+	}
+	std::sort(hits.begin(), hits.end(), std::greater<>());
+	for (const auto &h : hits) {
+		if (prestriction != nullptr &&
+		    !cu_eval_msg_restriction(*pdb, cpid, h.mid, prestriction))
+			continue;
+		if (mids->size() == count) {
+			*more = true;
+			break;
+		}
+		mids->emplace_back(1, h.mid);
+		times->emplace_back(h.time);
+	}
+	return TRUE;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return false;
+}
+
 BOOL exmdb_server::reload_content_table(const char *dir, uint32_t table_id)
 {
 	BOOL b_result;

@@ -311,12 +311,12 @@ void process(mStartSearchSessionRequest &&request, XMLElement *response,
 	searchNaming(ctx, response);
 }
 
-void process(mEndSearchSessionRequest &&, XMLElement *response, EWSContext &ctx)
+void process(mEndSearchSessionRequest &&request, XMLElement *response,
+    EWSContext &ctx)
 {
 	response->SetName("m:EndSearchSessionResponse");
 
-	mResponseMessageType data;
-	data.success();
+	auto data = execute(std::move(request), ctx);
 	data.serialize(response);
 	searchNaming(ctx, response);
 }
