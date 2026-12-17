@@ -773,10 +773,15 @@ ec_error_t rop_processor_proc(uint32_t flags, const uint8_t *pin,
 
 LOGON_ITEM::~LOGON_ITEM()
 {
-	if (!g_logon_debug)
-		return;
-	mlog(LV_DEBUG, "E-DBG: ~LOGON_ITEM(%p)", this);
-	for (const auto &e : phash)
-		mlog(LV_DEBUG, "E-DBG: LOGON_ITEM::phash entry %u -> %p ty%u",
-			e.first, e.second.get(), static_cast<unsigned int>(e.second->type));
+	if (g_logon_debug) {
+		mlog(LV_DEBUG, "E-DBG: ~LOGON_ITEM(%p)", this);
+		for (const auto &e : phash)
+			mlog(LV_DEBUG, "E-DBG: LOGON_ITEM::phash entry %u -> %p ty%u",
+				e.first, e.second.get(), static_cast<unsigned int>(e.second->type));
+	}
+	/*
+	 * Objects need not hold their parent, but all of them use the logon
+	 * object. Destroy them while m_root still keeps the logon alive.
+	 */
+	phash.clear();
 }
