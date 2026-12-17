@@ -28,6 +28,7 @@
 #include <libHX/scope.hpp>
 #include <libHX/string.h>
 #include <openssl/err.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -76,6 +77,27 @@ static std::vector<SCHEDULE_CONTEXT *> g_context_list2;
 static std::unordered_map<std::string, std::vector<imap_context *>> g_select_hash; /* username=>context */
 static std::mutex g_hash_lock, g_list_lock;
 static std::vector<imap_context *> g_sleeping_list;
+
+/**
+ * Zero @z bytes at @p like safe_memset, but hand the whole pages of the range
+ * back to the kernel instead of writing to them: anonymous private memory
+ * reads back as zeroes after MADV_DONTNEED, and an idle or unused context no
+ * longer keeps its command and read buffers resident.
+ */
+static void imap_scrub_buffer(void *p, size_t z)
+{
+	static const uintptr_t pgsz = sysconf(_SC_PAGESIZE);
+	auto beg = reinterpret_cast<uintptr_t>(p), end = beg + z;
+	auto abeg = (beg + pgsz - 1) & ~(pgsz - 1);
+	auto aend = end & ~(pgsz - 1);
+	if (aend <= abeg || madvise(reinterpret_cast<void *>(abeg),
+	    aend - abeg, MADV_DONTNEED) != 0) {
+		safe_memset(p, 0, z);
+		return;
+	}
+	safe_memset(p, 0, abeg - beg);
+	safe_memset(reinterpret_cast<void *>(aend), 0, end - aend);
+}
 static std::string g_certificate_path, g_private_key_path, g_certificate_passwd;
 static SSL_CTX *g_ssl_ctx;
 static std::unique_ptr<std::mutex[]> g_ssl_mutex_buf;
@@ -645,9 +667,9 @@ static tproc_status ps_cmd_processing(imap_context &ctx)
 		    ctx.proto_stat == iproto_stat::xoauth2_error) {
 			auto ret = icp_xoauth2_response(ctx.command_buffer, ctx);
 			ctx.command_len = 0;
-			safe_memset(ctx.command_buffer, 0, std::size(ctx.command_buffer));
-			safe_memset(ctx.read_buffer + ctx.read_offset, 0,
-			            std::size(ctx.read_buffer) - ctx.read_offset);
+			imap_scrub_buffer(ctx.command_buffer, std::size(ctx.command_buffer));
+			imap_scrub_buffer(ctx.read_buffer + ctx.read_offset,
+			                  std::size(ctx.read_buffer) - ctx.read_offset);
 			if (ret == DISPATCH_SHOULD_CLOSE)
 				return ps_end_processing(&ctx);
 			return tproc_status::literal_processing;
@@ -660,7 +682,7 @@ static tproc_status ps_cmd_processing(imap_context &ctx)
 			if (icp_password(pcontext->command_buffer, ctx) == DISPATCH_SHOULD_CLOSE)
 				return ps_end_processing(pcontext);
 			pcontext->command_len = 0;
-			safe_memset(pcontext->command_buffer, 0, std::size(pcontext->command_buffer));
+			imap_scrub_buffer(pcontext->command_buffer, std::size(pcontext->command_buffer));
 			return tproc_status::literal_processing;
 		}
 
@@ -738,7 +760,7 @@ static tproc_status ps_cmd_processing(imap_context &ctx)
 
 		auto disp = imap_parser_dispatch_cmd(argv, ctx);
 		/* do not keep the handled command line in the buffer */
-		safe_memset(pcontext->command_buffer, 0, std::size(pcontext->command_buffer));
+		imap_scrub_buffer(pcontext->command_buffer, std::size(pcontext->command_buffer));
 		switch (disp) {
 		case DISPATCH_CONTINUE:
 			pcontext->command_len = 0;
@@ -1685,9 +1707,9 @@ static int imap_parser_dispatch_cmd(std::span<std::string> argv, imap_context &c
 			/* Parsed strings own copies; preserve only the public tag and command. */
 			for (size_t i = 2; i < argv.size(); ++i)
 				safe_memset(argv[i].data(), 0, argv[i].size());
-			safe_memset(ctx.command_buffer, 0, std::size(ctx.command_buffer));
-			safe_memset(ctx.read_buffer + ctx.read_offset, 0,
-			            std::size(ctx.read_buffer) - ctx.read_offset);
+			imap_scrub_buffer(ctx.command_buffer, std::size(ctx.command_buffer));
+			imap_scrub_buffer(ctx.read_buffer + ctx.read_offset,
+			                  std::size(ctx.read_buffer) - ctx.read_offset);
 		}
 	});
 	if (g_imapcmd_debug != 0 && !credentials)
@@ -1715,6 +1737,8 @@ imap_context::imap_context()
 {
 	auto pcontext = this;
     pcontext->connection.sockd = -1;
+	imap_scrub_buffer(command_buffer, std::size(command_buffer));
+	imap_scrub_buffer(read_buffer, std::size(read_buffer));
 }
 
 void imap_context::clear()
@@ -1737,9 +1761,9 @@ void imap_context::clear()
 	pcontext->tag_string[0] = '\0';
 	pcontext->command_len = 0;
 	/* context is reused later, so clear the buffers fully */
-	safe_memset(pcontext->command_buffer, 0, std::size(pcontext->command_buffer));
+	imap_scrub_buffer(pcontext->command_buffer, std::size(pcontext->command_buffer));
 	pcontext->read_offset = 0;
-	safe_memset(pcontext->read_buffer, 0, std::size(pcontext->read_buffer));
+	imap_scrub_buffer(pcontext->read_buffer, std::size(pcontext->read_buffer));
 	pcontext->literal_ptr = nullptr;
 	pcontext->literal_len = 0;
 	pcontext->current_len = 0;
