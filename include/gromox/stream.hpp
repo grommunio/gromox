@@ -35,6 +35,12 @@ enum {
 };
 
 struct stream_block {
+	/*
+	 * Leave cdata uninitialized: emplace_back() would otherwise zero all of
+	 * it, which makes the whole block resident even when only a short reply
+	 * is ever written to it.
+	 */
+	stream_block() {}
 	char cdata[STREAM_BLOCK_SIZE];
 };
 
