@@ -209,16 +209,20 @@ bool emsmdb_interface_notifications_pending(const ACXH &acxh)
 	return !phandle->notify_list.empty();
 }
 
-/* called by moh_emsmdb module */
-void emsmdb_interface_touch_handle(const CXH &cxh)
+/**
+ * Called by the mh_emsmdb module. Returns whether the session still exists.
+ */
+bool emsmdb_interface_touch_handle(const CXH &cxh)
 {
 	auto pcxh = &cxh;
 	if (pcxh->handle_type != HANDLE_EXCHANGE_EMSMDB)
-		return;
+		return false;
 	std::lock_guard gl_hold(g_lock);
 	auto iter = g_handle_hash.find(pcxh->guid);
-	if (iter != g_handle_hash.end())
-		iter->second->last_time = tp_now();
+	if (iter == g_handle_hash.end())
+		return false;
+	iter->second->last_time = tp_now();
+	return true;
 }
 
 emsmdb_session::emsmdb_session() :
