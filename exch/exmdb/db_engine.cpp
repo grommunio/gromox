@@ -833,8 +833,9 @@ static void db_engine_folder_msgcount(sqlite3 *db, const char *dir)
  * transaction, nothing is read); the messages that existed then (message_id
  * <= 'limit' in msgid_index_state) are added by a background thread in small
  * paced steps (exmdb_msgid_index_batch messages, then a pause of at least
- * exmdb_msgid_index_pause_ms and at least as long as the step's reads took), so it
- * never holds the store for long. Until 'next' passes 'limit' the index is not
+ * exmdb_msgid_index_pause_ms and at least twice as long as the step's reads took),
+ * so it never holds the store for long nor takes more than a third of the
+ * disk's time. Until 'next' passes 'limit' the index is not
  * used and lookups read the messages as before. Set up again (and refilled)
  * whenever a part is missing, e.g. after a schema upgrade rebuilt
  * message_properties.
@@ -896,6 +897,79 @@ static bool db_engine_msgid_index(sqlite3 *db, const char *dir)
 }
 
 /*
+ * per-message change stamp (PidTagMessageChangeSeq).
+ *
+ * midb re-reads every message of a folder (eight properties each) whenever the
+ * folder's PR_LOCAL_COMMIT_TIME_MAX moved since its last sync - on the first
+ * IMAP access after a start, after 30 min of IMAP idle and every 60 min while
+ * in use; for a 66k-message Inbox that held midb's mailbox lock past the IMAP
+ * timeout. Neither PidTagChangeNumber nor PR_LAST_MODIFICATION_TIME can tell
+ * it which messages changed: set_message_properties (EWS, zcore, rules, midb
+ * itself) moves neither. Triggers therefore stamp a message in msg_changeseq
+ * on every write of its properties and every change of its read state,
+ * folder or deleted flag, in the writing transaction, whatever the caller.
+ * A message without a row has not changed since the set-up and reports the
+ * set-up's 'base' (microseconds since 1970 then), so the set-up reads
+ * nothing; stamps start above it and only grow, and a new set-up (e.g. after
+ * a schema upgrade dropped a trigger) gets a new, higher base, so a stamp
+ * never repeats. midb compares the stamps and reads only the messages whose
+ * stamp differs from the one it stored.
+ */
+static void db_engine_msg_changeseq(sqlite3 *db, const char *dir)
+{
+	if (!sql_prep_ok(db, "SELECT message_id, read_state, parent_fid, is_deleted FROM messages LIMIT 0") ||
+	    !sql_prep_ok(db, "SELECT message_id FROM message_properties LIMIT 0"))
+		return;
+	{
+		auto st = gx_sql_prep(db, "SELECT COUNT(*) FROM sqlite_master WHERE "
+		          "(type='table' AND name IN ('msg_changeseq','msg_changeseq_state')) OR (type='trigger' AND "
+		          "name IN ('msg_changeseq_pins','msg_changeseq_pupd','msg_changeseq_pdel',"
+		          "'msg_changeseq_mupd','msg_changeseq_mdel'))");
+		if (st != nullptr && st.step() == SQLITE_ROW && sqlite3_column_int64(st, 0) == 7)
+			return;
+	}
+#define NMS_BUMP(m) "INSERT INTO msg_changeseq VALUES (" m ", (SELECT v FROM msg_changeseq_state" \
+	" WHERE k='base') + 1) ON CONFLICT (message_id) DO UPDATE SET seq=seq+1;"
+	auto base = std::chrono::duration_cast<std::chrono::microseconds>(
+	            std::chrono::system_clock::now().time_since_epoch()).count();
+	auto ddl = fmt::format(
+		"CREATE TABLE IF NOT EXISTS msg_changeseq (message_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);"
+		"CREATE TABLE IF NOT EXISTS msg_changeseq_state (k TEXT NOT NULL PRIMARY KEY, v INTEGER NOT NULL) WITHOUT ROWID;"
+		"DROP TRIGGER IF EXISTS msg_changeseq_pins;"
+		"DROP TRIGGER IF EXISTS msg_changeseq_pupd;"
+		"DROP TRIGGER IF EXISTS msg_changeseq_pdel;"
+		"DROP TRIGGER IF EXISTS msg_changeseq_mupd;"
+		"DROP TRIGGER IF EXISTS msg_changeseq_mdel;"
+		"DELETE FROM msg_changeseq;"
+		"INSERT OR REPLACE INTO msg_changeseq_state VALUES ('base', MAX({},"
+		" IFNULL((SELECT v FROM msg_changeseq_state WHERE k='base'), 0) + 1000000000));"
+		"CREATE TRIGGER msg_changeseq_pins AFTER INSERT ON message_properties BEGIN "
+		NMS_BUMP("NEW.message_id") " END;"
+		"CREATE TRIGGER msg_changeseq_pupd AFTER UPDATE ON message_properties BEGIN "
+		NMS_BUMP("NEW.message_id") " END;"
+		/* not for the rows a message's own deletion cascades to */
+		"CREATE TRIGGER msg_changeseq_pdel AFTER DELETE ON message_properties WHEN EXISTS"
+		" (SELECT 1 FROM messages WHERE message_id=OLD.message_id) BEGIN "
+		NMS_BUMP("OLD.message_id") " END;"
+		"CREATE TRIGGER msg_changeseq_mupd AFTER UPDATE OF read_state, parent_fid, is_deleted ON messages"
+		" WHEN OLD.read_state IS NOT NEW.read_state OR OLD.parent_fid IS NOT NEW.parent_fid OR"
+		" OLD.is_deleted IS NOT NEW.is_deleted BEGIN " NMS_BUMP("NEW.message_id") " END;"
+		"CREATE TRIGGER msg_changeseq_mdel AFTER DELETE ON messages BEGIN"
+		" DELETE FROM msg_changeseq WHERE message_id=OLD.message_id; END;", base);
+#undef NMS_BUMP
+	auto txn = gx_sql_begin(db, txn_mode::write);
+	if (!txn) {
+		mlog(LV_ERR, "E-5910: change stamps %s: cannot begin a transaction", dir);
+		return;
+	}
+	if (gx_sql_exec(db, ddl.c_str()) != SQLITE_OK || txn.commit() != SQLITE_OK) {
+		mlog(LV_ERR, "E-5911: change stamps %s: set-up failed, midb reads whole folders", dir);
+		return;
+	}
+	mlog(LV_NOTICE, "exmdb: %s: message change stamps set up", dir);
+}
+
+/*
  * One backfill step for the store at @dir: the next exmdb_msgid_index_batch
  * messages (by message_id, up to 'limit'). Their rows are read first in a
  * read transaction, which blocks nobody; the write transaction then finds
@@ -944,8 +1018,14 @@ static long long msgid_backfill_step(const std::string &dir, unsigned int batch,
 		st.bind_int64(3, std::max(batch, 1U) - 1);
 		if (st.step() == SQLITE_ROW)
 			hi = st.col_uint64(0);
-		st = gx_sql_prep(db, "SELECT SUM(LENGTH(propval)) FROM message_properties"
-		     " WHERE message_id BETWEEN ? AND ? AND proptag IN " NMI_TAGS);
+		/*
+		 * CROSS JOIN keeps messages the outer loop, so each message
+		 * costs two seeks on (message_id, proptag); with a plain range
+		 * on message_properties SQLite reads every property row.
+		 */
+		st = gx_sql_prep(db, "SELECT SUM(LENGTH(p.propval)) FROM messages AS m CROSS JOIN"
+		     " message_properties AS p ON p.message_id=m.message_id AND p.proptag IN " NMI_TAGS
+		     " WHERE m.message_id BETWEEN ? AND ?");
 		if (st == nullptr)
 			return -1;
 		st.bind_int64(1, next);
@@ -957,9 +1037,10 @@ static long long msgid_backfill_step(const std::string &dir, unsigned int batch,
 		auto txn = gx_sql_begin(db, txn_mode::write);
 		if (!txn)
 			return -1;
-		auto st = gx_sql_prep(db, "INSERT OR REPLACE INTO msgid_index SELECT message_id, proptag, "
-		          MSGID_NORM_SQL("propval") " FROM message_properties"
-		          " WHERE message_id BETWEEN ? AND ? AND proptag IN " NMI_TAGS);
+		auto st = gx_sql_prep(db, "INSERT OR REPLACE INTO msgid_index SELECT p.message_id, p.proptag, "
+		          MSGID_NORM_SQL("p.propval") " FROM messages AS m CROSS JOIN message_properties AS p"
+		          " ON p.message_id=m.message_id AND p.proptag IN " NMI_TAGS
+		          " WHERE m.message_id BETWEEN ? AND ?");
 		if (st == nullptr)
 			return -1;
 		st.bind_int64(1, next);
@@ -1014,8 +1095,9 @@ static void *msgid_backfill_thread(void *)
 					auto it = g_hash_table.find(dir);
 					if (it != g_hash_table.end())
 						it->second.msgid_index_done = true;
-				} else if (ms > wait_ms) {
-					wait_ms = ms;
+				} else if (2 * ms > wait_ms) {
+					/* at most a third of the time reading */
+					wait_ms = 2 * ms;
 				}
 			} else {
 				wait_ms = 5000;
@@ -1077,6 +1159,8 @@ void db_base::ctor2_and_open(const char *dir)
 		throw std::runtime_error(fmt::format("E-2105: autoupgrade {}: {}", dir, ret));
 	db_engine_store_msgcount(hdb.get(), dir);
 	db_engine_folder_msgcount(hdb.get(), dir);
+	if (exmdb_server::is_private())
+		db_engine_msg_changeseq(hdb.get(), dir);
 	msgid_private = exmdb_server::is_private();
 	msgid_index_done = db_engine_msgid_index(hdb.get(), dir);
 	if (exmdb_server::is_private())

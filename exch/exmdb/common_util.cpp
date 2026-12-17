@@ -2098,6 +2098,26 @@ static GP_RESULT gp_msgprop(proptag_t tag, TAGGED_PROPVAL &pv,
 	case PidTagMidString: /* self-defined proptag */
 		return common_util_get_mid_string(db_conn, id, reinterpret_cast<char **>(&pv.pvalue)) &&
 		       pv.pvalue != nullptr ? GP_ADV : GP_SKIP;
+	case PidTagMessageChangeSeq: { /* self-defined, see db_engine_msg_changeseq */
+		sqlite3_stmt *st = nullptr;
+		if (sqlite3_prepare_v2(db, "SELECT IFNULL((SELECT seq FROM msg_changeseq WHERE message_id=?),"
+		    " (SELECT v FROM msg_changeseq_state WHERE k='base'))", -1, &st, nullptr) != SQLITE_OK) {
+			sqlite3_finalize(st);
+			return GP_SKIP;
+		}
+		sqlite3_bind_int64(st, 1, id);
+		bool have = sqlite3_step(st) == SQLITE_ROW && sqlite3_column_type(st, 0) != SQLITE_NULL;
+		uint64_t seq = have ? sqlite3_column_int64(st, 0) : 0;
+		sqlite3_finalize(st);
+		if (!have)
+			return GP_SKIP;
+		auto v = cu_alloc<uint64_t>();
+		pv.pvalue = v;
+		if (v == nullptr)
+			return GP_ERR;
+		*v = seq;
+		return GP_ADV;
+	}
 	}
 	return GP_UNHANDLED;
 }
@@ -3343,6 +3363,7 @@ BOOL cu_set_properties(mapi_object_type table_type, uint64_t id, cpid_t cpid,
 			case PR_DISPLAY_CC_A:
 			case PR_DISPLAY_BCC_A:
 			case PidTagMidString: /* self-defined proptag */
+			case PidTagMessageChangeSeq: /* self-defined */
 				pproblems->emplace_back(i, ppropvals->ppropval[i].proptag, ecAccessDenied);
 				continue;
 			case PidTagChangeNumber:
