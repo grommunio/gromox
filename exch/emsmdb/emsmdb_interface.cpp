@@ -204,7 +204,8 @@ bool emsmdb_interface_notifications_pending(const ACXH &acxh)
 		return FALSE;
 	auto phandle = ei_lookup_session(acxh);
 	if (phandle == nullptr)
-		return false;
+		/* Removed meanwhile, do not park the wait */
+		return true;
 	std::lock_guard lk_occupied(phandle->notify_lock);
 	return !phandle->notify_list.empty();
 }
