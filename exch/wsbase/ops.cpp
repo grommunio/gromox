@@ -4051,7 +4051,8 @@ mExecuteSearchResponse execute(const mExecuteSearchRequest &request,
 		throw mb_error::InvalidArgument(E3650);
 	rowCount = std::min(rowCount, offset == 0 ? searchPageSize :
 	           searchPageMax);
-	auto query = Search::parse(request.Query.value_or(std::string()));
+	auto query = Search::parse(request.Query.value_or(std::string()),
+	             ctx.culture());
 	if (query.tooComplex)
 		throw mb_error::InternalServerError(E3644);
 

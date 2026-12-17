@@ -12,6 +12,7 @@
 #include <gromox/mapidefs.h>
 #include <gromox/mapitags.hpp>
 #include <gromox/rop_util.hpp>
+#include <gromox/textmaps.hpp>
 #include <gromox/util.hpp>
 #include "../exch/ews/aqs.hpp"
 #undef assert
@@ -32,11 +33,13 @@ static constexpr time_t mar4 = 1772582400;
 static constexpr time_t day = 86400;
 static alloc_context g_alloc_mgr;
 
-static const SRestriction *parse(const char *s, propid_t keywords = kw_propid)
+static const SRestriction *parse(const char *s, propid_t keywords = kw_propid,
+    const char *locale = nullptr)
 {
 	AQS::Env env;
 	env.alloc = [](size_t z) { return g_alloc_mgr.alloc(z); };
 	env.getId = [=](const PROPERTY_NAME &) { return keywords; };
+	env.locale = locale;
 	return AQS::build(s, env);
 }
 
@@ -46,9 +49,9 @@ static std::string q(const char *s, propid_t keywords = kw_propid)
 	return r == nullptr ? "(null)" : r->repr();
 }
 
-static bool fails(const char *s) try
+static bool fails(const char *s, const char *locale = nullptr) try
 {
-	parse(s);
+	parse(s, kw_propid, locale);
 	return false;
 } catch (const AQS::parse_error &) {
 	return true;
@@ -198,6 +201,24 @@ static int t_fields()
 	return EXIT_SUCCESS;
 }
 
+static int t_locales()
+{
+	assert(is_content(parse("betreff:x", kw_propid, "de-DE"), PR_SUBJECT, "x"));
+	assert(is_content(parse("subject:x", kw_propid, "de-DE"), PR_SUBJECT, "x"));
+	assert(is_content(parse("OBJET:x", kw_propid, "fr-CA"), PR_SUBJECT, "x"));
+	assert(is_content(parse("betreff:x"), PR_SEARCH_ALL_INDEXED_PROPS,
+	       "betreff:x"));
+	auto r = parse("hatanlagen:ja", kw_propid, "de-AT");
+	assert(r != nullptr && r->rt == RES_PROPERTY);
+	assert(r->prop->proptag == PR_HASATTACH);
+	assert(*static_cast<const uint8_t *>(r->prop->propval.pvalue) == 1);
+	r = parse("lesestatus:nein", kw_propid, "de-DE");
+	assert(r != nullptr && r->rt == RES_BITMASK);
+	assert(r->bm->bitmask_relop == BMR_EQZ);
+	assert(fails("hatanlagen:oui", "de-DE"));
+	return EXIT_SUCCESS;
+}
+
 static int t_dates()
 {
 	auto recv = PR_MESSAGE_DELIVERY_TIME;
@@ -248,9 +269,10 @@ int main() try
 {
 	/* A date that is taken as local time shows in this time zone. */
 	setenv("TZ", "XXX-2", 1);
+	textmaps_init(getenv("TEST_PATH"));
 	using fn = int (*)();
 	for (auto f : std::initializer_list<fn>{t_empty, t_freetext,
-	     t_precedence, t_negation, t_fields, t_dates, t_syntax}) {
+	     t_precedence, t_negation, t_fields, t_locales, t_dates, t_syntax}) {
 		auto ret = f();
 		if (ret != EXIT_SUCCESS) {
 			printf("FAILED\n");

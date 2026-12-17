@@ -14,12 +14,14 @@ namespace gromox::EWS::AQS {
 /**
  * Services that build() takes from its caller
  *
- * @alloc: Allocate memory that lives as long as the restriction
- * @getId: Resolve a named property, 0 if it does not exist
+ * @alloc:  Allocate memory that lives as long as the restriction
+ * @getId:  Resolve a named property, 0 if it does not exist
+ * @locale: Language of field names and yes/no values besides English
  */
 struct Env {
 	std::function<void *(size_t)> alloc;
 	std::function<gromox::propid_t(const PROPERTY_NAME &)> getId;
+	const char *locale = nullptr;
 };
 
 struct parse_error : public std::runtime_error {

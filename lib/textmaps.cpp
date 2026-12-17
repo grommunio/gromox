@@ -33,11 +33,13 @@ using str_to_int_t = std::unordered_map<std::string, unsigned int, icasehash, ic
 using str_to_str_t = std::unordered_map<std::string, std::string, icasehash, icasecmp>;
 using folder_name_map_t = std::unordered_map<std::string, std::unordered_map<unsigned int, std::string>>;
 using mtg_prefix_map_t = std::unordered_map<std::string, str_to_str_t, icasehash, icasecmp>;
+using search_kw_map_t = std::unordered_map<std::string, std::unordered_map<std::string, std::string>, icasehash, icasecmp>;
 static int_to_str_t g_cpid2name_map, g_lcid2tag_map;
 static str_to_int_t g_cpname2id_map, g_lctag2id_map;
 static str_to_str_t g_ext2mime_map, g_mime2ext_map, g_ignore_map;
 static folder_name_map_t folder_name_map;
 static mtg_prefix_map_t g_mtg_prefix_map;
+static search_kw_map_t g_search_kw_map;
 static std::once_flag g_textmaps_done;
 static std::unordered_map<proptag_t, std::string> g_mapitags;
 
@@ -146,8 +148,12 @@ static void folder_namedb_read(const char *file, const char *dirs, folder_name_m
 	}
 }
 
-/* Same layout as folder_names.txt, with names instead of numbers as keys */
-static void mtg_prefix_read(const char *file, const char *dirs, mtg_prefix_map_t &fm)
+/*
+ * Same layout as folder_names.txt, with names instead of numbers as keys.
+ * Every pair is passed to @put along with the map of its section.
+ */
+template<typename M, typename F> static void locale_map_read(const char *file,
+    const char *dirs, M &fm, F &&put)
 {
 	auto filp = fopen_sd(file, dirs);
 	if (filp == nullptr) {
@@ -156,7 +162,7 @@ static void mtg_prefix_read(const char *file, const char *dirs, mtg_prefix_map_t
 	}
 	hxmc_t *line = nullptr;
 	auto cl_0 = HX::make_scope_exit([&]() { HXmc_free(line); });
-	mtg_prefix_map_t::mapped_type *current_locale = nullptr;
+	typename M::mapped_type *current_locale = nullptr;
 	while (HX_getl(&line, filp.get()) != nullptr) {
 		HX_chomp(line);
 		if (*line == '[') { // ]
@@ -173,9 +179,22 @@ static void mtg_prefix_read(const char *file, const char *dirs, mtg_prefix_map_t
 		if (value == nullptr || value == line)
 			continue;
 		*value++ = '\0';
-		/* The space after the prefix is implied */
-		current_locale->emplace(line, value + " "s);
+		put(*current_locale, line, value);
 	}
+}
+
+/* The space after the prefix is implied */
+static void mtg_prefix_put(str_to_str_t &m, const char *key, const char *value)
+{
+	m.emplace(key, value + " "s);
+}
+
+/* A name may have several words. They are keyed by folded case. */
+static void search_kw_put(search_kw_map_t::mapped_type &m, const char *name,
+    const char *word)
+{
+	if (*word != '\0')
+		m.emplace(utf8_fold(word, UTF8FOLD_CASE), name);
 }
 
 bool acceptable_cpid_for_mapi(uint32_t id)
@@ -356,6 +375,41 @@ const char *meeting_subject_prefix(const char *locale, const char *key) try
 }
 
 /**
+ * @locale:	user language, e.g. the EWS MailboxCulture
+ *
+ * Returns the words of data/search_keywords.txt for @locale in folded case,
+ * mapping to their name on the left-hand side, or nullptr.
+ */
+const std::unordered_map<std::string, std::string> *
+search_keywords(const char *locale) try
+{
+	auto lang = lang_match(g_search_kw_map, locale);
+	return lang != nullptr ? &g_search_kw_map.find(*lang)->second : nullptr;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return nullptr;
+}
+
+/**
+ * @locale:	user language, e.g. the EWS MailboxCulture
+ * @word:	keyword or value of a search query, in any case
+ *
+ * Returns the name of @word, e.g. "subject" for "Betreff" in de-AT, or
+ * nullptr. English words are not listed in data/search_keywords.txt.
+ */
+const char *search_keyword(const char *locale, std::string_view word) try
+{
+	auto map = search_keywords(locale);
+	if (map == nullptr)
+		return nullptr;
+	auto iter = map->find(utf8_fold(word, UTF8FOLD_CASE));
+	return iter != map->end() ? iter->second.c_str() : nullptr;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return nullptr;
+}
+
+/**
  * @key:	from, sent, to, cc or subject
  *
  * Returns the label of a header line that a forward quotes, without colon.
@@ -465,8 +519,12 @@ void textmaps_init(const char *datapath)
 
 		folder_namedb_read("folder_names.txt", datapath, folder_name_map);
 		mlog(LV_DEBUG, "textmaps: %zu translations in folder namedb", folder_name_map.size());
-		mtg_prefix_read("meeting_prefixes.txt", datapath, g_mtg_prefix_map);
+		locale_map_read("meeting_prefixes.txt", datapath,
+		                g_mtg_prefix_map, mtg_prefix_put);
 		mlog(LV_DEBUG, "textmaps: %zu translations of meeting prefixes", g_mtg_prefix_map.size());
+		locale_map_read("search_keywords.txt", datapath,
+		                g_search_kw_map, search_kw_put);
+		mlog(LV_DEBUG, "textmaps: %zu translations of search keywords", g_search_kw_map.size());
 		mapitags_read(DATADIR "/mapitags/mapitags.txt", g_mapitags);
 		mapitags_read(DATADIR "/mapitags/gromox.txt", g_mapitags);
 	});

@@ -342,6 +342,7 @@ function mapi_linkmessage($ses, ?string $srcheid = null, ?string $msgeid = null)
 /** @param resource $ses */
 function mapi_linkmessages($ses, string $srcheid, array $msgeids) : mixed {}
 function mapi_ianatz_to_tzdef(string $tz) : string|bool {}
+function mapi_search_keywords(string $locale) : array|bool {}
 function mapi_strerror(int $code) : string {}
 /** @param resource $session */
 function mapi_getsendpermissions($session, string $entryid) : int|bool {}

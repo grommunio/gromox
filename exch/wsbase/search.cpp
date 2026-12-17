@@ -6,6 +6,7 @@
 #include <cstring>
 #include <ctime>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -13,6 +14,7 @@
 #include <strings.h>
 #include <libHX/ctype_helper.h>
 #include <libHX/string.h>
+#include <gromox/textmaps.hpp>
 #include <gromox/util.hpp>
 #include "search.hpp"
 
@@ -51,9 +53,14 @@ static constexpr Keyword date_keywords[] = {
 	{"received", Field::received}, {"sent", Field::sent},
 };
 
-static std::optional<Field> find_keyword(std::string_view name)
+/* @name in English or in the language of @locale */
+static std::optional<Field> find_keyword(std::span<const Keyword> table,
+    std::string_view name, const char *locale)
 {
-	for (const auto &kw : keywords)
+	auto en = gromox::search_keyword(locale, name);
+	if (en != nullptr)
+		name = en;
+	for (const auto &kw : table)
 		if (name.size() == strlen(kw.name) &&
 		    strncasecmp(name.data(), kw.name, name.size()) == 0)
 			return kw.field;
@@ -100,7 +107,8 @@ date_value(const std::string &s)
 
 class Lexer {
 	public:
-	explicit Lexer(std::string_view s) : m_in(s) { advance(); }
+	Lexer(std::string_view s, const char *locale) :
+		m_in(s), m_locale(locale) { advance(); }
 	const Token &peek() const { return m_cur; }
 	Token take();
 
@@ -111,13 +119,15 @@ class Lexer {
 	void advance();
 
 	std::string_view m_in;
+	const char *m_locale = nullptr;
 	size_t m_pos = 0;
 	Token m_cur;
 };
 
 class Parser {
 	public:
-	Parser(std::string_view s, Query &q) : m_lex(s), m_query(q) {}
+	Parser(std::string_view s, Query &q, const char *locale) :
+		m_lex(s, locale), m_query(q), m_locale(locale) {}
 
 	std::optional<Node> expression(size_t depth);
 	bool atEnd();
@@ -131,6 +141,7 @@ class Parser {
 
 	Lexer m_lex;
 	Query &m_query;
+	const char *m_locale = nullptr;
 	size_t m_terms = 0;
 };
 
@@ -176,37 +187,37 @@ bool Lexer::comparison()
 		{"<=", -1, 1}, {">=", 0, -1}, {"<", -1, 0}, {">", 1, -1},
 		{"=", 0, 1}, {":", 0, 1},
 	};
-	auto rest = m_in.substr(m_pos);
-	for (const auto &kw : date_keywords) {
-		auto len = strlen(kw.name);
-		if (rest.size() <= len ||
-		    strncasecmp(rest.data(), kw.name, len) != 0)
-			continue;
-		auto tail = rest.substr(len);
-		auto o = std::find_if(std::begin(ops), std::end(ops),
-		         [&](const auto &x) { return tail.starts_with(x.op); });
-		if (o == std::end(ops))
-			return false;
-		auto start = m_pos;
-		m_pos += len + o->op.size();
-		while (m_pos < m_in.size() && HX_isspace(m_in[m_pos]))
-			++m_pos;
-		auto value = date_value(m_pos < m_in.size() && m_in[m_pos] == '"' ?
-		             quoted() : bare());
-		if (!value) {
-			m_pos = start;
-			return false;
-		}
-		auto [t, span] = *value;
-		m_cur.kind  = Token::Kind::word;
-		m_cur.field = kw.field;
-		if (o->from >= 0)
-			m_cur.from = t + o->from * span;
-		if (o->until >= 0)
-			m_cur.until = t + o->until * span;
-		return true;
+	auto len = m_in.find_first_of(" \t\r\n\v\f()\"<>=:", m_pos);
+	if (len == m_in.npos || len == m_pos)
+		return false;
+	len -= m_pos;
+	auto field = find_keyword(date_keywords, m_in.substr(m_pos, len),
+	             m_locale);
+	if (!field)
+		return false;
+	auto tail = m_in.substr(m_pos + len);
+	auto o = std::find_if(std::begin(ops), std::end(ops),
+	         [&](const auto &x) { return tail.starts_with(x.op); });
+	if (o == std::end(ops))
+		return false;
+	auto start = m_pos;
+	m_pos += len + o->op.size();
+	while (m_pos < m_in.size() && HX_isspace(m_in[m_pos]))
+		++m_pos;
+	auto value = date_value(m_pos < m_in.size() && m_in[m_pos] == '"' ?
+	             quoted() : bare());
+	if (!value) {
+		m_pos = start;
+		return false;
 	}
-	return false;
+	auto [t, span] = *value;
+	m_cur.kind  = Token::Kind::word;
+	m_cur.field = *field;
+	if (o->from >= 0)
+		m_cur.from = t + o->from * span;
+	if (o->until >= 0)
+		m_cur.until = t + o->until * span;
+	return true;
 }
 
 void Lexer::advance()
@@ -244,7 +255,8 @@ void Lexer::advance()
 	       m_in[colon] != '"' && m_in[colon] != ':')
 		++colon;
 	if (colon < m_in.size() && m_in[colon] == ':')
-		if (auto field = find_keyword(m_in.substr(m_pos, colon - m_pos))) {
+		if (auto field = find_keyword(keywords,
+		    m_in.substr(m_pos, colon - m_pos), m_locale)) {
 			m_cur.field = *field;
 			m_pos = colon + 1;
 			/* Whitespace may separate the value from the keyword */
@@ -390,6 +402,9 @@ std::optional<Node> Parser::term(Token &&tok)
 	}
 	if (tok.field == Field::hasattachment || tok.field == Field::isread) {
 		auto v = gromox::parse_bool_strict(tok.text.c_str());
+		if (!v)
+			v = gromox::parse_bool_strict(
+			    gromox::search_keyword(m_locale, tok.text));
 		if (v) {
 			n.kind = Node::Kind::term;
 			n.text = *v ? "true" : "false";
@@ -427,16 +442,17 @@ namespace gromox::wsbase::Search {
  * words together. Operators are only recognized in upper case. A term may be
  * limited to a field with a keyword prefix such as `subject:` or `from:`, any
  * other prefix is part of the term. `received` and `sent` compare with `:`,
- * `=`, `<`, `<=`, `>` or `>=` against a date or a time in UTC.
+ * `=`, `<`, `<=`, `>` or `>=` against a date or a time in UTC. Keywords and
+ * yes/no values may be in English or in the language of @locale.
  */
-Query parse(std::string_view text)
+Query parse(std::string_view text, const char *locale)
 {
 	Query q;
 	if (text.size() > Query::MAX_LENGTH) {
 		q.tooComplex = true;
 		return q;
 	}
-	Parser parser(text, q);
+	Parser parser(text, q, locale);
 	std::vector<Node> parts;
 	while (!q.tooComplex && !parser.atEnd())
 		if (auto n = parser.expression(0))
