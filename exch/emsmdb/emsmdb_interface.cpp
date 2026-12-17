@@ -328,23 +328,26 @@ void emsmdb_interface_remove_handle(const CXH &cxh)
 	if (phandle == nullptr)
 		return;
 
+	/* The only allocation, done before any state changes */
+	std::string username = phandle->username;
 	{
 		std::unique_lock gl_hold(g_lock);
-		auto uh_iter = g_user_hash.find(phandle->username);
+		phandle->removed = true;
+		g_handle_hash.erase(pcxh->guid);
+		auto uh_iter = g_user_hash.find(username);
 		if (uh_iter != g_user_hash.end()) {
 			auto &uhv = uh_iter->second;
 			gromox::erase_first(uhv, phandle.get());
 			if (uhv.empty())
-				g_user_hash.erase(phandle->username);
+				g_user_hash.erase(uh_iter);
 		}
-		g_handle_hash.erase(pcxh->guid);
 	}
 	/*
 	 * Release an async wait still parked on this handle. Its tag
 	 * (username:cxr) would otherwise outlive the handle and reject the
 	 * waits of the next session that is assigned the same CXR.
 	 */
-	asyncemsmdb_interface_wakeup(phandle->username, phandle->cxr);
+	asyncemsmdb_interface_wakeup(std::move(username), phandle->cxr);
 }
 
 void emsmdb_interface_init()
@@ -594,6 +597,12 @@ ec_error_t emsmdb_interface_rpc_ext2(CXH &cxh, uint32_t *pflags,
 		return ecError;
 	}
 	std::unique_lock lk_processing(phandle->processing_lock);
+	if (phandle->removed) {
+		/* Removed while this request waited for the lock */
+		*pcb_out = 0;
+		*pcxh = {};
+		return ecError;
+	}
 	auto rpc_info = get_rpc_info();
 	if (0 != strcasecmp(phandle->username, rpc_info.username)) {
 		*pcb_out = 0;

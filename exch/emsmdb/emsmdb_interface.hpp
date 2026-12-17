@@ -41,6 +41,7 @@ struct emsmdb_session {
 	char username[UADDR_SIZE]{};
 	uint32_t cxr = 0xFFFFFFFFU; /* ... curious if EXC actually models it as int32_t */
 	std::atomic<gromox::time_point> last_time;
+	std::atomic<bool> removed{false};
 
 	/*
 	 * In practice, these three are protected by processing_lock (only
