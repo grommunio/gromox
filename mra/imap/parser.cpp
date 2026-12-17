@@ -197,6 +197,8 @@ int imap_parser_run()
 			return -4;
 		}
 		tls_set_renego(g_ssl_ctx);
+		/* free the record buffers of idle connections */
+		SSL_CTX_set_mode(g_ssl_ctx, SSL_MODE_RELEASE_BUFFERS);
 		try {
 			g_ssl_mutex_buf = std::make_unique<std::mutex[]>(CRYPTO_num_locks());
 		} catch (const std::bad_alloc &) {
