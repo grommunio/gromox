@@ -800,7 +800,7 @@ bool backend::resubscribe(const detail::ExmdbSubscriptionKey &old_key,
 	 * subscription of ours in the meantime, leave it alone.
 	 */
 	if (!reissued)
-		(void)exmdb.unsubscribe_notification(dir.c_str(), old_key.second);
+		exmdb.unsubscribe_notification(dir.c_str(), old_key.second);
 	detail::ExmdbSubscriptionKey new_key{dir, 0};
 	if (!exmdb.subscribe_notification(dir.c_str(), sub.flags,
 	    sub.all ? TRUE : false, sub.folder, 0, &new_key.second))
@@ -811,7 +811,7 @@ bool backend::resubscribe(const detail::ExmdbSubscriptionKey &old_key,
 	if (it == v.end()) {
 		/* Not ours anymore (cannot normally happen), drop the new one */
 		lock.unlock();
-		(void)exmdb.unsubscribe_notification(dir.c_str(), new_key.second);
+		exmdb.unsubscribe_notification(dir.c_str(), new_key.second);
 		return true;
 	}
 	register_sub_locked(new_key, sub);

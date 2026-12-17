@@ -1023,7 +1023,6 @@ void process(mGetRoomListsRequest&&, XMLElement *response, const EWSContext &ctx
 
 	unsigned int user_domain_id = 0, org_id = 0;
 	resolve_domain_ids(user_domain, user_domain_id, org_id);
-	(void)user_domain_id;
 
 	std::vector<unsigned int> domain_ids;
 	if (!mysql_adaptor_get_org_domains(org_id, domain_ids))
