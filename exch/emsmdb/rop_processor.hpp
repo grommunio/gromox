@@ -74,7 +74,7 @@ struct object_node {
 		type(t), pobject(p.release())
 	{}
 	object_node(object_node &&) noexcept;
-	~object_node() { clear(); }
+	~object_node();
 	void operator=(object_node &&) noexcept;
 	void clear() noexcept;
 

@@ -64,6 +64,18 @@ object_node::object_node(object_node &&o) noexcept :
 	o.pobject = nullptr;
 }
 
+object_node::~object_node()
+{
+	clear();
+	/* Walk up instead of recursing when this was the last holder. */
+	auto p = std::move(parent);
+	while (p != nullptr && p.use_count() == 1) {
+		auto next = std::move(p->parent);
+		p.reset();
+		p = std::move(next);
+	}
+}
+
 void object_node::clear() noexcept
 {
 	switch (type) {
