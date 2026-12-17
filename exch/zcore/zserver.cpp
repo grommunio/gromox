@@ -2681,7 +2681,7 @@ ec_error_t zs_notifdequeue(const NOTIF_SINK &sink, uint32_t timeout,
 		limit = std::min(limit, pnitem->notify_list.size());
 		ppnotifications.insert(ppnotifications.end(),
 			std::make_move_iterator(pnitem->notify_list.begin()),
-			std::make_move_iterator(pnitem->notify_list.end()));
+			std::make_move_iterator(pnitem->notify_list.begin() + limit));
 		pnitem->notify_list.erase(pnitem->notify_list.begin(), pnitem->notify_list.begin() + limit);
 		nl_hold.unlock();
 		cov_retake(nl_hold);
