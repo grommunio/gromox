@@ -56,6 +56,8 @@ class GX_EXPORT exmdb_client_remote {
 	std::atomic<void (*)(const char *, BOOL, uint32_t, const DB_NOTIFY *)> m_event_proc{};
 	std::atomic<rearm_handler_t> m_async_rearm{};
 	int m_rpc_timeout = -1;
+	/* milliseconds, 0 = disabled; cf. gromox.cfg(5) */
+	int m_connect_timeout = 5000, m_dead_peer_timeout = 10000;
 	bool m_allow_lpc = false;
 };
 

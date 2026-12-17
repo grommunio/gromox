@@ -356,9 +356,13 @@ delivery_status exmdb_local_deliverquota(MESSAGE_CONTEXT *pcontext,
 		}
 		if (!exmdb_client_remote::imapfile_write(home_dir, "eml", mid_string,
 		    std::move(eml_content))) {
-			mlog(LV_ERR, "E-1765: write %s/eml/%s failed",
+			/*
+			 * RPC failure (exmdb restarting or unreachable, pool
+			 * exhausted), not a property of the message: retry.
+			 */
+			mlog(LV_ERR, "E-1765: write %s/eml/%s failed (will retry)",
 				home_dir, mid_string.c_str());
-			return delivery_status::perm_fail;
+			return delivery_status::temp_fail;
 		}
 	}
 
@@ -406,8 +410,12 @@ delivery_status exmdb_local_deliverquota(MESSAGE_CONTEXT *pcontext,
 	    pcontext->ctrl.from, address, CP_ACP, flags,
 	    pmsg.get(), djson.c_str(), &folder_id, &message_id, &r32)) {
 		exmdb_local_log_info(pcontext->ctrl, address, LV_ERR,
-			"exmdb.deliver_message to %s failed (see gxhttp log for more)", home_dir);
-		return delivery_status::perm_fail;
+			"exmdb.deliver_message to %s failed (see gxhttp log for more), will retry", home_dir);
+		/*
+		 * As for E-1765. A refusal by the server is retried too, up
+		 * to retrying_times, then bounced.
+		 */
+		return delivery_status::temp_fail;
 	}
 
 	auto dm_status = static_cast<deliver_message_result>(r32);
