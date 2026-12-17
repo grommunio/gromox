@@ -308,11 +308,9 @@ OIDC-only policy and http_enforce_auth enabled.
 Run \fBmake check\fP for the verifier, HTTPS transport, bridge and client
 provisioning checks.
 .SH References
-Microsoft on-premises modern authentication and client requirements:
-.br
-.na
-https://learn.microsoft.com/en-us/exchange/plan-and-deploy/post-installation-tasks/enable-modern-auth-in-exchange-server-on-premises
-.ad
+.UR https:\://learn.microsoft.com/\:en-us/\:exchange/\:plan-and-deploy/\:post-installation-tasks/\:enable-modern-auth-in-exchange-server-on-premises
+Microsoft on-premises modern authentication and client requirements
+.UE
 .PP
 Protocol rationale and supporting references: doc/oidc-interop.rst.
 .SH See also
