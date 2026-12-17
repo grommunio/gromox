@@ -281,6 +281,15 @@ static std::string exrpc_sorts(const SORTORDER_SET *s)
 }
 
 /* what a slow call worked on (never message content) */
+static std::string exrpc_msgid(const exrpc_note &n)
+{
+	if (n.msgid == -1)
+		return {};
+	if (n.msgid == -2)
+		return " msgid-index=pending";
+	return fmt::format(" msgid-index={}", n.msgid);
+}
+
 static std::string exrpc_slow_detail(const exreq *rq, const exresp *rs)
 {
 	const auto &n = g_exrpc_note;
@@ -288,9 +297,10 @@ static std::string exrpc_slow_detail(const exreq *rq, const exresp *rs)
 	switch (rq->call_id) {
 	case exmdb_callid::load_content_table: {
 		auto q = static_cast<const exreq_load_content_table *>(rq);
-		out = fmt::format(" folder=0x{:x} flags=0x{:x}{}{}{}", q->folder_id.gcv(),
+		out = fmt::format(" folder=0x{:x} flags=0x{:x}{}{}{}{}", q->folder_id.gcv(),
 		      q->table_flags, exrpc_sorts(q->psorts),
-		      q->prestriction != nullptr ? " restricted" : "", n.accel ? " accel" : "");
+		      q->prestriction != nullptr ? " restricted" : "",
+		      n.accel ? (n.window ? " accel-window" : " accel") : "", exrpc_msgid(n));
 		if (rs != nullptr)
 			out += fmt::format(" rows={}", static_cast<const exresp_load_content_table *>(rs)->row_count);
 		return out;
@@ -309,6 +319,15 @@ static std::string exrpc_slow_detail(const exreq *rq, const exresp *rs)
 		      q->start_pos, q->row_needed, q->pproptags.size());
 		if (rs != nullptr)
 			out += fmt::format(" rows={}", static_cast<const exresp_query_table *>(rs)->set.count);
+		break;
+	}
+	case exmdb_callid::match_table: {
+		auto q = static_cast<const exreq_match_table *>(rq);
+		out = fmt::format(" table={} start={}{}", q->table_id, q->start_pos,
+		      q->b_forward ? "" : " backward");
+		if (rs != nullptr)
+			out += fmt::format(" position={}", static_cast<const exresp_match_table *>(rs)->position);
+		out += exrpc_msgid(n);
 		break;
 	}
 	case exmdb_callid::read_message:

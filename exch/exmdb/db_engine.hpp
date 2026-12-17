@@ -155,6 +155,10 @@ struct db_base {
 	mutable std::shared_mutex giant_lock;
 	std::atomic<int> reference;
 	gromox::time_point last_time{};
+	/* the Message-ID index (msgid_index) is complete, see db_engine.cpp */
+	std::atomic<bool> msgid_index_done{false};
+	/* opened as a private store; for the backfill thread's environment */
+	bool msgid_private = false;
 	/* memory database for holding rop table objects instance */
 	struct {
 		std::atomic<uint32_t> last_id = 0;
@@ -318,4 +322,8 @@ extern std::string g_exmdb_ics_log_file, exmdb_eph_prefix;
 /* Max number of cached DB connections per store, 0 = unlimited */
 extern std::atomic<unsigned int> g_exmdb_max_sqlite_spares;
 extern std::atomic<unsigned long long> g_sqlite_busy_timeout_ns;
+/* Message-ID index backfill, messages per step and pause (ms) between steps; 0 = off */
+extern std::atomic<unsigned int> g_exmdb_msgid_index_batch, g_exmdb_msgid_index_pause_ms;
+/* the normalised Message-ID (no blanks, CR/LF/tab or angle brackets at either end, ASCII lower case) */
+#define MSGID_NORM_SQL(x) "lower(trim(CAST(" x " AS TEXT), ' <>' || char(9,10,13)))"
 extern unsigned int g_exmdb_par_shutdown;

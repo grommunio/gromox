@@ -175,6 +175,24 @@ Default: \fI::1\fP
 \fBexmdb_listen_port\fP
 Deprecated in favor of gromox.cfg:exmdb_listen.
 .TP
+\fBexmdb_msgid_index_batch\fP
+Each store keeps an index of the Message-IDs of its messages
+(PR_INTERNET_MESSAGE_ID). Restrictions that require an exact Message-ID are
+answered from it instead of reading the property of every message. Triggers
+keep it current from the moment it is created, the first time a store is
+opened; the messages that existed then are added by a background thread,
+this many per step. The index is used once it is complete. 0 pauses the
+filling.
+.br
+Default: \fI256\fP
+.TP
+\fBexmdb_msgid_index_pause_ms\fP
+The pause between two steps of filling the Message-ID index, in
+milliseconds. The pause is at least twice as long as the reads of the last
+step took, so the filling takes no more than a third of the disk's time.
+.br
+Default: \fI250\fP
+.TP
 \fBexmdb_pf_read_per_user\fP
 Keep public folder read states per user (1) or keep one state for all
 users (0).

@@ -87,7 +87,9 @@ struct exrpc_note {
 	int type = -1; /* enum table_type, -1: not a table call */
 	unsigned int flags = 0, nsorts = 0;
 	uint32_t sort_tags[3]{};
-	bool sort_desc[3]{}, restricted = false, accel = false;
+	bool sort_desc[3]{}, restricted = false, accel = false, window = false;
+	/* Message-ID index: -1 not used, -2 not complete yet, else candidates */
+	int msgid = -1;
 };
 extern thread_local exrpc_note g_exrpc_note;
 extern std::atomic<unsigned int> g_dbengine_wanttoend;

@@ -77,6 +77,8 @@ static constexpr cfg_directive exmdb_cfg_defaults[] = {
 	{"exmdb_fts_threads", "1", CFG_SIZE, "1", "64"},
 	{"exmdb_hosts_allow", ""}, /* ::1 default set later during startup */
 	{"exmdb_max_sqlite_spares", "3", CFG_SIZE},
+	{"exmdb_msgid_index_batch", "256", CFG_SIZE},
+	{"exmdb_msgid_index_pause_ms", "250", CFG_SIZE},
 	{"exmdb_pf_read_per_user", "1"},
 	{"exmdb_pf_read_states", "2"},
 	{"exmdb_private_folder_softdelete", "1", CFG_BOOL},
@@ -126,6 +128,8 @@ static bool exmdb_provider_reload(std::shared_ptr<config_file> gxcfg = nullptr,
 	g_exrpc_slow_ms = pconfig->get_ll("exrpc_slow_ms");
 	g_table_park_max = pconfig->get_ll("exmdb_table_park_max");
 	g_table_park_seconds = pconfig->get_ll("exmdb_table_park_seconds");
+	g_exmdb_msgid_index_batch = pconfig->get_ll("exmdb_msgid_index_batch");
+	g_exmdb_msgid_index_pause_ms = pconfig->get_ll("exmdb_msgid_index_pause_ms");
 	gx_sqlite_debug = pconfig->get_ll("sqlite_debug");
 	g_dbg_synth_content = pconfig->get_ll("dbg_synthesize_content");
 	g_enable_dam = parse_bool(pconfig->get_value("enable_dam"));

@@ -647,49 +647,235 @@ static acsort accel_sorting(const SORTORDER_SET *set)
 	}
 }
 
-static std::string gct_makequery_fai(uint64_t fid_val, bool b_search, bool b_del)
+/*
+ * Message-ID index (db_engine.cpp, msgid_index).
+ *
+ * msgid_keys() tells whether restriction @r can only match messages whose
+ * PR_INTERNET_MESSAGE_ID equals one of the values it appends to @keys - a
+ * RES_PROPERTY RELOP_EQ or a RES_CONTENT FL_FULLSTRING (case-insensitive or
+ * not) on that property, on its own, inside a comment, as one term of a
+ * RES_AND, or as every term of a RES_OR. Equal values have equal normalised
+ * forms (MSGID_NORM_SQL: blanks, CR/LF/tab and angle brackets cut at both
+ * ends, ASCII lower case like strcasecmp), so the messages the index gives for
+ * those forms include every match. The restriction is still evaluated on each
+ * of them: results are exactly those of reading every message.
+ */
+static bool msgid_tag(proptag_t t, proptag_t vtag, const void *v)
+{
+	return PROP_ID(t) == PROP_ID(PR_INTERNET_MESSAGE_ID) &&
+	       (PROP_TYPE(t) == PT_UNICODE || PROP_TYPE(t) == PT_STRING8) &&
+	       (PROP_TYPE(vtag) == PT_UNICODE || PROP_TYPE(vtag) == PT_STRING8) &&
+	       v != nullptr;
+}
+
+static bool msgid_keys(const RESTRICTION *r, std::vector<std::string> &keys)
+{
+	switch (r->rt) {
+	case RES_AND:
+		for (size_t i = 0; i < r->andor->count; ++i) {
+			std::vector<std::string> k;
+			if (msgid_keys(&r->andor->pres[i], k)) {
+				keys.insert(keys.end(), k.begin(), k.end());
+				return true;
+			}
+		}
+		return false;
+	case RES_OR: {
+		if (r->andor->count == 0)
+			return false;
+		std::vector<std::string> k;
+		for (size_t i = 0; i < r->andor->count; ++i)
+			if (!msgid_keys(&r->andor->pres[i], k))
+				return false;
+		keys.insert(keys.end(), k.begin(), k.end());
+		return true;
+	}
+	case RES_PROPERTY: {
+		auto p = r->prop;
+		if (p->relop != RELOP_EQ ||
+		    !msgid_tag(p->proptag, p->propval.proptag, p->propval.pvalue))
+			return false;
+		keys.emplace_back(static_cast<const char *>(p->propval.pvalue));
+		return true;
+	}
+	case RES_CONTENT: {
+		auto c = r->cont;
+		if ((c->fuzzy_level & 0xFFFF) != FL_FULLSTRING ||
+		    (c->fuzzy_level & ~(0xFFFFU | FL_IGNORECASE | FL_LOOSE)) != 0 ||
+		    !msgid_tag(c->proptag, c->propval.proptag, c->propval.pvalue))
+			return false;
+		keys.emplace_back(static_cast<const char *>(c->propval.pvalue));
+		return true;
+	}
+	case RES_COMMENT:
+	case RES_ANNOTATION:
+		return r->comment->pres != nullptr && msgid_keys(r->comment->pres, keys);
+	default:
+		return false;
+	}
+}
+
+static bool msgid_restriction(const RESTRICTION *r)
+{
+	std::vector<std::string> keys;
+	return r != nullptr && msgid_keys(r, keys);
+}
+
+/*
+ * The messages (any folder) that can match @r by their Message-ID, sorted;
+ * nullopt if @r has no such condition or the index is not complete yet (the
+ * caller then reads every message as before).
+ */
+static std::optional<std::vector<uint64_t>> msgid_candidates(sqlite3 *db, const RESTRICTION *r)
+{
+	std::vector<std::string> keys;
+	if (r == nullptr || !msgid_keys(r, keys))
+		return std::nullopt;
+	g_exrpc_note.msgid = -2;
+	if (keys.size() > 64)
+		return std::nullopt;
+	sqlite3_stmt *st = nullptr;
+	auto ret = sqlite3_prepare_v2(db, "SELECT (SELECT v FROM msgid_index_state WHERE k='next') >"
+	           " (SELECT v FROM msgid_index_state WHERE k='limit')", -1, &st, nullptr);
+	bool complete = ret == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW &&
+	                sqlite3_column_int64(st, 0) == 1;
+	sqlite3_finalize(st);
+	if (!complete) {
+		mlog(LV_DEBUG, "exmdb: Message-ID index not complete, reading the messages");
+		return std::nullopt;
+	}
+	auto q = gx_sql_prep(db, "SELECT message_id FROM msgid_index WHERE norm=" MSGID_NORM_SQL("?"));
+	if (q == nullptr)
+		return std::nullopt;
+	std::vector<uint64_t> mids;
+	for (const auto &k : keys) {
+		q.bind_text(1, k.c_str());
+		while ((ret = q.step()) == SQLITE_ROW)
+			mids.push_back(q.col_uint64(0));
+		if (ret != SQLITE_DONE)
+			return std::nullopt;
+		sqlite3_reset(q);
+	}
+	std::sort(mids.begin(), mids.end());
+	mids.erase(std::unique(mids.begin(), mids.end()), mids.end());
+	g_exrpc_note.msgid = mids.size();
+	mlog(LV_DEBUG, "exmdb: Message-ID lookup via the index: %zu key(s), %zu candidate(s)",
+	     keys.size(), mids.size());
+	return mids;
+}
+
+static std::string msgid_list(const std::vector<uint64_t> &mids)
+{
+	std::string out;
+	for (auto m : mids) {
+		if (!out.empty())
+			out += ',';
+		out += std::to_string(m);
+	}
+	return out;
+}
+
+/*
+ * a table sorted on one of the msgtime_index times (accel) whose
+ * restriction requires a bound on that same time - a RES_PROPERTY with
+ * RELOP_GE/GT/LE/LT/EQ and a PT_SYSTIME value, on its own, in a comment or as
+ * a term of a RES_AND - reads only that range of the index instead of the
+ * whole folder (e.g. "modified since X, newest first"). An absent time
+ * compares below every value (propval_compare_relop_nullok), so upper bounds
+ * keep the rows without one. The restriction is still evaluated on every
+ * message read.
+ */
+static void accel_window(const RESTRICTION *r, proptag_t tag, const char *col, std::string &cond)
+{
+	switch (r->rt) {
+	case RES_AND:
+		for (size_t i = 0; i < r->andor->count; ++i)
+			accel_window(&r->andor->pres[i], tag, col, cond);
+		return;
+	case RES_COMMENT:
+	case RES_ANNOTATION:
+		if (r->comment->pres != nullptr)
+			accel_window(r->comment->pres, tag, col, cond);
+		return;
+	case RES_PROPERTY: {
+		auto p = r->prop;
+		if (p->proptag != tag || PROP_TYPE(p->propval.proptag) != PT_SYSTIME ||
+		    p->propval.pvalue == nullptr)
+			return;
+		auto v = *static_cast<const uint64_t *>(p->propval.pvalue);
+		if (v > static_cast<uint64_t>(INT64_MAX))
+			return;
+		switch (p->relop) {
+		case RELOP_GE: cond += fmt::format(" AND {}>={}", col, v); break;
+		case RELOP_GT: cond += fmt::format(" AND {}>{}", col, v); break;
+		case RELOP_EQ: cond += fmt::format(" AND {}={}", col, v); break;
+		case RELOP_LE: cond += fmt::format(" AND ({} IS NULL OR {}<={})", col, col, v); break;
+		case RELOP_LT: cond += fmt::format(" AND ({} IS NULL OR {}<{})", col, col, v); break;
+		default: break;
+		}
+		return;
+	}
+	default:
+		return;
+	}
+}
+
+/* " AND <col> IN (...)" for the candidates, "" for none given */
+static std::string mid_and(const std::string *mids, const char *col)
+{
+	return mids == nullptr ? std::string() : fmt::format(" AND {} IN ({})", col, *mids);
+}
+
+static std::string gct_makequery_fai(uint64_t fid_val, bool b_search, bool b_del,
+    const std::string *mids)
 {
 	if (!b_search)
 		return fmt::format("SELECT message_id FROM messages "
-		       "WHERE parent_fid={} AND is_associated=1 AND is_deleted={}",
-		       LLU{fid_val}, b_del);
+		       "WHERE parent_fid={} AND is_associated=1 AND is_deleted={}{}",
+		       LLU{fid_val}, b_del, mid_and(mids, "message_id"));
 
 	return fmt::format("SELECT m.message_id FROM messages AS m "
 	       "JOIN search_result AS sr ON sr.folder_id={} AND "
 	       "sr.message_id=m.message_id AND m.is_associated=1 "
-	       "AND m.is_deleted={}", LLU{fid_val}, b_del);
+	       "AND m.is_deleted={}{}", LLU{fid_val}, b_del, mid_and(mids, "m.message_id"));
 }
 
-static std::string gct_makequery_regular(uint64_t fid_val, bool b_search, bool b_del)
+static std::string gct_makequery_regular(uint64_t fid_val, bool b_search, bool b_del,
+    const std::string *mids)
 {
 	if (!b_search)
 		return fmt::format("SELECT message_id FROM messages "
 		       "WHERE parent_fid={} AND is_deleted={} AND "
-		       "is_associated=0", LLU{fid_val}, b_del);
+		       "is_associated=0{}", LLU{fid_val}, b_del, mid_and(mids, "message_id"));
 
 	return fmt::format("SELECT m.message_id FROM messages AS m "
 	       "JOIN search_result AS sr ON sr.folder_id={} AND "
 	       "sr.message_id=m.message_id AND m.is_associated=0 "
-	       "AND m.is_deleted={}", LLU{fid_val}, b_del);
+	       "AND m.is_deleted={}{}", LLU{fid_val}, b_del, mid_and(mids, "m.message_id"));
 }
 
 static std::string gct_makequery_conv(uint64_t fid_val,
-    const BINARY *conv_id, bool b_del)
+    const BINARY *conv_id, bool b_del, const std::string *mids)
 {
 	if (conv_id == nullptr)
 		return fmt::format("SELECT message_id FROM messages "
 		       "WHERE parent_fid IS NOT NULL AND is_associated=0 "
-		       "AND is_deleted={}", b_del);
+		       "AND is_deleted={}{}", b_del, mid_and(mids, "message_id"));
 
 	return fmt::format("SELECT mp.message_id FROM message_properties AS mp "
 	       "JOIN messages AS m ON mp.message_id=m.message_id "
 	       "WHERE mp.proptag={} AND mp.propval=x'{}' "
-	       "AND m.is_deleted={}", static_cast<uint32_t>(PR_CONVERSATION_ID),
-	       bin2hex(conv_id->pv, conv_id->cb), b_del);
+	       "AND m.is_deleted={}{}", static_cast<uint32_t>(PR_CONVERSATION_ID),
+	       bin2hex(conv_id->pv, conv_id->cb), b_del, mid_and(mids, "mp.message_id"));
 }
 
+/*
+ * @mids: comma-separated candidates of a Message-ID restriction, or
+ * nullptr; @prestriction: for the accel time window (accel_window).
+ */
 static std::string gct_makequery(uint64_t fid_val, unsigned int flags,
-    const acsort &accel_pair, const BINARY *conv, bool b_private, bool b_search)
+    const acsort &accel_pair, const BINARY *conv, bool b_private, bool b_search,
+    const std::string *mids, const RESTRICTION *prestriction)
 {
 	if (!g_enable_dam && b_private && fid_val == PRIVATE_FID_DEFERRED_ACTION)
 		return "SELECT message_id FROM messages WHERE 0";
@@ -699,6 +885,16 @@ static std::string gct_makequery(uint64_t fid_val, unsigned int flags,
 	 */
 	static constexpr char order_kw[2][5] = {"DESC", "ASC"};
 	auto adir = order_kw[accel_pair.dir > 0];
+	auto window = [&](const char *col) {
+		std::string cond;
+		if (prestriction != nullptr)
+			accel_window(prestriction, accel_pair.tag, col, cond);
+		if (!cond.empty()) {
+			g_exrpc_note.window = true;
+			mlog(LV_DEBUG, "exmdb: accel window on %s:%s", col, cond.c_str());
+		}
+		return cond;
+	};
 	/*
 	 * The message_id tiebreak matches the (folder_id, <ts>, message_id)
 	 * index and the live-insert notification path
@@ -708,24 +904,24 @@ static std::string gct_makequery(uint64_t fid_val, unsigned int flags,
 	 */
 	if (accel_pair.tag == PR_LAST_MODIFICATION_TIME)
 		return fmt::format("SELECT message_id FROM msgtime_index "
-		       "WHERE folder_id={} ORDER BY mtime {}, message_id {}",
-		       LLU{fid_val}, adir, adir);
+		       "WHERE folder_id={}{}{} ORDER BY mtime {}, message_id {}",
+		       LLU{fid_val}, mid_and(mids, "message_id"), window("mtime"), adir, adir);
 	else if (accel_pair.tag == PR_MESSAGE_DELIVERY_TIME)
 		return fmt::format("SELECT message_id FROM msgtime_index "
-		       "WHERE folder_id={} ORDER BY rcvtime {}, message_id {}",
-		       LLU{fid_val}, adir, adir);
+		       "WHERE folder_id={}{}{} ORDER BY rcvtime {}, message_id {}",
+		       LLU{fid_val}, mid_and(mids, "message_id"), window("rcvtime"), adir, adir);
 	else if (accel_pair.tag == PR_CLIENT_SUBMIT_TIME)
 		return fmt::format("SELECT message_id FROM msgtime_index "
-		       "WHERE folder_id={} ORDER BY sndtime {}, message_id {}",
-		       LLU{fid_val}, adir, adir);
+		       "WHERE folder_id={}{}{} ORDER BY sndtime {}, message_id {}",
+		       LLU{fid_val}, mid_and(mids, "message_id"), window("sndtime"), adir, adir);
 
 	auto b_del = flags & TABLE_FLAG_SOFTDELETES;
 	if (flags & TABLE_FLAG_CONVERSATIONMEMBERS)
-		return gct_makequery_conv(fid_val, conv, b_del);
+		return gct_makequery_conv(fid_val, conv, b_del, mids);
 	if (flags & TABLE_FLAG_ASSOCIATED)
-		return gct_makequery_fai(fid_val, b_search, b_del);
+		return gct_makequery_fai(fid_val, b_search, b_del, mids);
 
-	return gct_makequery_regular(fid_val, b_search, b_del);
+	return gct_makequery_regular(fid_val, b_search, b_del, mids);
 }
 
 /**
@@ -934,9 +1130,20 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 			return false;
 	}
 
-	/* [Block 2] Construct the SQL query that will scan the folder */
+	/*
+	 * [Block 2] Construct the SQL query that will scan the folder.
+	 * a restriction that requires a Message-ID scans only the
+	 * messages the index gives for it (still evaluated one by one below).
+	 */
+	std::optional<std::string> mids;
+	if (prestriction != nullptr && conv_id == nullptr) {
+		auto cand = msgid_candidates(db.psqlite, prestriction);
+		if (cand.has_value())
+			mids.emplace(msgid_list(*cand));
+	}
 	sql_string = gct_makequery(fid_val, table_flags, accel_pair, conv_id,
-	             exmdb_server::is_private(), b_search);
+	             exmdb_server::is_private(), b_search,
+	             mids.has_value() ? &*mids : nullptr, prestriction);
 	pstmt = db.prep(sql_string);
 	if (pstmt == nullptr)
 		return false;
@@ -1301,9 +1508,11 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
  */
 static bool table_parkable(const table_node &t)
 {
+	/* Message-ID lookups are one-off and cheap with the index: not parked */
 	return g_table_park_max > 0 && t.type == table_type::content &&
 	       !t.cloned && t.instance_tag == 0 &&
-	       (t.psorts == nullptr || t.psorts->ccategories == 0);
+	       (t.psorts == nullptr || t.psorts->ccategories == 0) &&
+	       !msgid_restriction(t.prestriction);
 }
 
 /* the restriction as bytes ("" for none); nullopt if it cannot be serialized */
@@ -2602,15 +2811,26 @@ static bool match_tbl_ctnt(cpid_t cpid, uint32_t table_id, BOOL b_forward,
 	int row_type, idx = 0;
 	uint64_t inst_id;
 
-	if (b_forward)
-		snprintf(sql_string, std::size(sql_string), "SELECT * FROM t%u"
-		         " WHERE idx>=%u ORDER BY idx ASC", table_id,
-		         start_pos + 1);
-	else
-		snprintf(sql_string, std::size(sql_string), "SELECT * FROM t%u"
-		         " WHERE idx<=%u ORDER BY idx DESC", table_id,
-		         start_pos + 1);
-	auto pstmt = db.eph_prep(sql_string);
+	/*
+	 * a restriction that requires a Message-ID is evaluated on the
+	 * rows of the messages the index gives for it only (plus the header
+	 * rows of a categorized table); the others cannot match.
+	 */
+	std::string mid_cond;
+	auto cand = msgid_candidates(db.psqlite, pres);
+	if (cand.has_value()) {
+		auto list = msgid_list(*cand);
+		if (ptnode->psorts != nullptr && ptnode->psorts->ccategories > 0)
+			mid_cond = fmt::format(" AND (row_type<>{} OR inst_id IN ({}))",
+			           CONTENT_ROW_MESSAGE, list);
+		else
+			mid_cond = fmt::format(" AND inst_id IN ({})", list);
+	}
+	auto pstmt = db.eph_prep(b_forward ?
+	             fmt::format("SELECT * FROM t{} WHERE idx>={}{} ORDER BY idx ASC",
+	             table_id, start_pos + 1, mid_cond) :
+	             fmt::format("SELECT * FROM t{} WHERE idx<={}{} ORDER BY idx DESC",
+	             table_id, start_pos + 1, mid_cond));
 	if (pstmt == nullptr)
 		return FALSE;
 	xstmt pstmt1, pstmt2;
@@ -2768,6 +2988,7 @@ BOOL exmdb_server::match_table(const char *dir, const char *username,
 		*pposition = -1;
 		return TRUE;
 	}
+	exrpc_note_table(*ptnode);
 	if (!exmdb_server::is_private())
 		exmdb_server::set_public_username(username);
 	auto cl_0 = HX::make_scope_exit([]() STATIC_IN_CXX23 { exmdb_server::set_public_username(nullptr); });
