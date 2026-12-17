@@ -922,16 +922,17 @@ static int icp_process_fetch_item(imap_context &ctx,
 			buf += std::move(fs);
 		} else if (strcasecmp(kw, "INTERNALDATE") == 0) {
 			time_t tmp_time;
-			struct tm tmp_tm;
-
-			if (!parse_rfc822_timestamp(mjson.received.c_str(), &tmp_time))
-				tmp_time = strtol(mjson.filename.c_str(), nullptr, 0);
-			memset(&tmp_tm, 0, sizeof(tmp_tm));
 			char b2[80];
-			if (gmtime_r(&tmp_time, &tmp_tm) != nullptr)
-				strftime(b2, std::size(b2), "INTERNALDATE \"%d-%b-%Y %T +0000\"", &tmp_tm);
-			else
+
+			if (!parse_rfc822_timestamp(mjson.received.c_str(), &tmp_time)) {
 				snprintf(b2, std::size(b2), "INTERNALDATE \"\"");
+			} else {
+				struct tm tmp_tm{};
+				if (gmtime_r(&tmp_time, &tmp_tm) != nullptr)
+					strftime(b2, std::size(b2), "INTERNALDATE \"%d-%b-%Y %T +0000\"", &tmp_tm);
+				else
+					snprintf(b2, std::size(b2), "INTERNALDATE \"\"");
+			}
 			buf += b2;
 		} else if (strcasecmp(kw, "RFC822") == 0) {
 			buf += fmt::format("RFC822 <<{{file}}{}|0|{}\r\n",

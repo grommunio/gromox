@@ -263,7 +263,8 @@ static uint64_t me_get_digest(sqlite3 *psqlite, const char *mid_string,
 	}
 	auto pstmt = gx_sql_prep(psqlite, "SELECT uid, recent, read,"
 	             " unsent, flagged, replied, forwarded, deleted,"
-	             " folder_id, keywords FROM messages WHERE mid_string=?");
+	             " folder_id, keywords, received FROM messages"
+	             " WHERE mid_string=?");
 	if (pstmt == nullptr)
 		return 0;
 	sqlite3_bind_text(pstmt, 1, mid_string, -1, SQLITE_STATIC);
@@ -280,6 +281,16 @@ static uint64_t me_get_digest(sqlite3 *psqlite, const char *mid_string,
 	digest["forwarded"] = Json::Value::UInt64(pstmt.col_int64(6));
 	digest["deleted"]   = Json::Value::UInt64(pstmt.col_int64(7));
 	digest["keywords"]  = pstmt.col_text(9);
+	/*
+	 * The digest has the date of the first Received header, or Date.
+	 * Prefer the delivery time, which SEARCH already uses.
+	 */
+	auto rcvd = pstmt.col_uint64(10);
+	if (rcvd != 0) {
+		char buf[64];
+		make_rfc_date(buf, std::size(buf), rop_util_nttime_to_unix(rcvd));
+		digest["received"] = base64_encode(buf);
+	}
 	return folder_id;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "E-1139: ENOMEM");
