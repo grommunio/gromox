@@ -57,7 +57,8 @@ subscription_object::~subscription_object()
 	auto psub = this;
 	if (exmdb_client.has_value())
 		exmdb_client->unsubscribe_notification(psub->plogon->get_dir(), psub->sub_id);
-	emsmdb_interface_remove_subscription_notify(psub->plogon->get_dir(), psub->sub_id);
+	emsmdb_interface_remove_subscription_notify(psub->plogon->get_dir(),
+		psub->sub_id, psub->handle, psub->cxh.guid);
 }
 
 std::unique_ptr<notify_response>

@@ -83,12 +83,10 @@ void emsmdb_interface_add_table_notify(
 	const char *dir, uint32_t table_id,
 	uint32_t handle, uint8_t logon_id,
 	GUID *pguid);
-void emsmdb_interface_remove_table_notify(
-	const char *dir, uint32_t table_id);
+extern void emsmdb_interface_remove_table_notify(const char *dir, uint32_t table_id, uint32_t handle, const GUID &);
 void emsmdb_interface_add_subscription_notify(const char *dir,
 	uint32_t sub_id, uint32_t handle, uint8_t logon_id, GUID *pguid);
-void emsmdb_interface_remove_subscription_notify(
-	const char *dir, uint32_t sub_id);
+extern void emsmdb_interface_remove_subscription_notify(const char *dir, uint32_t sub_id, uint32_t handle, const GUID &);
 void emsmdb_interface_event_proc(const char *dir, BOOL b_table,
 	uint32_t notify_id, const DB_NOTIFY *pdb_notify);
 extern void emsmdb_report();

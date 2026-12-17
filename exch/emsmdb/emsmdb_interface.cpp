@@ -767,7 +767,7 @@ void emsmdb_interface_add_table_notify(const char *dir,
 			ems_max_active_notifh);
 		return;
 	}
-	g_notify_hash.emplace(std::move(tag), std::move(tmp_notify));
+	g_notify_hash.insert_or_assign(std::move(tag), std::move(tmp_notify));
 	ems_high_active_notifh = std::max(ems_high_active_notifh, g_notify_hash.size());
 } catch (const std::bad_alloc &) {
 	mlog(LV_WARN, "W-1541: ENOMEM");
@@ -792,11 +792,24 @@ static BOOL emsmdb_interface_get_table_notify(const char *dir, uint32_t table_id
 	return false;
 }
 
-void emsmdb_interface_remove_table_notify(const char *dir, uint32_t table_id) try
+/**
+ * Remove a notify map entry, but only if it still belongs to the object
+ * identified by @handle and @guid. A newer object may have taken over the tag.
+ */
+static void ei_remove_notify(const std::string &tag, uint32_t handle,
+    const GUID &guid)
 {
-	auto tag = make_table_notify_tag(dir, table_id);
 	std::lock_guard nt_hold(g_notify_lock);
-	g_notify_hash.erase(std::move(tag));
+	auto it = g_notify_hash.find(tag);
+	if (it != g_notify_hash.end() && it->second.handle == handle &&
+	    it->second.guid == guid)
+		g_notify_hash.erase(it);
+}
+
+void emsmdb_interface_remove_table_notify(const char *dir, uint32_t table_id,
+    uint32_t handle, const GUID &guid) try
+{
+	ei_remove_notify(make_table_notify_tag(dir, table_id), handle, guid);
 } catch (const std::bad_alloc &) {
 	mlog(LV_WARN, "%s: ENOMEM", __func__);
 }
@@ -817,7 +830,7 @@ void emsmdb_interface_add_subscription_notify(const char *dir,
 			ems_max_active_notifh);
 		return;
 	}
-	g_notify_hash.emplace(std::move(tag), std::move(tmp_notify));
+	g_notify_hash.insert_or_assign(std::move(tag), std::move(tmp_notify));
 	ems_high_active_notifh = std::max(ems_high_active_notifh, g_notify_hash.size());
 } catch (const std::bad_alloc &) {
 	mlog(LV_WARN, "W-1542: ENOMEM");
@@ -842,11 +855,10 @@ static BOOL emsmdb_interface_get_subscription_notify(const char *dir,
 	return false;
 }
 
-void emsmdb_interface_remove_subscription_notify(const char *dir, uint32_t sub_id) try
+void emsmdb_interface_remove_subscription_notify(const char *dir,
+    uint32_t sub_id, uint32_t handle, const GUID &guid) try
 {
-	auto tag = make_sub_notify_tag(dir, sub_id);
-	std::lock_guard nt_hold(g_notify_lock);
-	g_notify_hash.erase(std::move(tag));
+	ei_remove_notify(make_sub_notify_tag(dir, sub_id), handle, guid);
 } catch (const std::bad_alloc &) {
 	mlog(LV_WARN, "%s: ENOMEM", __func__);
 }
