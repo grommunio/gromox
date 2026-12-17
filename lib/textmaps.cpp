@@ -362,6 +362,7 @@ const char *meeting_subject_prefix(const char *locale, const char *key) try
  */
 std::string forward_header_label(const char *locale, const char *key) try
 {
+	/* [Grep keywords: hdr_from hdr_sent hdr_to hdr_cc hdr_subject] */
 	auto s = prefix_lookup(locale, ("hdr_"s + key).c_str());
 	if (s != nullptr && !s->empty())
 		return s->substr(0, s->size() - 1);
