@@ -673,6 +673,13 @@ struct zcreq_getdelegates final : public zcreq {
 	uint32_t mode = 0;
 };
 
+struct zcreq_rulesexecute final : public zcreq {
+	using view_t = zcreq_rulesexecute;
+	GUID hsession{};
+	uint32_t hfolder = 0, flags = 0;
+	BINARY_ARRAY *pentryids = nullptr;
+};
+
 struct zcresp {
 	zcresp() = default; /* Prevent use of direct-init-list */
 	virtual ~zcresp() = default;
@@ -926,6 +933,10 @@ struct zcresp_getsendpermissions final : public zcresp {
 
 struct zcresp_getdelegates final : public zcresp {
 	std::vector<std::string> delegates;
+};
+
+struct zcresp_rulesexecute final : public zcresp {
+	uint32_t processed = 0, failed = 0;
 };
 
 using zcresp_checksession = zcresp;
