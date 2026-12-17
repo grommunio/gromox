@@ -328,7 +328,7 @@ void backend::event(const char* dir, BOOL, uint32_t ID, const DB_NOTIFY *notific
 	else if (!mgr->folders.empty() && !in_folders(*notification, mgr->folders))
 		return;
 
-	std::unique_lock lock(subscriptionLock);
+	std::lock_guard lock(mgr->lock);
 	if (mgr->overflow)
 		/* Wait for the client to re-subscribe */
 		return;
