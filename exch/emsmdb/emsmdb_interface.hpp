@@ -40,8 +40,11 @@ struct emsmdb_session {
 	GUID guid{};
 	char username[UADDR_SIZE]{};
 	uint32_t cxr = 0xFFFFFFFFU; /* ... curious if EXC actually models it as int32_t */
+	uint64_t serial = 0; /* creation order */
 	std::atomic<gromox::time_point> last_time;
 	std::atomic<bool> removed{false};
+	std::vector<std::string> logon_dirs; /* stores logged on to */
+	std::mutex logon_dir_lock; /* protects logon_dirs */
 
 	/*
 	 * In practice, these three are protected by processing_lock (only
@@ -69,6 +72,8 @@ extern ec_error_t emsmdb_interface_async_connect_ex(CXH, ACXH *);
 extern bool emsmdb_interface_inspect_acxh(const ACXH *, std::string &username, uint16_t *cxr, bool touch);
 extern bool emsmdb_interface_notifications_pending(const ACXH &);
 extern bool emsmdb_interface_touch_handle(const CXH &);
+extern void emsmdb_interface_rearm(const char *dir);
+extern void emsmdb_interface_add_logon_dir(const char *dir);
 extern std::shared_ptr<emsmdb_session> emsmdb_interface_get_handle_data_SP();
 extern const GUID *emsmdb_interface_get_handle();
 extern emsmdb_info *emsmdb_interface_get_emsmdb_info();

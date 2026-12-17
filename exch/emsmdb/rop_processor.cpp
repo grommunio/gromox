@@ -128,6 +128,7 @@ int32_t LOGMAP::insert_logon_item(uint8_t logon_id,
 {
 	/* MS-OXCROPS 3.1.4.2 */
 	auto plogmap = this;
+	emsmdb_interface_add_logon_dir(plogon->get_dir());
 	plogmap->p[logon_id] = std::make_unique<LOGON_ITEM>();
 	plogmap->username = username;
 	return plogmap->add_object_handle(logon_id, -1,

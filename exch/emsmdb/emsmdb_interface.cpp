@@ -91,6 +91,10 @@ static std::unordered_map<GUID, std::shared_ptr<emsmdb_session>> g_handle_hash;
 static std::unordered_map<std::string, std::vector<emsmdb_session *>> g_user_hash; /* merely for counting sessions, otherwise no use */
 static std::unordered_map<std::string, NOTIFY_ITEM> g_notify_hash;
 static range_set<uint16_t> g_cxr_bitmap; /* Session Index (CXR) that are in use */
+static std::atomic<uint64_t> g_session_serial;
+static std::mutex g_rearm_lock; /* protects g_rearm_dirs */
+/* store directory -> newest session serial that may hold stale state */
+static std::unordered_map<std::string, uint64_t> g_rearm_dirs;
 size_t ems_max_active_sessions, ems_max_active_users, ems_max_active_notifh;
 size_t ems_max_pending_sesnotif;
 unsigned int emsmdb_collapse_notif_storm;
@@ -264,6 +268,7 @@ static BOOL emsmdb_interface_create_handle(const char *username,
 	phandle->cxr = ei_alloc_cxr();
 	if (phandle->cxr == NO_CXR)
 		return false;
+	phandle->serial = ++g_session_serial;
 
 	std::unique_lock gl_hold(g_lock);
 	if (ems_max_active_sessions > 0 &&
@@ -323,22 +328,23 @@ static BOOL emsmdb_interface_create_handle(const char *username,
 	return TRUE;
 }
 
-void emsmdb_interface_remove_handle(const CXH &cxh)
+/**
+ * Make the session unreachable and complete its pending async wait. The
+ * session is destroyed when the caller drops the returned reference, unless
+ * a request in progress still holds one.
+ */
+static std::shared_ptr<emsmdb_session> ei_unlink_session(const CXH &cxh)
 {
-	auto pcxh = &cxh;
-	
-	if (pcxh->handle_type != HANDLE_EXCHANGE_EMSMDB)
-		return;
-	auto phandle = ei_lookup_session(*pcxh);
+	auto phandle = ei_lookup_session(cxh);
 	if (phandle == nullptr)
-		return;
+		return nullptr;
 
 	/* The only allocation, done before any state changes */
 	std::string username = phandle->username;
 	{
 		std::unique_lock gl_hold(g_lock);
 		phandle->removed = true;
-		g_handle_hash.erase(pcxh->guid);
+		g_handle_hash.erase(cxh.guid);
 		auto uh_iter = g_user_hash.find(username);
 		if (uh_iter != g_user_hash.end()) {
 			auto &uhv = uh_iter->second;
@@ -353,6 +359,87 @@ void emsmdb_interface_remove_handle(const CXH &cxh)
 	 * waits of the next session that is assigned the same CXR.
 	 */
 	asyncemsmdb_interface_wakeup(std::move(username), phandle->cxr);
+	return phandle;
+}
+
+void emsmdb_interface_remove_handle(const CXH &cxh)
+{
+	if (cxh.handle_type != HANDLE_EXCHANGE_EMSMDB)
+		return;
+	ei_unlink_session(cxh);
+}
+
+/**
+ * Have emsi_scanwork drop the sessions that logged on to @dir before this
+ * call. Runs in a notify listener thread, so no EXRPCs.
+ */
+void emsmdb_interface_rearm(const char *dir) try
+{
+	if (g_emsi_stop)
+		return;
+	auto serial = g_session_serial.load();
+	std::lock_guard lk(g_rearm_lock);
+	auto &newest = g_rearm_dirs[dir];
+	newest = std::max(newest, serial);
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+}
+
+/**
+ * Remember that the session of the current ROP processing has logged on to
+ * the store at @dir.
+ */
+void emsmdb_interface_add_logon_dir(const char *dir) try
+{
+	auto ses = g_handle_key.get();
+	if (ses == nullptr)
+		return;
+	std::lock_guard dl_hold(ses->logon_dir_lock);
+	auto &v = ses->logon_dirs;
+	if (std::find(v.cbegin(), v.cend(), dir) == v.cend())
+		v.emplace_back(dir);
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+}
+
+static void emsi_drop_rearmed() try
+{
+	decltype(g_rearm_dirs) dirs;
+	{
+		std::lock_guard lk(g_rearm_lock);
+		if (g_rearm_dirs.empty())
+			return;
+		std::swap(dirs, g_rearm_dirs);
+	}
+	std::vector<GUID> victims;
+	{
+		std::lock_guard gl_hold(g_lock);
+		for (const auto &[guid, ses] : g_handle_hash) {
+			std::lock_guard dl_hold(ses->logon_dir_lock);
+			for (const auto &dir : ses->logon_dirs) {
+				auto it = dirs.find(dir);
+				if (it == dirs.end() || ses->serial > it->second)
+					continue;
+				victims.push_back(guid);
+				break;
+			}
+		}
+	}
+	if (victims.empty())
+		return;
+	mlog(LV_NOTICE, "emsmdb: dropping %zu session(s) whose store's notify channel was re-established",
+		victims.size());
+	/* Wake all clients before the teardown EXRPCs of any session run */
+	std::vector<std::shared_ptr<emsmdb_session>> hold;
+	hold.reserve(victims.size());
+	for (const auto &guid : victims) {
+		if (g_emsi_stop)
+			break;
+		hold.push_back(ei_unlink_session({HANDLE_EXCHANGE_EMSMDB, guid}));
+	}
+	hold.clear();
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
 }
 
 void emsmdb_interface_init()
@@ -380,6 +467,10 @@ void emsmdb_interface_stop()
 	{ /* silence cov-scan, take locks even in single-thread scenarios */
 		std::lock_guard lk(g_notify_lock);
 		g_notify_hash.clear();
+	}
+	{
+		std::lock_guard lk(g_rearm_lock);
+		g_rearm_dirs.clear();
 	}
 	{
 		std::lock_guard lk(g_lock);
@@ -1060,6 +1151,8 @@ static void emsi_scanwork(std::any &)
 {
 	std::vector<GUID> temp_list;
 	auto cur_time = tp_now();
+
+	emsi_drop_rearmed();
 
 	{
 		std::unique_lock gl_hold(g_lock);
