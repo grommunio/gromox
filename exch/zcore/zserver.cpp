@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
 // SPDX-FileCopyrightText: 2020–2026 grommunio GmbH
 // This file is part of Gromox.
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <climits>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <memory>
 #include <mutex>
 #include <poll.h>
 #include <string>
+#include <tuple>
 #include <unistd.h>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 #include <libHX/io.h>
 #include <libHX/scope.hpp>
 #include <libHX/string.h>
@@ -70,12 +74,18 @@ struct znotifq {
 	GUID hsession{};
 	uint32_t hstore = 0;
 	time_point last_mod{};
+	bool stale = false;
 };
+
+/* session, store handle, subscription id */
+using stale_sub = std::tuple<GUID, uint32_t, uint32_t>;
 
 }
 
 static size_t g_table_size;
 static gromox::atomic_bool g_zserver_stop;
+/* g_notify_table may hold stale entries, written under g_notify_lock */
+static gromox::atomic_bool g_notify_stale;
 static std::chrono::seconds g_cache_interval, g_ping_interval;
 static pthread_t g_scan_id;
 static thread_local USER_INFO *g_info_key;
@@ -173,20 +183,102 @@ static constexpr zcresp_notifdequeue empty_notifdequeue_response()
 	return r;
 }
 
+/**
+ * Collect the subscriptions marked by zs_notification_rearm, sorted for
+ * lookup. Clears g_notify_stale once there are none left.
+ */
+static std::vector<stale_sub> zs_stale_subs() try
+{
+	std::vector<stale_sub> subs;
+	if (!g_notify_stale)
+		return subs;
+	{
+		std::lock_guard nl_hold(g_notify_lock);
+		for (const auto &[key, q] : g_notify_table) {
+			if (!q.stale)
+				continue;
+			uint32_t sub_id = strtoul(key.c_str(), nullptr, 10);
+			subs.emplace_back(q.hsession, q.hstore, sub_id);
+		}
+		if (subs.empty())
+			g_notify_stale = false;
+	}
+	std::sort(subs.begin(), subs.end());
+	return subs;
+} catch (const std::bad_alloc &) {
+	return {};
+}
+
+/**
+ * Extract the sinks that wait on at least one of the subscriptions in @subs.
+ */
+static std::list<sink_node> zs_stale_sinks(std::list<sink_node> &sinks,
+    const std::vector<stale_sub> &subs)
+{
+	if (subs.empty())
+		return {};
+	return gromox::splice_if(sinks, [&](const sink_node &n) {
+		for (const auto &adv : n.sink.advise_list)
+			if (std::binary_search(subs.cbegin(), subs.cend(),
+			    stale_sub{n.sink.hsession, adv.hstore, adv.sub_id}))
+				return true;
+		return false;
+	});
+}
+
+/**
+ * Answer parked zs_notifdequeue requests with @response.
+ */
+static void zs_sink_reply(std::list<sink_node> &list,
+    const zcresp_notifdequeue &response)
+{
+	while (list.size() > 0) {
+		std::list<sink_node> holder;
+		holder.splice(holder.end(), list, list.begin());
+		auto psink_node = &holder.front();
+		/* implied ~sink_node at end of scope */
+		BINARY tmp_bin{};
+		if (rpc_ext_push_response(response, &tmp_bin) != pack_result::ok)
+			continue;
+
+		struct pollfd fdpoll = {psink_node->clifd.get(), POLLOUT | POLLWRBAND};
+		if (tmp_bin.pb != nullptr &&
+		    poll(&fdpoll, 1, SOCKET_TIMEOUT * 1000) == 1 &&
+		    write(psink_node->clifd.get(), tmp_bin.pb, tmp_bin.cb) < 0)
+			/* ignore */;
+		free(tmp_bin.pb);
+		tmp_bin.pb = nullptr;
+		/*
+		 * Shut the connection. We have no way with the current
+		 * code to pass it back to rpc_parser.
+		 */
+		shutdown(psink_node->clifd.get(), SHUT_WR);
+		/* Bounded drain; the lone scan thread must not stall. */
+		fdpoll.events = POLLIN;
+		uint8_t tmp_byte;
+		if (poll(&fdpoll, 1, 200) == 1 &&
+		    read(psink_node->clifd.get(), &tmp_byte, 1))
+			/* ignore */;
+	}
+}
+
 static void *zcorezs_scanwork(void *param)
 {
 	pthread_setname_np(pthread_self(), "zs_scan");
 	unsigned int count = 0;
 	const auto &response = empty_notifdequeue_response();
+	auto stale_response = empty_notifdequeue_response();
+	stale_response.result = ecError;
 	
 	while (!g_zserver_stop) {
 		sleep(1);
 		count ++;
 		if (std::chrono::seconds(count) >= g_ping_interval)
 			count = 0;
-		std::list<sink_node> expired_list;
+		std::list<sink_node> expired_list, stale_list;
 		std::vector<decltype(g_session_table)::node_type> evicted_list;
 		time_point cur_time;
+		auto stale_subs = zs_stale_subs();
 
 		{
 		std::unique_lock tl_hold(g_table_lock);
@@ -199,9 +291,12 @@ static void *zcorezs_scanwork(void *param)
 				continue;
 			}
 			/*
-			 * Extract connections that have reached their
-			 * zs_notifdequeue timeout.
+			 * Extract connections waiting on a stale subscription,
+			 * and those that have reached their zs_notifdequeue
+			 * timeout.
 			 */
+			stale_list.splice(stale_list.end(),
+				zs_stale_sinks(pinfo->sink_list, stale_subs));
 			expired_list.splice(expired_list.end(),
 				gromox::splice_if(pinfo->sink_list, [&](const sink_node &n) {
 					return cur_time >= n.poll_until;
@@ -231,38 +326,12 @@ static void *zcorezs_scanwork(void *param)
 
 		/*
 		 * For every timed out zs_notifdequeue request, send a blank
-		 * zcresp_notifyresponse indicating zero events. The connection
-		 * is shut, because we have no way of returning the fd to
-		 * rpc_parser.
+		 * zcresp_notifyresponse indicating zero events. Requests
+		 * waiting on a stale subscription get an error, so that the
+		 * client subscribes anew.
 		 */
-		while (expired_list.size() > 0) {
-			std::list<sink_node> holder;
-			holder.splice(holder.end(), expired_list, expired_list.begin());
-			auto psink_node = &holder.front();
-			/* implied ~sink_node at end of scope */
-			BINARY tmp_bin{};
-			if (rpc_ext_push_response(response, &tmp_bin) != pack_result::ok)
-				continue;
-
-			struct pollfd fdpoll = {psink_node->clifd.get(), POLLOUT | POLLWRBAND};
-			if (tmp_bin.pb != nullptr &&
-			    poll(&fdpoll, 1, SOCKET_TIMEOUT * 1000) == 1 &&
-			    write(psink_node->clifd.get(), tmp_bin.pb, tmp_bin.cb) < 0)
-				/* ignore */;
-			free(tmp_bin.pb);
-			tmp_bin.pb = nullptr;
-			/*
-			 * Shut the connection. We have no way with the current
-			 * code to pass it back to rpc_parser.
-			 */
-			shutdown(psink_node->clifd.get(), SHUT_WR);
-			/* Bounded drain; the lone scan thread must not stall. */
-			fdpoll.events = POLLIN;
-			uint8_t tmp_byte;
-			if (poll(&fdpoll, 1, 200) == 1 &&
-			    read(psink_node->clifd.get(), &tmp_byte, 1))
-				/* ignore */;
-		}
+		zs_sink_reply(stale_list, stale_response);
+		zs_sink_reply(expired_list, response);
 
 		/*
 		 * Eliminate session because of age. Dtors could send
@@ -520,6 +589,24 @@ void zs_notification_proc(const char *dir, BOOL b_table, uint32_t notify_id,
 	if (iter != g_notify_table.end())
 		iter->second.notify_list.emplace_back(std::move(zn));
 } catch (const std::bad_alloc &) {
+}
+
+/**
+ * Runs in the exmdb notify listener thread after the channel for @dir was
+ * re-established, so it must not issue EXRPCs or take session locks. The
+ * istore may have restarted and lost all subscriptions of @dir. Mark them
+ * stale for zcorezs_scanwork and zs_notifdequeue.
+ */
+void zs_notification_rearm(const char *dir)
+{
+	std::lock_guard nl_hold(g_notify_lock);
+	for (auto &[key, q] : g_notify_table) {
+		auto sep = key.find('|');
+		if (sep == key.npos || strcmp(key.c_str() + sep + 1, dir) != 0)
+			continue;
+		q.stale = true;
+		g_notify_stale = true;
+	}
 }
 
 void zserver_init(size_t table_size, int cache_interval, int ping_interval)
@@ -2523,7 +2610,8 @@ ec_error_t zs_storeadvise(GUID hsession, uint32_t hstore,
 	}
 	try {
 		auto tmp_buf = std::to_string(*psub_id) + "|" + dir;
-		g_notify_table.try_emplace(std::move(tmp_buf), hsession, hstore);
+		g_notify_table.insert_or_assign(std::move(tmp_buf),
+			znotifq(hsession, hstore));
 	} catch (const std::bad_alloc &) {
 		nl_hold.unlock();
 		exmdb_client->unsubscribe_notification(dir, *psub_id);
@@ -2563,6 +2651,7 @@ ec_error_t zs_notifdequeue(const NOTIF_SINK &sink, uint32_t timeout,
 	auto psink = &sink;
 	zs_objtype mapi_type;
 	std::vector<ZNOTIFICATION> ppnotifications;
+	bool stale = false;
 	
 	auto pinfo = zs_query_session(psink->hsession);
 	if (pinfo == nullptr)
@@ -2585,6 +2674,8 @@ ec_error_t zs_notifdequeue(const NOTIF_SINK &sink, uint32_t timeout,
 			continue;
 		auto pnitem = &iter->second;
 		pnitem->last_mod = tp_now();
+		if (pnitem->stale)
+			stale = true;
 
 		size_t limit = 1024 - std::min(ppnotifications.size(), static_cast<size_t>(1024));
 		limit = std::min(limit, pnitem->notify_list.size());
@@ -2602,6 +2693,9 @@ ec_error_t zs_notifdequeue(const NOTIF_SINK &sink, uint32_t timeout,
 		*pnotifications = std::move(ppnotifications);
 		return ecSuccess;
 	}
+	/* Do not park on a subscription the istore may have lost */
+	if (stale)
+		return ecError;
 
 	/* No events to report yet */
 

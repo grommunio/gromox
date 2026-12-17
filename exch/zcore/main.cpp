@@ -350,6 +350,7 @@ int main(int argc, char **argv)
 	zserver_init(table_size, cache_interval, ping_interval);
 	exmdb_client.emplace(proxy_num);
 	exmdb_client->set_async_notif(zs_notification_proc);
+	exmdb_client->set_async_rearm(zs_notification_rearm);
 	auto cl_8 = HX::make_scope_exit([]() STATIC_IN_CXX23 { exmdb_client.reset(); });
 	/* parser after zserver: dependency on session table */
 	/* parser after service: dependency on mysql_adaptor */

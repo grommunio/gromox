@@ -55,6 +55,7 @@ extern void zserver_init(size_t table_size, int cache_interval, int ping_interva
 extern int zserver_run();
 extern void zserver_stop();
 extern void zs_notification_proc(const char *dir, BOOL table, uint32_t notify_id, const DB_NOTIFY *);
+extern void zs_notification_rearm(const char *dir);
 extern USER_INFO *zs_get_info();
 extern USER_INFO_REF zs_query_session(GUID);
 extern ec_error_t zs_logon_token(const char *token, const char *rhost, GUID *ses);
