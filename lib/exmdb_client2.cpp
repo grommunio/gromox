@@ -128,10 +128,11 @@ struct async_listener {
 	srv_ident m_ident;
 	exmdb_client_remote *m_client = nullptr;
 	std::string m_dir;
-	std::chrono::seconds m_reconnect_delay{1};
+	std::chrono::seconds m_reconnect_delay = m_reconnect_init;
 	bool m_second_connect = false;
 	bool m_first_attempt = true;
-	static constexpr std::chrono::seconds m_reconnect_cap{32};
+	static constexpr std::chrono::seconds m_reconnect_init{1}, m_reconnect_cap{32};
+	static constexpr std::chrono::minutes m_stable_time{1};
 };
 
 /**
@@ -430,11 +431,12 @@ int async_listener::process_packet(wrapfd &fd, pollfd &pfd,
 /**
  * Pace connect attempts. Runs before the attempt, so no fd (dead or new) is
  * held during the sleep. Every disconnect doubles the delay up to
- * reconnect_cap, and it never resets, so a peer that accepts and drops
- * connections in quick succession cannot force a fast retry loop. On teardown,
- * m_stop is set before SIGALRM is sent. The flag skips a sleep not yet
- * entered, the signal interrupts one in progress, and a signal landing between
- * check and sleep costs at most one capped delay.
+ * reconnect_cap. It is reset only after a connection that stayed up for
+ * m_stable_time, so a peer that accepts and drops connections in quick
+ * succession cannot force a fast retry loop. On teardown, m_stop is set before
+ * SIGALRM is sent. The flag skips a sleep not yet entered, the signal
+ * interrupts one in progress, and a signal landing between check and sleep
+ * costs at most one capped delay.
  */
 void async_listener::backoff()
 {
@@ -486,8 +488,11 @@ void async_listener::connect_and_listen()
 	struct pollfd pfd = {fd.get(), POLLIN | POLLPRI};
 	size_t offset = 0;
 	std::string buff;
+	auto up_since = tp_now();
 	while (!m_stop && process_packet(fd, pfd, buff, offset) == 0)
 		/* */;
+	if (tp_now() - up_since >= m_stable_time)
+		m_reconnect_delay = m_reconnect_init;
 	/* Return closes @fd right away; the next call paces the reconnect. */
 }
 
