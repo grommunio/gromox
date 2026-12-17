@@ -300,7 +300,8 @@ static std::string exrpc_slow_detail(const exreq *rq, const exresp *rs)
 		out = fmt::format(" folder=0x{:x} flags=0x{:x}{}{}{}{}", q->folder_id.gcv(),
 		      q->table_flags, exrpc_sorts(q->psorts),
 		      q->prestriction != nullptr ? " restricted" : "",
-		      n.accel ? (n.window ? " accel-window" : " accel") : "", exrpc_msgid(n));
+		      n.accel ? (n.window ? " accel-window" : " accel") : n.window ? " time-window" : "",
+		      exrpc_msgid(n));
 		if (rs != nullptr)
 			out += fmt::format(" rows={}", static_cast<const exresp_load_content_table *>(rs)->row_count);
 		return out;

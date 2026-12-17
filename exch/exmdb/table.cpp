@@ -1144,6 +1144,34 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 	sql_string = gct_makequery(fid_val, table_flags, accel_pair, conv_id,
 	             exmdb_server::is_private(), b_search,
 	             mids.has_value() ? &*mids : nullptr, prestriction);
+	/*
+	 * A restriction that bounds a msgtime_index time on a table that does
+	 * not walk that index (unsorted, or sorted on something else), e.g.
+	 * the "delivered since" window of an ActiveSync client, scans only the
+	 * messages in that range of the index. Same plain tables as accel
+	 * sorting: the index holds the normal, not soft-deleted messages of a
+	 * folder, which are exactly what such a table lists.
+	 */
+	if (prestriction != nullptr && accel_pair.dir == 0 && conv_id == nullptr &&
+	    !b_search && (table_flags & (TABLE_FLAG_CONVERSATIONMEMBERS |
+	    TABLE_FLAG_ASSOCIATED | TABLE_FLAG_SOFTDELETES)) == 0 &&
+	    db.timeindex_present()) {
+		static constexpr std::pair<proptag_t, const char *> tcols[] = {
+			{PR_MESSAGE_DELIVERY_TIME, "rcvtime"},
+			{PR_LAST_MODIFICATION_TIME, "mtime"},
+			{PR_CLIENT_SUBMIT_TIME, "sndtime"},
+		};
+		for (const auto &[tag, col] : tcols) {
+			std::string cond;
+			accel_window(prestriction, tag, col, cond);
+			if (cond.empty())
+				continue;
+			sql_string += fmt::format(" AND message_id IN (SELECT message_id"
+			              " FROM msgtime_index WHERE folder_id={}{})", fid_val, cond);
+			g_exrpc_note.window = true;
+			mlog(LV_DEBUG, "exmdb: time window on %s:%s", col, cond.c_str());
+		}
+	}
 	pstmt = db.prep(sql_string);
 	if (pstmt == nullptr)
 		return false;
