@@ -790,8 +790,21 @@ bool cu_store_msgsize_limit_reached(const db_conn &psqlite, proptag_t qtag)
 
 static uint32_t cu_get_store_msgcount(sqlite3 *psqlite, unsigned int flags)
 {
-	char sql_string[70];
+	char sql_string[96];
 	
+	/* the running count kept by triggers (db_engine.cpp), else count */
+	snprintf(sql_string, std::size(sql_string),
+	         "SELECT n FROM store_msgcount WHERE is_associated=%u AND is_deleted=%u",
+	         !!(flags & TABLE_FLAG_ASSOCIATED),
+	         !!(flags & TABLE_FLAG_SOFTDELETES));
+	sqlite3_stmt *cst = nullptr;
+	if (sqlite3_prepare_v2(psqlite, sql_string, -1, &cst, nullptr) == SQLITE_OK &&
+	    sqlite3_step(cst) == SQLITE_ROW) {
+		auto n = sqlite3_column_int64(cst, 0);
+		sqlite3_finalize(cst);
+		return n < 0 ? 0 : n;
+	}
+	sqlite3_finalize(cst);
 	snprintf(sql_string, std::size(sql_string),
 	         "SELECT COUNT(*) FROM messages WHERE is_associated=%u AND is_deleted=%u",
 	         !!(flags & TABLE_FLAG_ASSOCIATED),

@@ -674,6 +674,78 @@ db_handle db_base::get_db(const char* dir, DB_TYPE type)
 	return hdb;
 }
 
+/*
+ * running message counts per (is_associated, is_deleted).
+ *
+ * A store table load (zcore, i.e. every grommunio-web request) asks for all
+ * store properties, among them PR_CONTENT_COUNT, PR_ASSOC_CONTENT_COUNT,
+ * PR_DELETED_MSG_COUNT and PR_DELETED_ASSOC_MSG_COUNT. Each was a separate
+ * SELECT COUNT(*) over the messages table through assoc_index plus a row
+ * lookup per message for is_deleted: ~3500 page reads per load for 121k
+ * messages, seconds on a cold page cache. Triggers now keep the four counts in
+ * store_msgcount within the transaction of every change (cascades included);
+ * cu_get_store_msgcount reads them. assoc_deleted_index makes the
+ * fallback count index-only. Set up (and counted) in one transaction; set up
+ * again and recounted whenever a part is missing, e.g. after a schema upgrade
+ * rebuilt the messages table (which drops its triggers). Checked at every
+ * open rather than being a dbop_sqlite schema version, so that triggers lost
+ * that way are set up again.
+ */
+static bool sql_prep_ok(sqlite3 *db, const char *query)
+{
+	sqlite3_stmt *st = nullptr;
+	auto ret = sqlite3_prepare_v2(db, query, -1, &st, nullptr);
+	sqlite3_finalize(st);
+	return ret == SQLITE_OK;
+}
+
+static void db_engine_store_msgcount(sqlite3 *db, const char *dir)
+{
+	/* only schemas with both columns (current private and public stores) */
+	if (!sql_prep_ok(db, "SELECT is_associated, is_deleted FROM messages LIMIT 0"))
+		return;
+	{
+		auto st = gx_sql_prep(db, "SELECT COUNT(*) FROM sqlite_master WHERE "
+		          "(type='index' AND name='assoc_deleted_index') OR "
+		          "(type='table' AND name='store_msgcount') OR (type='trigger' AND "
+		          "name IN ('store_msgcount_ins','store_msgcount_del','store_msgcount_upd'))");
+		if (st != nullptr && st.step() == SQLITE_ROW && sqlite3_column_int64(st, 0) == 5)
+			return;
+	}
+	static constexpr char ddl[] =
+		"CREATE INDEX IF NOT EXISTS assoc_deleted_index ON messages(is_associated, is_deleted);"
+		"CREATE TABLE IF NOT EXISTS store_msgcount (is_associated INTEGER NOT NULL,"
+		" is_deleted INTEGER NOT NULL, n INTEGER NOT NULL,"
+		" PRIMARY KEY (is_associated, is_deleted)) WITHOUT ROWID;"
+		"DROP TRIGGER IF EXISTS store_msgcount_ins;"
+		"DROP TRIGGER IF EXISTS store_msgcount_del;"
+		"DROP TRIGGER IF EXISTS store_msgcount_upd;"
+		"DELETE FROM store_msgcount;"
+		"INSERT INTO store_msgcount VALUES (0,0,0),(0,1,0),(1,0,0),(1,1,0);"
+		"UPDATE store_msgcount SET n=(SELECT COUNT(*) FROM messages AS m WHERE"
+		" m.is_associated=store_msgcount.is_associated AND m.is_deleted=store_msgcount.is_deleted);"
+		"CREATE TRIGGER store_msgcount_ins AFTER INSERT ON messages BEGIN"
+		" UPDATE store_msgcount SET n=n+1 WHERE is_associated=NEW.is_associated AND is_deleted=NEW.is_deleted; END;"
+		"CREATE TRIGGER store_msgcount_del AFTER DELETE ON messages BEGIN"
+		" UPDATE store_msgcount SET n=n-1 WHERE is_associated=OLD.is_associated AND is_deleted=OLD.is_deleted; END;"
+		"CREATE TRIGGER store_msgcount_upd AFTER UPDATE OF is_associated, is_deleted ON messages"
+		" WHEN OLD.is_associated IS NOT NEW.is_associated OR OLD.is_deleted IS NOT NEW.is_deleted BEGIN"
+		" UPDATE store_msgcount SET n=n-1 WHERE is_associated=OLD.is_associated AND is_deleted=OLD.is_deleted;"
+		" UPDATE store_msgcount SET n=n+1 WHERE is_associated=NEW.is_associated AND is_deleted=NEW.is_deleted; END;";
+	auto start = tp_now();
+	auto txn = gx_sql_begin(db, txn_mode::write);
+	if (!txn) {
+		mlog(LV_ERR, "E-5901: store msgcount %s: cannot begin a transaction", dir);
+		return;
+	}
+	if (gx_sql_exec(db, ddl) != SQLITE_OK || txn.commit() != SQLITE_OK) {
+		mlog(LV_ERR, "E-5902: store msgcount %s: set-up failed, store counts are computed", dir);
+		return;
+	}
+	auto secs = std::chrono::duration<double>(tp_now() - start).count();
+	mlog(LV_NOTICE, "exmdb: %s: running message counts set up in %.2fs", dir, secs);
+}
+
 /**
  * Get cached database handles or open new ones.
  */
@@ -720,6 +792,7 @@ void db_base::ctor2_and_open(const char *dir)
 	auto ret = db_engine_autoupgrade(hdb.get(), dir);
 	if (ret != 0)
 		throw std::runtime_error(fmt::format("E-2105: autoupgrade {}: {}", dir, ret));
+	db_engine_store_msgcount(hdb.get(), dir);
 	if (exmdb_server::is_private())
 		db_engine_load_dynamic_list(this, hdb.get());
 

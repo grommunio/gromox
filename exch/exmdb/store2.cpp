@@ -993,6 +993,15 @@ BOOL exmdb_server::recalc_store_size(const char *dir, uint32_t flags)
 	if (gx_sql_exec(idb, query) != SQLITE_OK)
 		return false;
 #endif
+	/* recount the running message counts too (db_engine.cpp) */
+	sqlite3_stmt *cst = nullptr;
+	bool have_counts = sqlite3_prepare_v2(idb, "SELECT n FROM store_msgcount LIMIT 0",
+	                   -1, &cst, nullptr) == SQLITE_OK;
+	sqlite3_finalize(cst);
+	if (have_counts && gx_sql_exec(idb, "UPDATE store_msgcount SET n=(SELECT COUNT(*)"
+	    " FROM messages AS m WHERE m.is_associated=store_msgcount.is_associated"
+	    " AND m.is_deleted=store_msgcount.is_deleted)") != SQLITE_OK)
+		return false;
 	/*
 	 * Currently folder sizes are calculated on-the-fly, but perhaps we
 	 * should keep a rolling number for folders too?
