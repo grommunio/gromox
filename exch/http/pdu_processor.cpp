@@ -294,7 +294,11 @@ dcerpc_call::~dcerpc_call()
 		g_call_key = nullptr;
 }
 
-dcerpc_context::~dcerpc_context()
+/*
+ * Pending calls keep their context alive, so this cannot be left to
+ * the destructor.
+ */
+void dcerpc_context::reclaim_asyncs()
 {
 	auto pcontext = this;
 	DOUBLE_LIST_NODE *pnode;
@@ -315,7 +319,11 @@ dcerpc_context::~dcerpc_context()
 		delete pasync_node->pcall;
 		delete pasync_node;
 	}
-	double_list_free(&pcontext->async_list);
+}
+
+dcerpc_context::~dcerpc_context()
+{
+	double_list_free(&async_list);
 }
 
 void pdu_processor_stop()
@@ -491,6 +499,7 @@ pdu_processor::~pdu_processor()
 			pcontext->pinterface->unbind(handle);
 			g_call_key = nullptr;
 		}
+		pcontext->reclaim_asyncs();
 		context_list.erase(context_list.begin());
 	}
 	context_list.clear();
