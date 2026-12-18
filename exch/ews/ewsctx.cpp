@@ -212,7 +212,11 @@ void EWSContext::disableEventStream()
 void EWSContext::enableEventStream(int timeout)
 {
 	m_state = S_STREAM_NOTIFY;
-	auto expire = tp_now() + std::chrono::minutes(timeout);
+	/*
+	 * Exchange ends every stream after about two minutes regardless of the
+	 * ConnectionTimeout the client asked for (Outlook then reconnects).
+	 */
+	auto expire = tp_now() + std::min(std::chrono::minutes(timeout), std::chrono::minutes(2));
 	if (m_notify)
 		mlog(LV_DEBUG, "EWSContext::m_notify already populated, programming error");
 	m_notify = std::make_unique<NotificationContext>(expire);
@@ -262,8 +266,10 @@ bool EWSContext::streamEvents(const tSubscriptionId& subscriptionId) const
 {
 	if (!m_notify)
 		return false;
+	if (!be().linkSubscription(subscriptionId, auth_info().username, context_id()))
+		return false;
 	m_notify->nct_subs.emplace_back(subscriptionId);
-	return be().linkSubscription(subscriptionId, auth_info().username, context_id());
+	return true;
 }
 
 }
