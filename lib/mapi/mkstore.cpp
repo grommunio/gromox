@@ -461,7 +461,7 @@ static int mk_options(const mkstore_ctx &ctx, sqlite3 *psqlite,
 	pstmt.reset();
 	if (!(dbop_flags & DBOP_SCHEMA_0)) {
 		pstmt.bind_int64(1, CONFIG_ID_MAPPING_SIGNATURE);
-		pstmt.bind_text(2, rgtxt[1]);
+		pstmt.bind_text(2, rgtxt[4]);
 		if (pstmt.step() != SQLITE_DONE)
 			return -EIO;
 		pstmt.reset();
