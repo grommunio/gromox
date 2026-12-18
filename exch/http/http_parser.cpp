@@ -2936,8 +2936,10 @@ BOOL http_context::activate_outrecycling(const char *successor_cookie)
 	auto &hch = pchannel;
 	auto pvconnection = g_parser->get_vconnection(pcontext->host,
 	                    pcontext->port, hch->connection_cookie);
+	/* A successor IN channel can be ahead of IN_R2/A5 on the old one. */
 	if (pvconnection == nullptr ||
-	    pvconnection->pcontext_in != pcontext ||
+	    (pvconnection->pcontext_in != pcontext &&
+	    pvconnection->pcontext_insucc != pcontext) ||
 	    pvconnection->pcontext_out == nullptr ||
 	    pvconnection->pcontext_outsucc == nullptr ||
 	    strcmp(successor_cookie, pvconnection->pcontext_outsucc->pchannel->channel_cookie) != 0)
@@ -2964,7 +2966,9 @@ void http_context::set_keep_alive(time_duration keepalive)
 	auto &hch = pchannel;
 	auto pvconnection = g_parser->get_vconnection(pcontext->host,
 	                    pcontext->port, hch->connection_cookie);
-	if (pvconnection == nullptr || pvconnection->pcontext_in != pcontext)
+	if (pvconnection == nullptr ||
+	    (pvconnection->pcontext_in != pcontext &&
+	    pvconnection->pcontext_insucc != pcontext))
 		return;
 	auto &pchannel_in = pchannel;
 	pchannel_in->client_keepalive = keepalive;
