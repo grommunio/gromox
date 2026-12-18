@@ -38,7 +38,9 @@ static void table_object_set_table_id(table_object *ptable, uint32_t table_id)
 		exmdb_client->unload_table(dir, ptable->m_table_id);
 		if (ptable->rop_id == ropGetContentsTable ||
 		    ptable->rop_id == ropGetHierarchyTable)
-			emsmdb_interface_remove_table_notify(dir, ptable->m_table_id);
+			emsmdb_interface_remove_table_notify(dir,
+				ptable->m_table_id, ptable->handle,
+				ptable->cxh.guid);
 		ptable->m_loaded = false;
 	}
 	if (0 != table_id) {

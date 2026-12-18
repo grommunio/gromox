@@ -393,13 +393,14 @@ BOOL exmdb_server::subscribe_notification(const char *dir,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
+	auto sub_id = pdb->alloc_handle_id();
+	if (sub_id == 0)
+		return false;
 	/* Single lookup at most, so no transaction. */
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	auto dbase = pdb->lock_base_wr();
-	uint32_t last_id = dbase->nsub_list.size() == 0 ? 0 :
-	                   dbase->nsub_list.back().sub_id;
 	nsub_node sub, *pnsub = &sub;
-	pnsub->sub_id = last_id + 1;
+	pnsub->sub_id = sub_id;
 	auto remote_id = exmdb_server::get_remote_id();
 	if (remote_id != nullptr)
 		sub.remote_id.emplace(remote_id);
@@ -421,7 +422,7 @@ BOOL exmdb_server::subscribe_notification(const char *dir,
 	}
 	pnsub->message_id = message_id == 0 ? 0 : message_id.gcv();
 	dbase->nsub_list.emplace_back(std::move(sub));
-	*psub_id = last_id + 1;
+	*psub_id = sub_id;
 	return TRUE;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);

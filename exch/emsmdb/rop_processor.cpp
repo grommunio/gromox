@@ -64,6 +64,18 @@ object_node::object_node(object_node &&o) noexcept :
 	o.pobject = nullptr;
 }
 
+object_node::~object_node()
+{
+	clear();
+	/* Walk up instead of recursing when this was the last holder. */
+	auto p = std::move(parent);
+	while (p != nullptr && p.use_count() == 1) {
+		auto next = std::move(p->parent);
+		p.reset();
+		p = std::move(next);
+	}
+}
+
 void object_node::clear() noexcept
 {
 	switch (type) {
@@ -128,6 +140,7 @@ int32_t LOGMAP::insert_logon_item(uint8_t logon_id,
 {
 	/* MS-OXCROPS 3.1.4.2 */
 	auto plogmap = this;
+	emsmdb_interface_add_logon_dir(plogon->get_dir());
 	plogmap->p[logon_id] = std::make_unique<LOGON_ITEM>();
 	plogmap->username = username;
 	return plogmap->add_object_handle(logon_id, -1,
@@ -773,10 +786,15 @@ ec_error_t rop_processor_proc(uint32_t flags, const uint8_t *pin,
 
 LOGON_ITEM::~LOGON_ITEM()
 {
-	if (!g_logon_debug)
-		return;
-	mlog(LV_DEBUG, "E-DBG: ~LOGON_ITEM(%p)", this);
-	for (const auto &e : phash)
-		mlog(LV_DEBUG, "E-DBG: LOGON_ITEM::phash entry %u -> %p ty%u",
-			e.first, e.second.get(), static_cast<unsigned int>(e.second->type));
+	if (g_logon_debug) {
+		mlog(LV_DEBUG, "E-DBG: ~LOGON_ITEM(%p)", this);
+		for (const auto &e : phash)
+			mlog(LV_DEBUG, "E-DBG: LOGON_ITEM::phash entry %u -> %p ty%u",
+				e.first, e.second.get(), static_cast<unsigned int>(e.second->type));
+	}
+	/*
+	 * Objects need not hold their parent, but all of them use the logon
+	 * object. Destroy them while m_root still keeps the logon alive.
+	 */
+	phash.clear();
 }

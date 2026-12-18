@@ -438,17 +438,6 @@ static bool instance_load_message(db_conn &db,
 	return TRUE;
 }
 
-uint32_t db_base::next_instance_id() const
-{
-	auto db = this;
-	if (db->instance_list.empty())
-		return 1;
-	auto id = db->instance_list.back().instance_id + 1;
-	if (id == UINT32_MAX)
-		mlog(LV_ERR, "E-1270: instance IDs exhausted");
-	return id;
-}
-
 /**
  * @username:   Used for operations on public store readstates
  */
@@ -461,11 +450,11 @@ BOOL exmdb_server::load_message_instance(const char *dir, const char *username,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
+	auto instance_id = pdb->alloc_handle_id();
+	if (instance_id == 0)
+		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	auto dbase = pdb->lock_base_wr();
-	auto instance_id = dbase->next_instance_id();
-	if (instance_id == UINT32_MAX)
-		return false;
 
 	instance_node inode, *pinstance = &inode;
 	inode.instance_id = instance_id;
@@ -533,11 +522,11 @@ BOOL exmdb_server::load_embedded_instance(const char *dir, BOOL b_new,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
+	auto instance_id = pdb->alloc_handle_id();
+	if (instance_id == 0)
+		return false;
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::write); // may be required later but must be started here to avoid deadlocks
 	auto dbase = pdb->lock_base_wr();
-	auto instance_id = dbase->next_instance_id();
-	if (instance_id == UINT32_MAX)
-		return false;
 	auto pinstance1 = dbase->get_instance_c(attachment_instance_id);
 	if (pinstance1 == nullptr || pinstance1->type != instance_type::attachment)
 		return FALSE;
@@ -1236,11 +1225,11 @@ BOOL exmdb_server::load_attachment_instance(const char *dir,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
-	/* No database access, so no transaction. */
-	auto dbase = pdb->lock_base_wr();
-	auto instance_id = dbase->next_instance_id();
-	if (instance_id == UINT32_MAX)
+	auto instance_id = pdb->alloc_handle_id();
+	if (instance_id == 0)
 		return false;
+	/* No further database access, so no transaction. */
+	auto dbase = pdb->lock_base_wr();
 	auto pinstance1 = dbase->get_instance_c(message_instance_id);
 	if (pinstance1 == nullptr || pinstance1->type != instance_type::message)
 		return FALSE;
@@ -1290,11 +1279,11 @@ BOOL exmdb_server::create_attachment_instance(const char *dir,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
-	/* No database access, so no transaction. */
-	auto dbase = pdb->lock_base_wr();
-	auto instance_id = dbase->next_instance_id();
-	if (instance_id == UINT32_MAX)
+	auto instance_id = pdb->alloc_handle_id();
+	if (instance_id == 0)
 		return false;
+	/* No further database access, so no transaction. */
+	auto dbase = pdb->lock_base_wr();
 	auto pinstance1 = dbase->get_instance(message_instance_id);
 	if (pinstance1 == nullptr || pinstance1->type != instance_type::message)
 		return FALSE;

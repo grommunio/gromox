@@ -91,6 +91,10 @@ static std::unordered_map<GUID, std::shared_ptr<emsmdb_session>> g_handle_hash;
 static std::unordered_map<std::string, std::vector<emsmdb_session *>> g_user_hash; /* merely for counting sessions, otherwise no use */
 static std::unordered_map<std::string, NOTIFY_ITEM> g_notify_hash;
 static range_set<uint16_t> g_cxr_bitmap; /* Session Index (CXR) that are in use */
+static std::atomic<uint64_t> g_session_serial;
+static std::mutex g_rearm_lock; /* protects g_rearm_dirs */
+/* store directory -> newest session serial that may hold stale state */
+static std::unordered_map<std::string, uint64_t> g_rearm_dirs;
 size_t ems_max_active_sessions, ems_max_active_users, ems_max_active_notifh;
 size_t ems_max_pending_sesnotif;
 unsigned int emsmdb_collapse_notif_storm;
@@ -204,21 +208,26 @@ bool emsmdb_interface_notifications_pending(const ACXH &acxh)
 		return FALSE;
 	auto phandle = ei_lookup_session(acxh);
 	if (phandle == nullptr)
-		return false;
+		/* Removed meanwhile, do not park the wait */
+		return true;
 	std::lock_guard lk_occupied(phandle->notify_lock);
 	return !phandle->notify_list.empty();
 }
 
-/* called by moh_emsmdb module */
-void emsmdb_interface_touch_handle(const CXH &cxh)
+/**
+ * Called by the mh_emsmdb module. Returns whether the session still exists.
+ */
+bool emsmdb_interface_touch_handle(const CXH &cxh)
 {
 	auto pcxh = &cxh;
 	if (pcxh->handle_type != HANDLE_EXCHANGE_EMSMDB)
-		return;
+		return false;
 	std::lock_guard gl_hold(g_lock);
 	auto iter = g_handle_hash.find(pcxh->guid);
-	if (iter != g_handle_hash.end())
-		iter->second->last_time = tp_now();
+	if (iter == g_handle_hash.end())
+		return false;
+	iter->second->last_time = tp_now();
+	return true;
 }
 
 emsmdb_session::emsmdb_session() :
@@ -259,6 +268,7 @@ static BOOL emsmdb_interface_create_handle(const char *username,
 	phandle->cxr = ei_alloc_cxr();
 	if (phandle->cxr == NO_CXR)
 		return false;
+	phandle->serial = ++g_session_serial;
 
 	std::unique_lock gl_hold(g_lock);
 	if (ems_max_active_sessions > 0 &&
@@ -318,33 +328,118 @@ static BOOL emsmdb_interface_create_handle(const char *username,
 	return TRUE;
 }
 
-void emsmdb_interface_remove_handle(const CXH &cxh)
+/**
+ * Make the session unreachable and complete its pending async wait. The
+ * session is destroyed when the caller drops the returned reference, unless
+ * a request in progress still holds one.
+ */
+static std::shared_ptr<emsmdb_session> ei_unlink_session(const CXH &cxh)
 {
-	auto pcxh = &cxh;
-	
-	if (pcxh->handle_type != HANDLE_EXCHANGE_EMSMDB)
-		return;
-	auto phandle = ei_lookup_session(*pcxh);
+	auto phandle = ei_lookup_session(cxh);
 	if (phandle == nullptr)
-		return;
+		return nullptr;
 
+	/* The only allocation, done before any state changes */
+	std::string username = phandle->username;
 	{
 		std::unique_lock gl_hold(g_lock);
-		auto uh_iter = g_user_hash.find(phandle->username);
+		phandle->removed = true;
+		g_handle_hash.erase(cxh.guid);
+		auto uh_iter = g_user_hash.find(username);
 		if (uh_iter != g_user_hash.end()) {
 			auto &uhv = uh_iter->second;
 			gromox::erase_first(uhv, phandle.get());
 			if (uhv.empty())
-				g_user_hash.erase(phandle->username);
+				g_user_hash.erase(uh_iter);
 		}
-		g_handle_hash.erase(pcxh->guid);
 	}
 	/*
 	 * Release an async wait still parked on this handle. Its tag
 	 * (username:cxr) would otherwise outlive the handle and reject the
 	 * waits of the next session that is assigned the same CXR.
 	 */
-	asyncemsmdb_interface_wakeup(phandle->username, phandle->cxr);
+	asyncemsmdb_interface_wakeup(std::move(username), phandle->cxr);
+	return phandle;
+}
+
+void emsmdb_interface_remove_handle(const CXH &cxh)
+{
+	if (cxh.handle_type != HANDLE_EXCHANGE_EMSMDB)
+		return;
+	ei_unlink_session(cxh);
+}
+
+/**
+ * Have emsi_scanwork drop the sessions that logged on to @dir before this
+ * call. Runs in a notify listener thread, so no EXRPCs.
+ */
+void emsmdb_interface_rearm(const char *dir) try
+{
+	if (g_emsi_stop)
+		return;
+	auto serial = g_session_serial.load();
+	std::lock_guard lk(g_rearm_lock);
+	auto &newest = g_rearm_dirs[dir];
+	newest = std::max(newest, serial);
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+}
+
+/**
+ * Remember that the session of the current ROP processing has logged on to
+ * the store at @dir.
+ */
+void emsmdb_interface_add_logon_dir(const char *dir) try
+{
+	auto ses = g_handle_key.get();
+	if (ses == nullptr)
+		return;
+	std::lock_guard dl_hold(ses->logon_dir_lock);
+	auto &v = ses->logon_dirs;
+	if (std::find(v.cbegin(), v.cend(), dir) == v.cend())
+		v.emplace_back(dir);
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+}
+
+static void emsi_drop_rearmed() try
+{
+	decltype(g_rearm_dirs) dirs;
+	{
+		std::lock_guard lk(g_rearm_lock);
+		if (g_rearm_dirs.empty())
+			return;
+		std::swap(dirs, g_rearm_dirs);
+	}
+	std::vector<GUID> victims;
+	{
+		std::lock_guard gl_hold(g_lock);
+		for (const auto &[guid, ses] : g_handle_hash) {
+			std::lock_guard dl_hold(ses->logon_dir_lock);
+			for (const auto &dir : ses->logon_dirs) {
+				auto it = dirs.find(dir);
+				if (it == dirs.end() || ses->serial > it->second)
+					continue;
+				victims.push_back(guid);
+				break;
+			}
+		}
+	}
+	if (victims.empty())
+		return;
+	mlog(LV_NOTICE, "emsmdb: dropping %zu session(s) whose store's notify channel was re-established",
+		victims.size());
+	/* Wake all clients before the teardown EXRPCs of any session run */
+	std::vector<std::shared_ptr<emsmdb_session>> hold;
+	hold.reserve(victims.size());
+	for (const auto &guid : victims) {
+		if (g_emsi_stop)
+			break;
+		hold.push_back(ei_unlink_session({HANDLE_EXCHANGE_EMSMDB, guid}));
+	}
+	hold.clear();
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
 }
 
 void emsmdb_interface_init()
@@ -372,6 +467,10 @@ void emsmdb_interface_stop()
 	{ /* silence cov-scan, take locks even in single-thread scenarios */
 		std::lock_guard lk(g_notify_lock);
 		g_notify_hash.clear();
+	}
+	{
+		std::lock_guard lk(g_rearm_lock);
+		g_rearm_dirs.clear();
 	}
 	{
 		std::lock_guard lk(g_lock);
@@ -594,6 +693,12 @@ ec_error_t emsmdb_interface_rpc_ext2(CXH &cxh, uint32_t *pflags,
 		return ecError;
 	}
 	std::unique_lock lk_processing(phandle->processing_lock);
+	if (phandle->removed) {
+		/* Removed while this request waited for the lock */
+		*pcb_out = 0;
+		*pcxh = {};
+		return ecError;
+	}
 	auto rpc_info = get_rpc_info();
 	if (0 != strcasecmp(phandle->username, rpc_info.username)) {
 		*pcb_out = 0;
@@ -767,7 +872,7 @@ void emsmdb_interface_add_table_notify(const char *dir,
 			ems_max_active_notifh);
 		return;
 	}
-	g_notify_hash.emplace(std::move(tag), std::move(tmp_notify));
+	g_notify_hash.insert_or_assign(std::move(tag), std::move(tmp_notify));
 	ems_high_active_notifh = std::max(ems_high_active_notifh, g_notify_hash.size());
 } catch (const std::bad_alloc &) {
 	mlog(LV_WARN, "W-1541: ENOMEM");
@@ -792,11 +897,24 @@ static BOOL emsmdb_interface_get_table_notify(const char *dir, uint32_t table_id
 	return false;
 }
 
-void emsmdb_interface_remove_table_notify(const char *dir, uint32_t table_id) try
+/**
+ * Remove a notify map entry, but only if it still belongs to the object
+ * identified by @handle and @guid. A newer object may have taken over the tag.
+ */
+static void ei_remove_notify(const std::string &tag, uint32_t handle,
+    const GUID &guid)
 {
-	auto tag = make_table_notify_tag(dir, table_id);
 	std::lock_guard nt_hold(g_notify_lock);
-	g_notify_hash.erase(std::move(tag));
+	auto it = g_notify_hash.find(tag);
+	if (it != g_notify_hash.end() && it->second.handle == handle &&
+	    it->second.guid == guid)
+		g_notify_hash.erase(it);
+}
+
+void emsmdb_interface_remove_table_notify(const char *dir, uint32_t table_id,
+    uint32_t handle, const GUID &guid) try
+{
+	ei_remove_notify(make_table_notify_tag(dir, table_id), handle, guid);
 } catch (const std::bad_alloc &) {
 	mlog(LV_WARN, "%s: ENOMEM", __func__);
 }
@@ -817,7 +935,7 @@ void emsmdb_interface_add_subscription_notify(const char *dir,
 			ems_max_active_notifh);
 		return;
 	}
-	g_notify_hash.emplace(std::move(tag), std::move(tmp_notify));
+	g_notify_hash.insert_or_assign(std::move(tag), std::move(tmp_notify));
 	ems_high_active_notifh = std::max(ems_high_active_notifh, g_notify_hash.size());
 } catch (const std::bad_alloc &) {
 	mlog(LV_WARN, "W-1542: ENOMEM");
@@ -842,11 +960,10 @@ static BOOL emsmdb_interface_get_subscription_notify(const char *dir,
 	return false;
 }
 
-void emsmdb_interface_remove_subscription_notify(const char *dir, uint32_t sub_id) try
+void emsmdb_interface_remove_subscription_notify(const char *dir,
+    uint32_t sub_id, uint32_t handle, const GUID &guid) try
 {
-	auto tag = make_sub_notify_tag(dir, sub_id);
-	std::lock_guard nt_hold(g_notify_lock);
-	g_notify_hash.erase(std::move(tag));
+	ei_remove_notify(make_sub_notify_tag(dir, sub_id), handle, guid);
 } catch (const std::bad_alloc &) {
 	mlog(LV_WARN, "%s: ENOMEM", __func__);
 }
@@ -1034,6 +1151,8 @@ static void emsi_scanwork(std::any &)
 {
 	std::vector<GUID> temp_list;
 	auto cur_time = tp_now();
+
+	emsi_drop_rearmed();
 
 	{
 		std::unique_lock gl_hold(g_lock);

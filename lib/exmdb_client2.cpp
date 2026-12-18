@@ -106,6 +106,7 @@ class srv_conn_ref {
  * @startup_cv:   means to wait for the pthread being up
  * @m_ident:      connection parameter(s); it's a copy so we do not need to rely
  *                on srv_entry being around
+ * @m_gone:       the store was deleted, so the thread ended
  */
 struct async_listener {
 	async_listener() = default;
@@ -114,24 +115,27 @@ struct async_listener {
 	NOMOVE(async_listener);
 	~async_listener();
 	errno_t launch();
+	bool gone() const { return m_gone; }
 	static void *thread_entry(void *);
 
 	private:
 	int process_packet(wrapfd &, pollfd &, std::string &, size_t &);
 	void connect_and_listen();
 	void backoff();
+	bool store_deleted() const;
 
 	pthread_t m_thr_id{};
-	atomic_bool startup_wait{false}, m_stop{false};
+	atomic_bool startup_wait{false}, m_stop{false}, m_gone{false};
 	std::condition_variable startup_cv;
 	std::mutex startup_mtx;
 	srv_ident m_ident;
 	exmdb_client_remote *m_client = nullptr;
 	std::string m_dir;
-	std::chrono::seconds m_reconnect_delay{1};
+	std::chrono::seconds m_reconnect_delay = m_reconnect_init;
 	bool m_second_connect = false;
 	bool m_first_attempt = true;
-	static constexpr std::chrono::seconds m_reconnect_cap{32};
+	static constexpr std::chrono::seconds m_reconnect_init{1}, m_reconnect_cap{32};
+	static constexpr std::chrono::minutes m_stable_time{1};
 };
 
 /**
@@ -356,7 +360,8 @@ async_listener::~async_listener()
 int async_listener::process_packet(wrapfd &fd, pollfd &pfd,
     std::string &buff, size_t &offset)
 {
-	if (poll(&pfd, 1, SOCKET_TIMEOUT * 1000) != 1)
+	/* Tolerate one late ping, cf. notification_agent_thread_work */
+	if (poll(&pfd, 1, 2 * SOCKET_TIMEOUT * 1000) != 1)
 		return -1;
 	if (buff.size() == 0) {
 		uint32_t buff_len = 0;
@@ -430,11 +435,12 @@ int async_listener::process_packet(wrapfd &fd, pollfd &pfd,
 /**
  * Pace connect attempts. Runs before the attempt, so no fd (dead or new) is
  * held during the sleep. Every disconnect doubles the delay up to
- * reconnect_cap, and it never resets, so a peer that accepts and drops
- * connections in quick succession cannot force a fast retry loop. On teardown,
- * m_stop is set before SIGALRM is sent. The flag skips a sleep not yet
- * entered, the signal interrupts one in progress, and a signal landing between
- * check and sleep costs at most one capped delay.
+ * reconnect_cap. It is reset only after a connection that stayed up for
+ * m_stable_time, so a peer that accepts and drops connections in quick
+ * succession cannot force a fast retry loop. On teardown, m_stop is set before
+ * SIGALRM is sent. The flag skips a sleep not yet entered, the signal
+ * interrupts one in progress, and a signal landing between check and sleep
+ * costs at most one capped delay.
  */
 void async_listener::backoff()
 {
@@ -443,12 +449,36 @@ void async_listener::backoff()
 	m_reconnect_delay = std::min(m_reconnect_delay * 2, m_reconnect_cap);
 }
 
+/**
+ * Returns whether no user or domain has @m_dir anymore. A failed lookup
+ * counts as the store being there.
+ */
+bool async_listener::store_deleted() const
+{
+	bool pvt = false;
+	std::string host;
+	return mysql_adaptor_get_homeserver_for_dir(m_dir.c_str(), &pvt,
+	       host) == ENOENT;
+}
+
 void async_listener::connect_and_listen()
 {
-	if (m_first_attempt)
+	if (m_first_attempt) {
 		m_first_attempt = false;
-	else
+	} else {
 		backoff();
+		if (!m_stop && store_deleted()) {
+			mlog(LV_NOTICE, "exmdb_client: store %s is gone, "
+				"ending its notify listener", m_dir.c_str());
+			/* As after a reconnect, so that sessions let go */
+			auto rearm = m_client->m_async_rearm.load(
+			             std::memory_order_acquire);
+			if (m_second_connect && !m_stop && rearm != nullptr)
+				rearm(m_dir.c_str());
+			m_gone = true;
+			return;
+		}
+	}
 	auto fd = make_exmdb_connection(m_ident, m_dir.c_str(), true, m_client);
 	if (fd.get() < 0)
 		return;
@@ -486,15 +516,18 @@ void async_listener::connect_and_listen()
 	struct pollfd pfd = {fd.get(), POLLIN | POLLPRI};
 	size_t offset = 0;
 	std::string buff;
+	auto up_since = tp_now();
 	while (!m_stop && process_packet(fd, pfd, buff, offset) == 0)
 		/* */;
+	if (tp_now() - up_since >= m_stable_time)
+		m_reconnect_delay = m_reconnect_init;
 	/* Return closes @fd right away; the next call paces the reconnect. */
 }
 
 void *async_listener::thread_entry(void *vargs)
 {
 	auto asl = static_cast<async_listener *>(vargs);
-	while (!asl->m_stop)
+	while (!asl->m_stop && !asl->m_gone)
 		asl->connect_and_listen();
 	return nullptr;
 }
@@ -566,7 +599,7 @@ bool srv_entry::drop_one_connection()
  */
 bool srv_entry::purgable() const
 {
-	return conn_list.empty() && m_async == nullptr;
+	return conn_list.empty() && (m_async == nullptr || m_async->gone());
 }
 
 static bool sock_is_idle(int fd)
@@ -605,7 +638,7 @@ void srv_entry::launch_notify_listener(exmdb_client_remote *bp_client,
 	std::shared_ptr<async_listener> asl;
 	{
 		std::lock_guard hold(conn_lock);
-		if (m_async != nullptr)
+		if (m_async != nullptr && !m_async->gone())
 			/* this srv_entry already has a listener */
 			return;
 		if (bp_client->m_event_proc.load(std::memory_order_acquire) == nullptr)
@@ -637,8 +670,8 @@ void locator::cleanup_dts()
 }
 
 /**
- * Erase name_to_srv entries with no pooled connections and no async listener.
- * The caller must hold nts_lock. Throttled.
+ * Erase name_to_srv entries with no pooled connections and no running async
+ * listener. The caller must hold nts_lock. Throttled.
  */
 void locator::cleanup_nts()
 {

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2021–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
@@ -502,6 +503,16 @@ void rearm_proc(const char *dir)
 {
 	for (auto f : rearm_handlers)
 		f(dir);
+	if (rearm_handlers.size() >= event_proc_handlers.size())
+		return;
+	static std::atomic<time_point> last_log;
+	auto prev = last_log.load();
+	auto now = tp_now();
+	if (prev + std::chrono::minutes(1) <= now &&
+	    last_log.compare_exchange_strong(prev, now))
+		mlog(LV_NOTICE, "exmdb_provider: Notify channel re-established after a drop. "
+			"Subscriptions of %zu plugin(s) may be stale until clients reconnect.",
+			event_proc_handlers.size() - rearm_handlers.size());
 }
 
 }

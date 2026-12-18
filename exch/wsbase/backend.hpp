@@ -155,7 +155,7 @@ class GX_EXPORT backend {
 		detail::SubscriptionKey key; ///< Own key in the plugin cache
 		std::string username; ///< Name of the user who created the subscription
 		Structures::sMailboxInfo mailboxInfo; ///< Target mailbox metadata
-		std::mutex lock; ///< I/O mutex
+		std::mutex lock; ///< Guards events, waitingContext and overflow
 		std::vector<detail::ExmdbSubscriptionKey> inner_subs; ///< Exmdb subscription keys (guarded by EWSPlugin::subscriptionLock)
 		std::unordered_set<uint64_t> folders; ///< Subscribed folder GC values, empty for all
 		std::list<Structures::sNotificationEvent> events; ///< Events that occurred since last check

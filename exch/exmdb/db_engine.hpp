@@ -144,7 +144,6 @@ struct db_base {
 	gromox::time_point last_time{};
 	/* memory database for holding rop table objects instance */
 	struct {
-		std::atomic<uint32_t> last_id = 0;
 		bool b_batch = false; /* message database is in batch-mode */
 		std::list<table_node> table_list;
 	} tables;
@@ -154,8 +153,12 @@ struct db_base {
 	std::unordered_map<uint64_t, uint32_t> search_method;
 	std::vector<instance_node> instance_list;
 	std::atomic<bool> timeindex_seen{false};
+	std::mutex hid_lock; /* protects hid_first, hid_next, hid_spent */
+	uint64_t hid_first = 0; /* first generation of this db_base */
+	uint32_t hid_next = 0;
+	bool hid_spent = false; /* hid_first is 2^24 generations back */
+	std::atomic<unsigned int> hid_fails{0}; /* number of failed draws */
 
-	uint32_t next_instance_id() const;
 	instance_node *get_instance(uint32_t);
 	inline const instance_node *get_instance_c(uint32_t id) const { return const_cast<db_base *>(this)->get_instance(id); }
 	const table_node *find_table(uint32_t) const;
@@ -258,7 +261,7 @@ struct db_conn {
 	gromox::xstmt eph_prep(const std::string &q) const { return gromox::gx_sql_prep(m_sqlite_eph, q.c_str()); }
 	int eph_exec(const char *q) const { return gromox::gx_sql_exec(m_sqlite_eph, q); }
 	int eph_exec(const std::string &q) const { return gromox::gx_sql_exec(m_sqlite_eph, q.c_str()); }
-	inline uint32_t next_table_id() { return ++m_base->tables.last_id; }
+	uint32_t alloc_handle_id();
 
 	sqlite3 *psqlite = nullptr, *m_sqlite_eph = nullptr;
 	std::unique_ptr<prepared_statements> m_prepstm;

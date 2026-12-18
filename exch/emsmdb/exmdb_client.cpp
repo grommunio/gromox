@@ -23,6 +23,7 @@ std::optional<exmdb_client_shm> exmdb_client{std::in_place_t{}};
 int exmdb_client_shm::run()
 {
 	void (*register_proc)(void*);
+	void (*register_rearm)(void *);
 	void (*pass_service)(const char *, void *); // cross-plugin symbol exchange
 	
 #define EXMIDL(n, p) do { \
@@ -49,6 +50,8 @@ int exmdb_client_shm::run()
 
 	E(register_proc, "exmdb_client_register_proc");
 	register_proc(reinterpret_cast<void *>(emsmdb_interface_event_proc));
+	E(register_rearm, "exmdb_client_register_rearm");
+	register_rearm(reinterpret_cast<void *>(emsmdb_interface_rearm));
 
 	E(pass_service, "pass_service");
 #undef E

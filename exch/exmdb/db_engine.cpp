@@ -862,6 +862,90 @@ db_base_wr_ptr db_conn::lock_base_wr()
 }
 
 /*
+ * A handle ID names a subscription, a table or an instance. Its low
+ * HID_SEQ_BITS bits are a sequence number of 1 or more. The bits above are
+ * the low 24 bits of the generation count of the store. A db_base hands out
+ * no more IDs once the count is 2^24 past its first generation, because its
+ * own IDs would repeat from there.
+ */
+static constexpr unsigned int HID_SEQ_BITS = 8;
+
+/**
+ * Store the next generation count in the database and return it, 0 on failure.
+ */
+static uint64_t hid_new_generation(sqlite3 *db)
+{
+	auto xact = gx_sql_begin(db, txn_mode::write);
+	if (!xact)
+		return 0;
+	auto stm = gx_sql_prep(db, "SELECT config_value FROM configurations WHERE config_id=?");
+	if (stm == nullptr)
+		return 0;
+	stm.bind_int64(1, CONFIG_ID_LAST_HANDLE_GENERATION);
+	auto ret = stm.step();
+	if (ret != SQLITE_ROW && ret != SQLITE_DONE)
+		return 0;
+	auto gen = ret == SQLITE_ROW ? stm.col_uint64(0) + 1 : 1;
+	stm.finalize();
+	stm = gx_sql_prep(db, "REPLACE INTO configurations VALUES (?, ?)");
+	if (stm == nullptr)
+		return 0;
+	stm.bind_int64(1, CONFIG_ID_LAST_HANDLE_GENERATION);
+	stm.bind_int64(2, gen);
+	if (stm.step() != SQLITE_DONE)
+		return 0;
+	stm.finalize();
+	return xact.commit() == SQLITE_OK ? gen : 0;
+}
+
+/**
+ * Hand out an ID for a subscription, table or instance, 0 on failure.
+ *
+ * A db_base draws a generation for its first ID and when the sequence numbers
+ * of the current one are used up. The generation is in the database before
+ * one of its IDs is handed out, so a later draw always yields a higher one,
+ * in another process and after a crash as well.
+ *
+ * Drawing a generation is a write transaction on the main database. The
+ * caller must not have a transaction open on the db_conn and must not hold
+ * the base lock, because functions that write begin their transaction before
+ * they take the base lock.
+ */
+uint32_t db_conn::alloc_handle_id()
+{
+	static constexpr uint32_t seq_mask = (1U << HID_SEQ_BITS) - 1;
+	auto fails = m_base->hid_fails.load();
+	std::lock_guard hold(m_base->hid_lock);
+	auto &next = m_base->hid_next;
+	if ((next & seq_mask) != 0)
+		return next++;
+	if (m_base->hid_spent)
+		return 0;
+	/*
+	 * A caller that waited for hid_lock while a draw failed fails with
+	 * that draw, so that it does not wait for the write lock of the
+	 * store once more.
+	 */
+	if (fails != m_base->hid_fails)
+		return 0;
+	auto gen = hid_new_generation(psqlite);
+	if (gen == 0) {
+		++m_base->hid_fails;
+		return 0;
+	}
+	if (m_base->hid_first == 0)
+		m_base->hid_first = gen;
+	if (gen - m_base->hid_first > UINT32_MAX >> HID_SEQ_BITS) {
+		m_base->hid_spent = true;
+		mlog(LV_ERR, "E-1270: %s: handle IDs exhausted until the store is unloaded",
+			znul(sqlite3_db_filename(psqlite, nullptr)));
+		return 0;
+	}
+	next = static_cast<uint32_t>(gen << HID_SEQ_BITS) | 1;
+	return next++;
+}
+
+/*
  * Stores below schema EV-22 do not have the table. Only its presence is
  * cached, because a schema upgrade can add the table later.
  */
@@ -1368,7 +1452,14 @@ static void async_db_clean(size_t tid, decltype(g_hash_table)::iterator iter, si
 void db_engine_stop()
 {
 	if (!g_dbeng_stop) {
-		g_dbeng_stop = true;
+		{
+			/*
+			 * sf_popul_thread tests the flag under this lock
+			 * and then waits.
+			 */
+			std::lock_guard lk(g_list_lock);
+			g_dbeng_stop = true;
+		}
 		g_waken_cond.notify_all();
 		for (auto tid : g_sfpop_thrids) {
 			pthread_kill(tid, SIGALRM);

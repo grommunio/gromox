@@ -113,7 +113,7 @@ static void (*asyncemsmdb_interface_remove)(CONTEXT_HANDLE *);
 static ec_error_t (*emsmdb_interface_connect_ex)(uint64_t hrpc, CXH *, const char *user_dn, uint32_t flags, uint32_t con_mode, uint32_t limit, cpid_t, uint32_t lcid_string, uint32_t lcid_sort, uint32_t cxr_link, uint16_t cnvt_cps, uint32_t *max_polls, uint32_t *max_retry, uint32_t *retry_delay, uint16_t *cxr, std::string &dn_prefix, std::string &dispname, const uint16_t client_vers[3], uint16_t server_vers[3], uint16_t best_vers[3], uint32_t *timestamp, const uint8_t *auxin, uint32_t cb_auxin, uint8_t *auxout, uint32_t *cb_auxout);
 static ec_error_t (*emsmdb_interface_rpc_ext2)(CONTEXT_HANDLE &, uint32_t *flags, const uint8_t *, uint32_t, uint8_t *, uint32_t *, const uint8_t *, uint32_t, uint8_t *, uint32_t *, uint32_t *);
 static void (*emsmdb_interface_remove_handle)(const CONTEXT_HANDLE &);
-static void (*emsmdb_interface_touch_handle)(const CONTEXT_HANDLE &);
+static bool (*emsmdb_interface_touch_handle)(const CONTEXT_HANDLE &);
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //Plugin structure declarations
@@ -230,6 +230,7 @@ private:
 	SessionIterator removeSession(const char*);
 
 	ProcRes loadCookies(MhEmsmdbContext&);
+	ProcRes lostSession(MhEmsmdbContext &);
 	ProcRes connect(MhEmsmdbContext&);
 	ProcRes disconnect(MhEmsmdbContext&);
 	ProcRes execute(MhEmsmdbContext&);
@@ -675,6 +676,18 @@ MhEmsmdbPlugin::ProcRes MhEmsmdbPlugin::loadCookies(MhEmsmdbContext& ctx)
 	return std::nullopt;
 }
 
+/* Answers a request whose EMSMDB session is gone. */
+MhEmsmdbPlugin::ProcRes MhEmsmdbPlugin::lostSession(MhEmsmdbContext &ctx)
+{
+	std::unique_lock hl_hold(ses_lock);
+	auto it = sessions.find(ctx.session_string);
+	/* A concurrent Connect may have bound the cookie to a new session. */
+	if (it != sessions.end() && it->second.session_guid == ctx.session_guid)
+		removeSession(it);
+	hl_hold.unlock();
+	return ctx.error_responsecode(resp_code::ctx_not_found);
+}
+
 static bool parse_xclientapp(const char *ca, const char *ua, uint16_t clv[3])
 {
 	char *p = nullptr;
@@ -783,6 +796,9 @@ MhEmsmdbPlugin::ProcRes MhEmsmdbPlugin::execute(MhEmsmdbContext &ctx)
 	xr.cb_out = z;
 	xr.status = 0;
 	xr.result = emsmdb_bridge_execute(ctx.session_guid, ctx.request.execute, xr);
+	if (xr.result != ecSuccess &&
+	    !emsmdb_interface_touch_handle({HANDLE_EXCHANGE_EMSMDB, ctx.session_guid}))
+		return lostSession(ctx);
 	if (ctx.ext_push.p_execute_rsp(xr) != pack_result::ok)
 		return ctx.failure_response(RPC_X_BAD_STUB_DATA);
 	return std::nullopt;
@@ -866,10 +882,13 @@ http_status MhEmsmdbPlugin::process(int context_id, const void *content,
 		return ctx.error_responsecode(resp_code::missing_header);
 	if ((result = loadCookies(ctx)))
 		return result.value();
-	if (strcasecmp(ctx.request_value, "PING") == 0) {
-		emsmdb_interface_touch_handle({HANDLE_EXCHANGE_EMSMDB, ctx.session_guid});
+	if ((strcasecmp(ctx.request_value, "PING") == 0 ||
+	    strcasecmp(ctx.request_value, "Execute") == 0 ||
+	    strcasecmp(ctx.request_value, "NotificationWait") == 0) &&
+	    !emsmdb_interface_touch_handle({HANDLE_EXCHANGE_EMSMDB, ctx.session_guid}))
+		return lostSession(ctx).value();
+	if (strcasecmp(ctx.request_value, "PING") == 0)
 		return ctx.ping_response();
-	}
 	set_context(context_id);
 	rpc_new_stack();
 	auto cleanup_0 = HX::make_scope_exit([&]() { rpc_free_stack(); });
