@@ -2056,9 +2056,9 @@ static BOOL pdu_processor_retrieve_inr2_a5(const dcerpc_call *pcall,
 		return FALSE;
 	auto prts = static_cast<const dcerpc_rts *>(pcall->pkt.payload.get());
 	if (prts->num() != 1 ||
-	    prts->commands[1].command_type != RTS_CMD_COOKIE)
+	    prts->commands[0].command_type != RTS_CMD_COOKIE)
 		return FALSE;
-	prts->commands[1].command.cookie.to_str(succ_cookie, succ_ck_size);
+	prts->commands[0].command.cookie.to_str(succ_cookie, succ_ck_size);
 	return TRUE;
 }
 
