@@ -1228,7 +1228,7 @@ BOOL exmdb_server::load_attachment_instance(const char *dir,
 	auto instance_id = pdb->alloc_handle_id();
 	if (instance_id == 0)
 		return false;
-	/* No database access, so no transaction. */
+	/* No further database access, so no transaction. */
 	auto dbase = pdb->lock_base_wr();
 	auto pinstance1 = dbase->get_instance_c(message_instance_id);
 	if (pinstance1 == nullptr || pinstance1->type != instance_type::message)
@@ -1282,7 +1282,7 @@ BOOL exmdb_server::create_attachment_instance(const char *dir,
 	auto instance_id = pdb->alloc_handle_id();
 	if (instance_id == 0)
 		return false;
-	/* No database access, so no transaction. */
+	/* No further database access, so no transaction. */
 	auto dbase = pdb->lock_base_wr();
 	auto pinstance1 = dbase->get_instance(message_instance_id);
 	if (pinstance1 == nullptr || pinstance1->type != instance_type::message)
