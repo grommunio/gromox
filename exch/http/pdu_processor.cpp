@@ -582,13 +582,13 @@ dcerpc_call *pdu_processor::pop_frag_call(uint32_t call_id)
 
 static uint32_t pdu_processor_allocate_group_id(dcerpc_endpoint *pendpoint)
 {
-	uint32_t group_id;
-	
-	pendpoint->last_group_id ++;
-	group_id = pendpoint->last_group_id;
-	if (pendpoint->last_group_id >= INT32_MAX)
-		pendpoint->last_group_id = 0;
-	return group_id;
+	auto &last = pendpoint->last_group_id;
+	do {
+		uint32_t curr = last;
+		uint32_t next = curr < INT32_MAX ? curr + 1 : 1;
+		if (last.compare_exchange_weak(curr, next))
+			return next;
+	} while (true);
 }
 
 /* find a registered context_id from a bind or alter_context */
