@@ -2438,7 +2438,10 @@ tproc_status http_parser::rdbody(http_context *pcontext)
 		}
 		auto och = pvconnection->pcontext_out->chan_out();
 		if (och->b_obsolete) {
-			auto hch = ctx.pchannel.get();
+			/* The next OUT channel takes over from pcontext_in. */
+			auto hch = pvconnection->pcontext_in != nullptr ?
+			           pvconnection->pcontext_in->pchannel.get() :
+			           ctx.pchannel.get();
 			pcall->move_pdus(hch->pdu_list);
 			pvconnection.put();
 			delete pcall;
