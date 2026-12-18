@@ -76,7 +76,7 @@ static int rpc_parser_dispatch(const zcreq *q0, std::unique_ptr<zcresp> &r0) try
 #include <zrpc_dispatch.cpp>
 	default:
 		mlog(LV_ERR, "E-2046: unknown zrpc request type %u",
-		        static_cast<unsigned int>(r0->call_id));
+		        static_cast<unsigned int>(q0->call_id));
 		return DISPATCH_FALSE;
 	}
 	auto tend = tp_now();
