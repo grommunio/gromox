@@ -35,8 +35,8 @@ int32_t ab::base_id(const GUID& guid)
 /**
  * @brief      Initialize address book
  *
- * Initializes address book with given parameters. Only effective on first
- * call, any further calls will have no effect.
+ * Initializes the address book with given parameters. Has no effect while the
+ * address book is in use, that is, between run() and stop().
  *
  * @param      org               x500 organization name
  * @param      cache_interval    Lifespan of ab_tree in seconds
@@ -45,6 +45,8 @@ int ab::init(std::string_view org, int cache_interval)
 {
 	if (service_run_library({"libgxs_mysql_adaptor.so", SVC_mysql_adaptor}) != PLUGIN_LOAD_OK)
 		return -1;
+	if (running > 0)
+		return 0;
 	m_org_name = org;
 	m_cache_interval = std::chrono::seconds(cache_interval);
 	m_essdn_server_prefix = fmt::format("/o={}/" EAG_SERVERS "/cn=", m_org_name);
