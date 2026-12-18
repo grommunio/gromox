@@ -107,7 +107,7 @@ private:
 		{"gettemplateinfo", &MhNspPlugin::proxy<gettemplateinfo_request, gettemplateinfo_response>},
 		{"modlinkatt", &MhNspPlugin::proxy<modlinkatt_request, modlinkatt_response>},
 		{"modprops", &MhNspPlugin::proxy<modprops_request, modprops_response>},
-		{"querycolumn", &MhNspPlugin::proxy<querycolumns_request, querycolumns_response>},
+		{"querycolumns", &MhNspPlugin::proxy<querycolumns_request, querycolumns_response>},
 		{"queryrows", &MhNspPlugin::proxy<queryrows_request, queryrows_response>},
 		{"resolvenames", &MhNspPlugin::proxy<resolvenames_request, resolvenames_response>},
 		{"resortrestriction", &MhNspPlugin::proxy<resortrestriction_request, resortrestriction_response>},
