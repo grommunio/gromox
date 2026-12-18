@@ -1717,11 +1717,17 @@ static bool pdu_processor_rpc_build_environment(int async_id)
 		goto BUILD_BEGIN;
 	}
 	auto pasync_node = iter->second;
+	auto pprocessor = pasync_node->pcall->pprocessor;
+	/* The processor is going away and reclaims the call itself. */
+	if (pprocessor->async_num < 0)
+		return false;
 	/*
 	 * Remove from async hash table to forbid cancelling the PDU while
 	 * asynchronously replying.
 	 */
 	g_async_hash.erase(iter);
+	/* Keep the processor until async_reply has finished executing. */
+	++pprocessor->async_num;
 	as_hold.unlock();
 	g_call_key = pasync_node->pcall;
 	g_stack_key = pasync_node->pstack_root;
@@ -1773,7 +1779,8 @@ static void pdu_processor_async_reply(uint32_t async_id, const rpc_response *pou
 	if (pnode == nullptr || pasync_node == nullptr)
 		return;
 	double_list_remove(&pcall->pcontext->async_list, pnode);
-	if (pcall->pprocessor->async_num < 0 || pasync_node->b_cancelled) {
+	if (pasync_node->b_cancelled) {
+		--pcall->pprocessor->async_num;
 		as_hold.unlock();
 		pdu_processor_free_stack_root(pasync_node->pstack_root);
 		delete pasync_node->pcall;
@@ -1781,7 +1788,6 @@ static void pdu_processor_async_reply(uint32_t async_id, const rpc_response *pou
 		cov_retake(as_hold);
 		return;
 	}
-	pcall->pprocessor->async_num ++;
 	as_hold.unlock();
 	/* stack root will be freed in pdu_processor_reply_request */
 	if (pdu_processor_reply_request(pcall, pasync_node->pstack_root, pout)) {
