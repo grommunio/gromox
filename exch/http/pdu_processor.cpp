@@ -1789,8 +1789,15 @@ static void pdu_processor_async_reply(uint32_t async_id, const rpc_response *pou
 		return;
 	}
 	as_hold.unlock();
-	/* stack root will be freed in pdu_processor_reply_request */
-	if (pdu_processor_reply_request(pcall, pasync_node->pstack_root, pout)) {
+	bool ok = false;
+	try {
+		/* stack root will be freed in pdu_processor_reply_request */
+		ok = pdu_processor_reply_request(pcall,
+		     pasync_node->pstack_root, pout);
+	} catch (const std::bad_alloc &) {
+		mlog(LV_ERR, "%s: ENOMEM", __func__);
+	}
+	if (ok) {
 		as_hold.lock();
 		pcall->pprocessor->async_num --;
 		as_hold.unlock();
