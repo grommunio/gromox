@@ -222,12 +222,14 @@ BOOL exmdb_server::load_hierarchy_table(const char *dir, eid_t folder_id,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
+	auto table_id = pdb->alloc_handle_id();
+	if (table_id == 0)
+		return false;
 	if (!exmdb_server::is_private())
 		exmdb_server::set_public_username(username);
 	auto cl_0 = HX::make_scope_exit([]() STATIC_IN_CXX23 { exmdb_server::set_public_username(nullptr); });
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	auto fid_val = folder_id.gcv();
-	auto table_id = pdb->next_table_id();
 	auto table_transact = gx_sql_begin(pdb->m_sqlite_eph, txn_mode::write);
 	if (!table_transact)
 		return false;
@@ -733,8 +735,8 @@ static std::string gct_makequery(uint64_t fid_val, unsigned int flags,
  *              or nullptr for the in-process consumer. This is the table's
  *              owner, not the calling thread's peer. Search population
  *              reloads tables from a thread without a peer.
- *
- * ptable_id can remain untouched when the folder does not exist.
+ * @ptable_id:  The ID to give the table. It is set to 0 when the folder of a
+ *              private store does not exist.
  *
  * Under public mode username, always available for read state.
  */
@@ -774,7 +776,7 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 		b_search = pstmt.col_int64(0) != 0;
 	}
 	auto cl_1 = HX::make_scope_exit([]() STATIC_IN_CXX23 { exmdb_server::set_public_username(nullptr); });
-	uint32_t table_id = *ptable_id != 0 ? *ptable_id : db.next_table_id();
+	auto table_id = *ptable_id;
 	auto table_transact = gx_sql_begin(db.m_sqlite_eph, txn_mode::write);
 	if (!table_transact)
 		return false;
@@ -1272,8 +1274,6 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 	if (table_transact.commit() != SQLITE_OK)
 		return false;
 	dbase->tables.table_list.splice(dbase->tables.table_list.end(), std::move(holder));
-	if (*ptable_id == 0)
-		*ptable_id = table_id;
 	*prow_count = 0;
 	table_sum_table_count(db, table_id, prow_count);
 	return TRUE;
@@ -1305,11 +1305,13 @@ BOOL exmdb_server::load_content_table(const char *dir, cpid_t cpid,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
+	*ptable_id = pdb->alloc_handle_id();
+	if (*ptable_id == 0)
+		return false;
 	auto dbase = pdb->lock_base_wr();
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::read);
 	if (!sql_transact)
 		return false;
-	*ptable_id = 0;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	auto fid_val = folder_id.gcv();
 	return table_load_content_table(*pdb, dbase, cpid, fid_val, username,
@@ -1500,12 +1502,14 @@ BOOL exmdb_server::load_permission_table(const char *dir, eid_t folder_id,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
+	auto table_id = pdb->alloc_handle_id();
+	if (table_id == 0)
+		return false;
 	auto sql_transact = gx_sql_begin(pdb->psqlite, txn_mode::read);
 	if (!sql_transact)
 		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	auto fid_val  = folder_id.gcv();
-	auto table_id = pdb->next_table_id();
 	auto table_transact = gx_sql_begin(pdb->m_sqlite_eph, txn_mode::write);
 	if (!table_transact)
 		return false;
@@ -1673,9 +1677,11 @@ BOOL exmdb_server::load_rule_table(const char *dir, eid_t folder_id,
 	auto pdb = db_engine_get_db(dir);
 	if (!pdb)
 		return FALSE;
+	auto table_id = pdb->alloc_handle_id();
+	if (table_id == 0)
+		return false;
 	folder_id = cu_resolve_folder(pdb->psqlite, folder_id);
 	auto fid_val  = folder_id.gcv();
-	auto table_id = pdb->next_table_id();
 	auto table_transact = gx_sql_begin(pdb->m_sqlite_eph, txn_mode::write);
 	if (!table_transact)
 		return false;
