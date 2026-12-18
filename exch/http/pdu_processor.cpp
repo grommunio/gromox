@@ -1539,16 +1539,18 @@ static BOOL pdu_processor_reply_request(dcerpc_call *pcall,
 			pkt.pfc_flags |= DCERPC_PFC_FLAG_FIRST;
 		if (stub.cb == length)
 			pkt.pfc_flags |= DCERPC_PFC_FLAG_LAST;
-		pkt.payload = std::make_unique<dcerpc_response>();
-		auto response = static_cast<dcerpc_response *>(pkt.payload.get());
-		response->alloc_hint = stub.cb;
-		response->context_id = prequest->context_id;
-		response->cancel_count = 0;
 		try {
+			pkt.payload = std::make_unique<dcerpc_response>();
+			auto response = static_cast<dcerpc_response *>(
+			                pkt.payload.get());
+			response->alloc_hint = stub.cb;
+			response->context_id = prequest->context_id;
+			response->cancel_count = 0;
 			response->pad = prequest->pad;
 			response->stub_and_verifier.assign(stub.pc, length);
 		} catch (const std::bad_alloc &) {
 			mlog(LV_ERR, "%s:%u: ENOMEM", __func__, __LINE__);
+			delete pblob_node;
 			return pdu_processor_fault(pcall, DCERPC_FAULT_OTHER);
 		}
 
