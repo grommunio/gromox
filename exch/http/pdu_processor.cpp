@@ -1913,10 +1913,8 @@ static void pdu_processor_process_cancel(const dcerpc_call *pcall)
 	async_id = 0;
 	b_cancel = FALSE;
 	std::unique_lock as_hold(g_async_lock);
-	auto &plist = pcall->pprocessor->context_list;
-	while (plist.size() > 0) {
-		pcontext = plist.front();
-		plist.erase(plist.begin());
+	for (const auto &ctx : pcall->pprocessor->context_list) {
+		pcontext = ctx;
 		for (pnode1=double_list_get_head(&pcontext->async_list); NULL!=pnode1;
 			pnode1=double_list_get_after(&pcontext->async_list, pnode1)) {
 			pasync_node = static_cast<ASYNC_NODE *>(pnode1->pdata);
@@ -1926,6 +1924,8 @@ static void pdu_processor_process_cancel(const dcerpc_call *pcall)
 				break;
 			}
 		}
+		if (pnode1 != nullptr)
+			break;
 	}
 	if (0 != async_id) {
 		auto iter = g_async_hash.find(async_id);
