@@ -2892,16 +2892,23 @@ BOOL http_context::activate_inrecycling(const char *successor_cookie)
 	auto &hch = pchannel;
 	auto pvconnection = g_parser->get_vconnection(pcontext->host,
 	                    pcontext->port, hch->connection_cookie);
+	/*
+	 * Per MS-RPCH v22 §2.2.4.22, IN_R2/A5 arrives on the
+	 * preceding instance.
+	 */
 	if (pvconnection == nullptr ||
-	    pvconnection->pcontext_insucc != pcontext ||
+	    pvconnection->pcontext_in != pcontext ||
+	    pvconnection->pcontext_insucc == nullptr ||
 	    strcmp(successor_cookie, pvconnection->pcontext_insucc->pchannel->channel_cookie) != 0)
 		return false;
-	if (NULL != pvconnection->pcontext_in) {
-		auto pchannel_in = pvconnection->pcontext_in->pchannel.get();
-		pchannel_in->channel_stat = hchannel_stat::recycled;
-	}
-	pvconnection->pcontext_in = pcontext;
-	hch->channel_stat = hchannel_stat::opened;
+	auto succ = pvconnection->pcontext_insucc->pchannel.get();
+	DOUBLE_LIST_NODE *pnode;
+
+	/* Responses are parked here while the OUT channel is obsolete. */
+	while ((pnode = double_list_pop_front(&hch->pdu_list)) != nullptr)
+		double_list_append_as_tail(&succ->pdu_list, pnode);
+	hch->channel_stat = hchannel_stat::recycled;
+	pvconnection->pcontext_in = pvconnection->pcontext_insucc;
 	pvconnection->pcontext_insucc = NULL;
 	return TRUE;
 }
