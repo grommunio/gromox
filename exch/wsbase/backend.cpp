@@ -18,6 +18,7 @@
 #include <gromox/exmdb_client.hpp>
 #include <gromox/notify_types.hpp>
 #include <gromox/plugin.hpp>
+#include <gromox/process.hpp>
 #include <gromox/propval.hpp>
 #include <gromox/rop_util.hpp>
 #include <gromox/svc_loader.hpp>

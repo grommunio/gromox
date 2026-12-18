@@ -5,12 +5,23 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#ifdef __OpenBSD__
+	/* they broke the ability for users to set U_DEFINE_FALSE_AND_TRUE */
+#else
+#	define U_DEFINE_FALSE_AND_TRUE 0
+#endif
 #include <unicode/uchar.h>
 #include <unicode/unorm2.h>
 #include <unicode/uscript.h>
 #include <unicode/utf16.h>
 #include <unicode/utf8.h>
+#if defined(U_DEFINE_FALSE_AND_TRUE) && U_DEFINE_FALSE_AND_TRUE
+#	undef FALSE
+#	undef TRUE
+#endif
 #include <gromox/util.hpp>
+#undef FALSE
+#undef TRUE
 
 namespace gromox {
 

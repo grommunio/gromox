@@ -111,8 +111,8 @@ for everything to come together:
 
 .. code-block::
 
-	PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/opt/ooce/lib/pkgconfig ./configure
-	LD_LIBRARY_PATH=/opt/ooce/lib/amd64:/opt/ooce/mariadb-12.3/lib/amd64:/usr/local/lib make
+	PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/opt/ooce/lib/pkgconfig ./configure LDFLAGS="-L/usr/local/lib -L/opt/ooce/lib/64 -L/opt/ooce/lib"
+	LD_LIBRARY_PATH=/usr/local/lib:/opt/ooce/lib/64:/opt/ooce/mariadb-12.3/lib/64 make
 
 wmime notes
 -----------
