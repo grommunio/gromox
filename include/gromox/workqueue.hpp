@@ -2,6 +2,7 @@
 #include <any>
 #include <chrono>
 #include <condition_variable>
+#include <optional>
 #include <pthread.h>
 #include <string>
 #include <vector>
@@ -41,7 +42,9 @@ struct GX_EXPORT workqueue {
 	pthread_t m_thrid{};
 	gromox::atomic_bool m_stop{false};
 	std::condition_variable m_cv;
-	std::mutex m_tasklock; /* protects m_tasks */
+	std::condition_variable m_done_cv; /* signalled when func() returns */
+	std::optional<std::string> m_running; /* name of task currently executing */
+	std::mutex m_tasklock; /* protects m_tasks, m_running */
 	std::mutex m_thrlock; /* protects m_thrid */
 };
 
