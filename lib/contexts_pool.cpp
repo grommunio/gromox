@@ -296,7 +296,7 @@ void contexts_pool_insert(schedule_context *pcontext, sctx_status tpraw)
 	
 	/* append the context at the tail of the corresponding list */
 	std::lock_guard xhold(g_context_locks[type]);
-	auto original_type = pcontext->type;
+	auto original_type = pcontext->type.load();
 	pcontext->type = tpraw;
 	if (tpraw == sctx_status::polling) {
 		int fd = contexts_pool_get_context_socket(pcontext);
