@@ -2323,6 +2323,16 @@ tproc_status http_parser::rdbody(http_context *pcontext)
 					"virtual connection error in hash table");
 				return tproc_status::runoff;
 			}
+			if (pvconnection->pcontext_insucc == pcontext &&
+			    pvconnection->pcontext_in != nullptr) {
+				/*
+				 * As per MS-RPCH v22 3.2.3.5.5.1, a successor
+				 * is plugged until IN_R2/A5 came in on the
+				 * predecessor.
+				 */
+				pvconnection.put();
+				return tproc_status::idle;
+			}
 			if (pvconnection->pcontext_in != pcontext ||
 			    NULL == pvconnection->pprocessor) {
 				pvconnection.put();
@@ -2910,6 +2920,8 @@ BOOL http_context::activate_inrecycling(const char *successor_cookie)
 	hch->channel_stat = hchannel_stat::recycled;
 	pvconnection->pcontext_in = pvconnection->pcontext_insucc;
 	pvconnection->pcontext_insucc = NULL;
+	/* There may be a request waiting */
+	contexts_pool_signal(pvconnection->pcontext_in);
 	return TRUE;
 }
 
