@@ -1452,7 +1452,14 @@ static void async_db_clean(size_t tid, decltype(g_hash_table)::iterator iter, si
 void db_engine_stop()
 {
 	if (!g_dbeng_stop) {
-		g_dbeng_stop = true;
+		{
+			/*
+			 * sf_popul_thread tests the flag under this lock
+			 * and then waits.
+			 */
+			std::lock_guard lk(g_list_lock);
+			g_dbeng_stop = true;
+		}
 		g_waken_cond.notify_all();
 		for (auto tid : g_sfpop_thrids) {
 			pthread_kill(tid, SIGALRM);
