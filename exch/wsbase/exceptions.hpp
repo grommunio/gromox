@@ -719,6 +719,7 @@ E(3648, "Id is malformed");
 E(3649, "failed to list the folders to search");
 E(3650, "MaxPreviewLength must not be negative");
 inline std::string E3651(const char *m) { return fmt::format("E-3651: invalid query string: {}", m); }
+E(3652, "failed to mark the item replied to or forwarded");
 
 #undef E
 }
