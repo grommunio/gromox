@@ -2592,13 +2592,14 @@ tproc_status http_parser::wait(http_context *pcontext)
 	if (current_time - pcontext->connection.last_timestamp <
 	    pchannel_out->client_keepalive / 2)
 		return tproc_status::idle;
-	if (!pchannel_out->pcall->rts_ping())
-		return tproc_status::idle;
 	/* stream_out is shared resource of vconnection,
 		lock it first before operating */
 	auto hch = ctx.pchannel.get();
 	auto pvconnection = get_vconnection(pcontext->host,
 	                    pcontext->port, hch->connection_cookie);
+	/* recycling adds RTS PDUs to this pcall from other threads */
+	if (!pchannel_out->pcall->rts_ping())
+		return tproc_status::idle;
 	pchannel_out->pcall->move_pdus(pchannel_out->pdu_list);
 	pcontext->sched_stat = hsched_stat::wrrep;
 	return tproc_status::loop;
