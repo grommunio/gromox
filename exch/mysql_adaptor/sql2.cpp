@@ -121,6 +121,9 @@ static bool connection_severed(int e)
 	if (e == ER_CONNECTION_KILLED)
 		return true;
 #endif
+	/* libmariadb: TLS connection broke, e.g. closed without close_notify */
+	if (e == CR_SSL_CONNECTION_ERROR)
+		return true;
 	return e == CR_SERVER_LOST || e == CR_SERVER_GONE_ERROR;
 }
 
