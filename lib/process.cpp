@@ -1100,6 +1100,7 @@ errno_t workqueue::launch_ondemand()
 	auto err = pthread_create(&m_thrid, nullptr, raw_entry, this);
 	if (err == 0)
 		return 0;
+	m_thrid = {};
 	mlog(LV_ERR, "workqueue::launch: pthread_create: %s", strerror(err));
 	return err;
 }
