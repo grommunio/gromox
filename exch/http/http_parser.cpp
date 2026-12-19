@@ -1926,6 +1926,25 @@ tproc_status http_parser::wrrep_nobuf(http_context *pcontext)
 		tmp_len = STREAM_BLOCK_SIZE;
 		pcontext->write_buff = pcontext->stream_out.get_read_buf(&tmp_len);
 		// if write_buff is nullptr, then tmp_len was set to 0
+		if (pcontext->write_buff == nullptr &&
+		    pcontext->channel_type == hchannel_type::out) {
+			auto cs = pcontext->pchannel->channel_stat;
+			/*
+			 * A PDU was queued for this channel behind OUT_R2/A7,
+			 * before its handshake was through. Finish that first.
+			 */
+			if (cs == hchannel_stat::waitrecycled) {
+				pcontext->sched_stat = hsched_stat::wait;
+				return tproc_status::loop;
+			}
+			/* http_done zeroes the length when it gives up */
+			if (cs == hchannel_stat::recycling &&
+			    pcontext->total_length > 0) {
+				/* OUT_R2/C1 is still to come */
+				pcontext->sched_stat = hsched_stat::rdbody;
+				return tproc_status::loop;
+			}
+		}
 	}
 
 	/* if context is set to write response state, there's
@@ -2525,6 +2544,9 @@ tproc_status http_parser::waitrecycled(http_context *pcontext,
 				pchannel_in->client_keepalive;
 			pchannel_out->channel_stat = hchannel_stat::opened;
 			DOUBLE_LIST_NODE *pnode;
+			/* PDUs parked on the IN channel are older than ours */
+			while ((pnode = double_list_pop_front(&pchannel_out->pdu_list)) != nullptr)
+				double_list_append_as_tail(&pchannel_in->pdu_list, pnode);
 			while ((pnode = double_list_pop_front(&pchannel_in->pdu_list)) != nullptr)
 				double_list_append_as_tail(
 					&pchannel_out->pdu_list, pnode);
