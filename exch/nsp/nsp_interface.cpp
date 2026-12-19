@@ -1335,6 +1335,12 @@ ec_error_t nsp_interface_dntomid(NSPI_HANDLE handle,
 	return ecServerOOM;
 }
 
+/* A multi-value string tag stays multi-value. */
+static constexpr proptag_t string8_tag(proptag_t tag)
+{
+	return CHANGE_PROP_TYPE(tag, PT_STRING8 | (PROP_TYPE(tag) & MV_FLAG));
+}
+
 /**
  * Return a list of all the properties that have values on a specified object.
  */
@@ -1345,7 +1351,7 @@ static ec_error_t nsp_get_proptags(const ab_tree::ab_node &node,
 
 	t.resize(32);
 	unsigned int z = 0;
-#define U(x) (b_unicode ? (x) : CHANGE_PROP_TYPE((x), PT_STRING8))
+#define U(x) (b_unicode ? (x) : string8_tag(x))
 	/* 16 props */
 	t[z++] = U(PR_DISPLAY_NAME);
 	t[z++] = U(PR_ADDRTYPE);
@@ -1822,7 +1828,7 @@ ec_error_t nsp_interface_query_columns(NSPI_HANDLE handle, uint32_t flags,
 	columns.reserve(std::size(utags) + std::size(ntags));
 	bool b_unicode = flags & NspiUnicodeProptypes;
 	for (auto tag : utags)
-		columns.emplace_back(b_unicode ? tag : CHANGE_PROP_TYPE(tag, PT_STRING8));
+		columns.emplace_back(b_unicode ? tag : string8_tag(tag));
 	columns.insert(columns.end(), std::cbegin(ntags), std::cend(ntags));
 	return ecSuccess;
 } catch (const std::bad_alloc &) {
