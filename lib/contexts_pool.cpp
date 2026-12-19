@@ -267,7 +267,12 @@ schedule_context *contexts_pool_get_context(sctx_status tpraw)
 	std::lock_guard xhold(g_context_locks[type]);
 	pnode = double_list_pop_front(&g_context_lists[type]);
 	/* do not change context type under this circumstance */
-	return pnode != nullptr ? static_cast<SCHEDULE_CONTEXT *>(pnode->pdata) : nullptr;
+	if (pnode == nullptr)
+		return nullptr;
+	auto pcontext = static_cast<schedule_context *>(pnode->pdata);
+	/* signals up to here are covered by the coming run */
+	pcontext->b_signal = false;
+	return pcontext;
 }
 
 /**
@@ -295,7 +300,16 @@ void contexts_pool_insert(schedule_context *pcontext, sctx_status tpraw)
 	}
 	
 	/* append the context at the tail of the corresponding list */
-	std::lock_guard xhold(g_context_locks[type]);
+	std::unique_lock xhold(g_context_locks[type]);
+	if (tpraw == sctx_status::idling &&
+	    pcontext->b_signal.exchange(false)) {
+		/* contexts_pool_signal came while the context was in work */
+		xhold.unlock();
+		contexts_pool_insert(pcontext, sctx_status::turning);
+		threads_pool_wakeup_thread();
+		cov_retake(xhold);
+		return;
+	}
 	auto original_type = pcontext->type.load();
 	pcontext->type = tpraw;
 	if (tpraw == sctx_status::polling) {
@@ -340,8 +354,11 @@ void contexts_pool_signal(SCHEDULE_CONTEXT *pcontext)
 
 	{
 		std::unique_lock idle_hold(g_context_locks[static_cast<int>(sctx_status::idling)]);
-		if (pcontext->type != sctx_status::idling)
+		if (pcontext->type != sctx_status::idling) {
+			/* contexts_pool_insert requeues it if it goes idle */
+			pcontext->b_signal = true;
 			return;
+		}
 		double_list_remove(&g_context_lists[static_cast<int>(sctx_status::idling)], &pcontext->node);
 		pcontext->type = sctx_status::switching;
 	}
