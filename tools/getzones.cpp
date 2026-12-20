@@ -45,7 +45,7 @@ struct __attribute__((packed)) TZRULE {
 	TZREG tzreg;
 };
 
-int do_zone2(std::string &blob, DYNAMIC_TIME_ZONE_INFORMATION &dtz)
+static int do_zone2(std::string &blob, DYNAMIC_TIME_ZONE_INFORMATION &dtz)
 {
 	using C = const char *;
 	DWORD first_year = 0, last_year = 0;
@@ -109,7 +109,7 @@ int do_zone2(std::string &blob, DYNAMIC_TIME_ZONE_INFORMATION &dtz)
 	return 0;
 }
 
-int do_zone(DYNAMIC_TIME_ZONE_INFORMATION &dtz)
+static int do_zone(DYNAMIC_TIME_ZONE_INFORMATION &dtz)
 {
 	const auto &wname = dtz.TimeZoneKeyName;
 	auto need = WideCharToMultiByte(CP_UTF8, 0, wname, wcslen(wname),
