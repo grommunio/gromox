@@ -993,6 +993,7 @@ workqueue::~workqueue()
 
 void workqueue::stop()
 {
+	std::unique_lock lk(m_thrlock);
 	if (pthread_equal(m_thrid, {}))
 		return;
 	m_stop = true;
