@@ -51,6 +51,7 @@ struct dcerpc_auth_context {
 
 struct dcerpc_context {
 	~dcerpc_context();
+	void reclaim_asyncs();
 
 	uint32_t context_id;
 	BOOL b_ndr64;

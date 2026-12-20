@@ -57,6 +57,7 @@ struct virtual_connection {
 
 	std::mutex lock;
 	bool locked = false;
+	std::string hash_key;
 	std::unique_ptr<pdu_processor> pprocessor;
 	http_context *pcontext_in = nullptr, *pcontext_insucc = nullptr;
 	http_context *pcontext_out = nullptr, *pcontext_outsucc = nullptr;

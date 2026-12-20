@@ -294,7 +294,11 @@ dcerpc_call::~dcerpc_call()
 		g_call_key = nullptr;
 }
 
-dcerpc_context::~dcerpc_context()
+/*
+ * Pending calls keep their context alive, so this cannot be left to
+ * the destructor.
+ */
+void dcerpc_context::reclaim_asyncs()
 {
 	auto pcontext = this;
 	DOUBLE_LIST_NODE *pnode;
@@ -315,7 +319,11 @@ dcerpc_context::~dcerpc_context()
 		delete pasync_node->pcall;
 		delete pasync_node;
 	}
-	double_list_free(&pcontext->async_list);
+}
+
+dcerpc_context::~dcerpc_context()
+{
+	double_list_free(&async_list);
 }
 
 void pdu_processor_stop()
@@ -491,6 +499,7 @@ pdu_processor::~pdu_processor()
 			pcontext->pinterface->unbind(handle);
 			g_call_key = nullptr;
 		}
+		pcontext->reclaim_asyncs();
 		context_list.erase(context_list.begin());
 	}
 	context_list.clear();
@@ -1708,11 +1717,17 @@ static bool pdu_processor_rpc_build_environment(int async_id)
 		goto BUILD_BEGIN;
 	}
 	auto pasync_node = iter->second;
+	auto pprocessor = pasync_node->pcall->pprocessor;
+	/* The processor is going away and reclaims the call itself. */
+	if (pprocessor->async_num < 0)
+		return false;
 	/*
 	 * Remove from async hash table to forbid cancelling the PDU while
 	 * asynchronously replying.
 	 */
 	g_async_hash.erase(iter);
+	/* Keep the processor until async_reply has finished executing. */
+	++pprocessor->async_num;
 	as_hold.unlock();
 	g_call_key = pasync_node->pcall;
 	g_stack_key = pasync_node->pstack_root;
@@ -1764,7 +1779,8 @@ static void pdu_processor_async_reply(uint32_t async_id, const rpc_response *pou
 	if (pnode == nullptr || pasync_node == nullptr)
 		return;
 	double_list_remove(&pcall->pcontext->async_list, pnode);
-	if (pcall->pprocessor->async_num < 0 || pasync_node->b_cancelled) {
+	if (pasync_node->b_cancelled) {
+		--pcall->pprocessor->async_num;
 		as_hold.unlock();
 		pdu_processor_free_stack_root(pasync_node->pstack_root);
 		delete pasync_node->pcall;
@@ -1772,10 +1788,16 @@ static void pdu_processor_async_reply(uint32_t async_id, const rpc_response *pou
 		cov_retake(as_hold);
 		return;
 	}
-	pcall->pprocessor->async_num ++;
 	as_hold.unlock();
-	/* stack root will be freed in pdu_processor_reply_request */
-	if (pdu_processor_reply_request(pcall, pasync_node->pstack_root, pout)) {
+	bool ok = false;
+	try {
+		/* stack root will be freed in pdu_processor_reply_request */
+		ok = pdu_processor_reply_request(pcall,
+		     pasync_node->pstack_root, pout);
+	} catch (const std::bad_alloc &) {
+		mlog(LV_ERR, "%s: ENOMEM", __func__);
+	}
+	if (ok) {
 		as_hold.lock();
 		pcall->pprocessor->async_num --;
 		as_hold.unlock();
@@ -1891,10 +1913,8 @@ static void pdu_processor_process_cancel(const dcerpc_call *pcall)
 	async_id = 0;
 	b_cancel = FALSE;
 	std::unique_lock as_hold(g_async_lock);
-	auto &plist = pcall->pprocessor->context_list;
-	while (plist.size() > 0) {
-		pcontext = plist.front();
-		plist.erase(plist.begin());
+	for (const auto &ctx : pcall->pprocessor->context_list) {
+		pcontext = ctx;
 		for (pnode1=double_list_get_head(&pcontext->async_list); NULL!=pnode1;
 			pnode1=double_list_get_after(&pcontext->async_list, pnode1)) {
 			pasync_node = static_cast<ASYNC_NODE *>(pnode1->pdata);
@@ -1904,6 +1924,8 @@ static void pdu_processor_process_cancel(const dcerpc_call *pcall)
 				break;
 			}
 		}
+		if (pnode1 != nullptr)
+			break;
 	}
 	if (0 != async_id) {
 		auto iter = g_async_hash.find(async_id);

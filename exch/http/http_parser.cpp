@@ -458,7 +458,21 @@ VCONN_REF http_parser::get_vconnection(const char *host,
 
 void VCONN_REF::put()
 {
+	if (pvconnection == nullptr)
+		return;
+	auto &vc = *pvconnection;
+	bool unused = vc.pcontext_in == nullptr && vc.pcontext_out == nullptr;
 	m_hold.reset();
+	if (unused) {
+		/* A channel may have attached while no lock was held. */
+		auto &hash = g_parser->g_vconnection_hash;
+		std::lock_guard vc_hold(g_parser->g_vconnection_lock);
+		std::lock_guard hold(vc.lock);
+		auto it = hash.find(vc.hash_key);
+		if (it != hash.end() && it->second == pvconnection &&
+		    vc.pcontext_in == nullptr && vc.pcontext_out == nullptr)
+			hash.erase(it);
+	}
 	pvconnection.reset();
 }
 
@@ -2783,6 +2797,7 @@ BOOL http_context::try_create_vconnection() try
 	auto hash_key = conn_cookie + ":"s + std::to_string(port) + ":" + host;
 	HX_strlower(hash_key.data());
 	auto nc = std::make_shared<virtual_connection>();
+	nc->hash_key = hash_key;
 	nc->pprocessor = pdu_processor::create(host, port);
 	if (nc->pprocessor == nullptr) {
 		pcontext->log(LV_DEBUG,
