@@ -997,8 +997,12 @@ void workqueue::stop()
 	if (pthread_equal(m_thrid, {}))
 		return;
 	m_stop = true;
+	if (pthread_equal(m_thrid, pthread_self()))
+		return;
 	m_cv.notify_one();
-	pthread_join(m_thrid, nullptr);
+	auto err = pthread_join(m_thrid, nullptr);
+	if (err != 0)
+		mlog(LV_ERR, "pthread_join(gl_workqueue %p): %s", this, strerror(err));
 	m_thrid = {};
 }
 
@@ -1108,14 +1112,9 @@ bool workqueue::task_exists(std::string_view name) const
 
 void workqueue::delete_task(std::string_view name)
 {
-	bool empty = false;
-	{
-		std::unique_lock lk(m_tasklock);
-		std::erase_if(m_tasklist, task_name_eq(name));
-		empty = m_tasklist.empty();
-	}
-	if (empty)
-		stop();
+	std::unique_lock lk(m_tasklock);
+	std::erase_if(m_tasklist, task_name_eq(name));
+	m_cv.notify_one();
 }
 
 errno_t workqueue::insert_task(std::string_view name,
