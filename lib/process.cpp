@@ -983,26 +983,34 @@ errno_t socketpass_receive(int channel, std::string &pkt, int &client_fd) try
 	return ENOMEM;
 }
 
+static thread_local const workqueue *g_wq_thread; /* queue run by this thread */
+
 workqueue::~workqueue()
 {
 	if (this == &global_workqueue && !m_tasklist.empty())
 		mlog(LV_WARN, "%s: global_wq ought to be empty at global destruction, but it's not: \"%s\"",
-			__func__, m_tasklist.front().name);
+			__func__, m_tasklist.front().name.c_str());
 	stop();
 }
 
 void workqueue::stop()
 {
+	std::unique_lock lk(m_thrlock);
 	if (pthread_equal(m_thrid, {}))
 		return;
 	m_stop = true;
+	if (pthread_equal(m_thrid, pthread_self()))
+		return;
 	m_cv.notify_one();
-	pthread_join(m_thrid, nullptr);
+	auto err = pthread_join(m_thrid, nullptr);
+	if (err != 0)
+		mlog(LV_ERR, "pthread_join(gl_workqueue %p): %s", this, strerror(err));
 	m_thrid = {};
 }
 
 void workqueue::mainloop()
 {
+	g_wq_thread = this;
 	while (!m_stop) {
 		/* Wait until the right time */
 		std::unique_lock lk(m_tasklock);
@@ -1033,37 +1041,37 @@ void workqueue::mainloop()
 		auto name   = tsk->name;
 
 		/* Execute this task now */
+		m_running = name;
 		lk.unlock();
 		try {
 			func(obj);
 		} catch (const std::bad_any_cast &) {
-			mlog(LV_ERR, "%s: Uncaught std::bad_any_cast in wq task %s", __func__, name);
+			mlog(LV_ERR, "%s: Uncaught std::bad_any_cast in wq task %s",
+				__func__, name.c_str());
 		} catch (...) {
 #ifdef __GNUC__
 			auto ti = __cxxabiv1::__cxa_current_exception_type();
 			mlog(LV_ERR, "%s: Uncaught exception %s in task %s",
-				__func__, ti->name(), name);
+				__func__, ti->name(), name.c_str());
 #else
-			mlog(LV_ERR, "%s: Uncaught exception in task %s", __func__, name);
+			mlog(LV_ERR, "%s: Uncaught exception in task %s",
+				__func__, name.c_str());
 #endif
 		}
-		if (period == time_duration{}) {
-			/* That was a run-once task */
-			delete_task(name);
-			cov_retake(lk);
-			continue;
-		}
-
 		auto next_time = tp_now() + period;
 		lk.lock();
+		m_running.reset();
+		m_done_cv.notify_all();
+		if (period == time_duration{}) {
+			/* That was a run-once task */
+			std::erase_if(m_tasklist, task_name_eq(name));
+			continue;
+		}
 		/*
 		 * The position of the task object in the vector may have
-		 * changed, so re-obtain the iterator. Comparing the name by
-		 * pointer value is sufficient (there are no duplicated names,
-		 * so there won't be pointers to strings comparing equal).
+		 * changed, so re-obtain the iterator.
 		 */
-		tsk = std::find_if(m_tasklist.begin(), m_tasklist.end(),
-		      [&](const wq_task &t) { return t.name == name; });
+		tsk = std::find_if(m_tasklist.begin(), m_tasklist.end(), task_name_eq(name));
 		if (tsk == m_tasklist.end())
 			continue;
 
@@ -1101,28 +1109,31 @@ errno_t workqueue::launch_ondemand()
 	return err;
 }
 
-bool workqueue::task_exists(const char *name) const
+bool workqueue::task_exists(std::string_view name) const
 {
-	return std::any_of(m_tasklist.cbegin(), m_tasklist.cend(),
-	       [&](const struct wq_task &task) { return strcmp(task.name, name) == 0; });
+	return std::any_of(m_tasklist.cbegin(), m_tasklist.cend(), task_name_eq(name));
 }
 
-void workqueue::delete_task(const char *name)
+/**
+ * Remove a task from the queue. If the task's function is currently
+ * executing, wait for it to return, so that the caller can safely tear down
+ * whatever the function uses. Consequently, the caller must not hold any lock
+ * that the task function may try to acquire.
+ *
+ * When called from within a task function (i.e. on the workqueue thread),
+ * no waiting takes place, as that would deadlock.
+ */
+void workqueue::delete_task(std::string_view name)
 {
-	bool empty = false;
-	{
-		std::unique_lock lk(m_tasklock);
-		std::erase_if(m_tasklist, [&](const struct wq_task &task) {
-			return strcmp(task.name, name) == 0;
-		});
-		empty = m_tasklist.empty();
-	}
-	if (empty)
-		stop();
+	std::unique_lock lk(m_tasklock);
+	std::erase_if(m_tasklist, task_name_eq(name));
+	m_cv.notify_one();
+	if (g_wq_thread != this)
+		m_done_cv.wait(lk, [&]() { return m_running != name; });
 }
 
-errno_t workqueue::insert_task(const char *name, std::chrono::nanoseconds period,
-    void (*func)(std::any &), std::any &&obj)
+errno_t workqueue::insert_task(std::string_view name,
+    std::chrono::nanoseconds period, void (*func)(std::any &), std::any &&obj)
 {
 	auto start_time = tp_now();
 
@@ -1135,7 +1146,8 @@ errno_t workqueue::insert_task(const char *name, std::chrono::nanoseconds period
 		            [](time_point tp, const struct wq_task &task) STATIC_IN_CXX23 {
 		            	return tp < task.start_time;
 		            });	
-		m_tasklist.emplace(here, start_time, period, std::move(obj), func, name);
+		m_tasklist.emplace(here, start_time, period, std::move(obj),
+			func, std::string(name));
 		m_cv.notify_one();
 	}
 	return launch_ondemand();
