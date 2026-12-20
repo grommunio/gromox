@@ -1915,8 +1915,9 @@ tproc_status http_parser::wrrep_nobuf(http_context *pcontext)
 		}
 		auto pnode = double_list_get_head(&chan->pdu_list);
 		if (NULL == pnode) {
-			pvconnection.put();
+			/* PDU producers set wrrep with the lock held */
 			pcontext->sched_stat = hsched_stat::wait;
+			pvconnection.put();
 			return tproc_status::idle;
 		}
 		pcontext->write_buff = static_cast<BLOB_NODE *>(pnode->pdata)->blob.pb;
