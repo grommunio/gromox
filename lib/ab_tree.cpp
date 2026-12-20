@@ -142,16 +142,16 @@ void ab::stop()
  */
 void ab::work()
 {
-		std::vector<std::shared_ptr<ab_base>> defer_list;
-			std::unique_lock lock_guard(m_lock);
-			for (auto iter = m_base_hash.begin(); iter != m_base_hash.end(); ) {
-				if (iter->second->age() >= m_cache_interval) {
-					defer_list.emplace_back(std::move(iter->second));
-					iter = m_base_hash.erase(iter);
-				} else {
-					++iter;
-				}
-			}
+	std::vector<std::shared_ptr<ab_base>> defer_list;
+	std::unique_lock lock_guard(m_lock);
+	for (auto iter = m_base_hash.begin(); iter != m_base_hash.end(); ) {
+		if (iter->second->age() >= m_cache_interval) {
+			defer_list.emplace_back(std::move(iter->second));
+			iter = m_base_hash.erase(iter);
+		} else {
+			++iter;
+		}
+	}
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
