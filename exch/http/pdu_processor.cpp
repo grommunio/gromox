@@ -1580,7 +1580,7 @@ static uint32_t get_next_async_id()
 		uint32_t curr = g_last_async_id;
 		uint32_t next = curr + 1;
 		if (next >= INT32_MAX)
-			next = 0;
+			next = 1; /* 0 stands for "none" */
 		if (g_last_async_id.compare_exchange_weak(curr, next))
 			return next;
 	} while (true);
