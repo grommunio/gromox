@@ -2,7 +2,6 @@
 #include <any>
 #include <chrono>
 #include <condition_variable>
-#include <cstring>
 #include <pthread.h>
 #include <string>
 #include <vector>
@@ -15,8 +14,8 @@ namespace gromox {
 struct GX_EXPORT workqueue {
 	public:
 	~workqueue();
-	errno_t insert_task(const char *name, std::chrono::nanoseconds, void (*)(std::any &), std::any && = {}) __attribute__((nonnull(2, 4)));
-	void delete_task(const char *) __attribute__((nonnull(2)));
+	errno_t insert_task(std::string_view name, std::chrono::nanoseconds, void (*)(std::any &), std::any && = {}) __attribute__((nonnull(4)));
+	void delete_task(std::string_view);
 
 	protected:
 	struct wq_task {
@@ -25,15 +24,15 @@ struct GX_EXPORT workqueue {
 		std::chrono::nanoseconds period;
 		std::any obj;
 		void (*func)(std::any &);
-		const char *name = nullptr;
+		std::string name;
 	};
 
 	struct task_name_eq {
-		const char *m_name = nullptr;
-		bool operator()(const struct wq_task &task) { return strcmp(task.name, m_name) == 0; };
+		std::string_view m_name;
+		bool operator()(const struct wq_task &task) { return task.name == m_name; }
 	};
 
-	bool task_exists(const char *) const __attribute__((nonnull(2)));
+	bool task_exists(std::string_view) const;
 	void mainloop();
 	void stop();
 	errno_t launch_ondemand();

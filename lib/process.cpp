@@ -987,7 +987,7 @@ workqueue::~workqueue()
 {
 	if (this == &global_workqueue && !m_tasklist.empty())
 		mlog(LV_WARN, "%s: global_wq ought to be empty at global destruction, but it's not: \"%s\"",
-			__func__, m_tasklist.front().name);
+			__func__, m_tasklist.front().name.c_str());
 	stop();
 }
 
@@ -1037,14 +1037,16 @@ void workqueue::mainloop()
 		try {
 			func(obj);
 		} catch (const std::bad_any_cast &) {
-			mlog(LV_ERR, "%s: Uncaught std::bad_any_cast in wq task %s", __func__, name);
+			mlog(LV_ERR, "%s: Uncaught std::bad_any_cast in wq task %s",
+				__func__, name.c_str());
 		} catch (...) {
 #ifdef __GNUC__
 			auto ti = __cxxabiv1::__cxa_current_exception_type();
 			mlog(LV_ERR, "%s: Uncaught exception %s in task %s",
-				__func__, ti->name(), name);
+				__func__, ti->name(), name.c_str());
 #else
-			mlog(LV_ERR, "%s: Uncaught exception in task %s", __func__, name);
+			mlog(LV_ERR, "%s: Uncaught exception in task %s",
+				__func__, name.c_str());
 #endif
 		}
 		if (period == time_duration{}) {
@@ -1098,12 +1100,12 @@ errno_t workqueue::launch_ondemand()
 	return err;
 }
 
-bool workqueue::task_exists(const char *name) const
+bool workqueue::task_exists(std::string_view name) const
 {
 	return std::any_of(m_tasklist.cbegin(), m_tasklist.cend(), task_name_eq(name));
 }
 
-void workqueue::delete_task(const char *name)
+void workqueue::delete_task(std::string_view name)
 {
 	bool empty = false;
 	{
@@ -1115,8 +1117,8 @@ void workqueue::delete_task(const char *name)
 		stop();
 }
 
-errno_t workqueue::insert_task(const char *name, std::chrono::nanoseconds period,
-    void (*func)(std::any &), std::any &&obj)
+errno_t workqueue::insert_task(std::string_view name,
+    std::chrono::nanoseconds period, void (*func)(std::any &), std::any &&obj)
 {
 	auto start_time = tp_now();
 
@@ -1129,7 +1131,8 @@ errno_t workqueue::insert_task(const char *name, std::chrono::nanoseconds period
 		            [](time_point tp, const struct wq_task &task) STATIC_IN_CXX23 {
 		            	return tp < task.start_time;
 		            });	
-		m_tasklist.emplace(here, start_time, period, std::move(obj), func, name);
+		m_tasklist.emplace(here, start_time, period, std::move(obj),
+			func, std::string(name));
 		m_cv.notify_one();
 	}
 	return launch_ondemand();
