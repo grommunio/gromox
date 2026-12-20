@@ -16,6 +16,7 @@
 #include <gromox/util.hpp>
 #include <gromox/process.hpp>
 #include <gromox/svc_loader.hpp>
+#include <gromox/workqueue.hpp>
 
 namespace gromox::ab_tree
 {
@@ -114,7 +115,10 @@ bool ab::run() try
 {
 	if (running++)
 		return true;
-	worker = std::thread(&ab::work, this);
+	global_workqueue.insert_task("clean_expired_ab", m_cache_interval,
+		[](std::any &self1) STATIC_IN_CXX23 {
+			std::any_cast<ab *>(self1)->work();
+		}, this);
 	return true;
 } catch (...) {
 	running = 0;
@@ -128,8 +132,7 @@ void ab::stop()
 {
 	if (--running)
 		return;
-	worker_signal.notify_all();
-	worker.join();
+	global_workqueue.delete_task("clean_expired_ab");
 }
 
 /**
@@ -139,11 +142,7 @@ void ab::stop()
  */
 void ab::work()
 {
-	std::mutex notify_lock;
-	std::unique_lock notify_guard(notify_lock);
-	while (running) {
 		std::vector<std::shared_ptr<ab_base>> defer_list;
-		{
 			std::unique_lock lock_guard(m_lock);
 			for (auto iter = m_base_hash.begin(); iter != m_base_hash.end(); ) {
 				if (iter->second->age() >= m_cache_interval) {
@@ -153,10 +152,6 @@ void ab::work()
 					++iter;
 				}
 			}
-		}
-		if (defer_list.empty())
-			worker_signal.wait_for(notify_guard, m_cache_interval, [&]() { return !running; });
-	}
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
