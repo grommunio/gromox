@@ -2,6 +2,7 @@
 #include <any>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <pthread.h>
 #include <string>
 #include <vector>
@@ -25,6 +26,11 @@ struct GX_EXPORT workqueue {
 		std::any obj;
 		void (*func)(std::any &);
 		const char *name = nullptr;
+	};
+
+	struct task_name_eq {
+		const char *m_name = nullptr;
+		bool operator()(const struct wq_task &task) { return strcmp(task.name, m_name) == 0; };
 	};
 
 	bool task_exists(const char *) const __attribute__((nonnull(2)));

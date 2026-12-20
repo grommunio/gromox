@@ -1058,12 +1058,9 @@ void workqueue::mainloop()
 		lk.lock();
 		/*
 		 * The position of the task object in the vector may have
-		 * changed, so re-obtain the iterator. Comparing the name by
-		 * pointer value is sufficient (there are no duplicated names,
-		 * so there won't be pointers to strings comparing equal).
+		 * changed, so re-obtain the iterator.
 		 */
-		tsk = std::find_if(m_tasklist.begin(), m_tasklist.end(),
-		      [&](const wq_task &t) { return t.name == name; });
+		tsk = std::find_if(m_tasklist.begin(), m_tasklist.end(), task_name_eq(name));
 		if (tsk == m_tasklist.end())
 			continue;
 
@@ -1103,8 +1100,7 @@ errno_t workqueue::launch_ondemand()
 
 bool workqueue::task_exists(const char *name) const
 {
-	return std::any_of(m_tasklist.cbegin(), m_tasklist.cend(),
-	       [&](const struct wq_task &task) { return strcmp(task.name, name) == 0; });
+	return std::any_of(m_tasklist.cbegin(), m_tasklist.cend(), task_name_eq(name));
 }
 
 void workqueue::delete_task(const char *name)
@@ -1112,9 +1108,7 @@ void workqueue::delete_task(const char *name)
 	bool empty = false;
 	{
 		std::unique_lock lk(m_tasklock);
-		std::erase_if(m_tasklist, [&](const struct wq_task &task) {
-			return strcmp(task.name, name) == 0;
-		});
+		std::erase_if(m_tasklist, task_name_eq(name));
 		empty = m_tasklist.empty();
 	}
 	if (empty)
