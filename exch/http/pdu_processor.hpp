@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <list>
 #include <memory>
 #include <span>
@@ -29,7 +30,7 @@ struct dcerpc_call;
 struct dcerpc_endpoint {
 	char host[UDOM_SIZE]{};
 	std::list<DCERPC_INTERFACE> interface_list;
-	uint32_t last_group_id = 0;
+	std::atomic<uint32_t> last_group_id{0};
 	uint16_t tcp_port = 0; /* only for ncacn_http */
 };
 
