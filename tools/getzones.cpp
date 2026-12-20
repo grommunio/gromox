@@ -150,12 +150,13 @@ static int do_zone(DYNAMIC_TIME_ZONE_INFORMATION &dtz)
 
 static void print_version()
 {
-	DWORD value = 0, size = sizeof(value);
+	DWORD dwvalue = 0, size = sizeof(dwvalue);
 	auto ret = RegGetValueW(HKEY_LOCAL_MACHINE,
 	           L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones",
-	           L"TzVersion", RRF_RT_REG_DWORD, nullptr, &value, &size);
+	           L"TzVersion", RRF_RT_REG_DWORD, nullptr, &dwvalue, &size);
 	if (ret != ERROR_SUCCESS)
 		return;
+	unsigned int value = dwvalue;
 	fprintf(stderr, "Version %u.%u\n", value >> 16, value & 0xFFFF);
 }
 
