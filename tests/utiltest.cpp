@@ -2,18 +2,23 @@
 // SPDX-FileCopyrightText: 2021–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <limits>
+#include <string>
+#include <string_view>
 #include <vector>
 #include <unistd.h>
 #include <libHX/endian.h>
 #include <libHX/string.h>
 #include <sys/stat.h>
+#include <gromox/archive.hpp>
 #include <gromox/cookie_parser.hpp>
 #include <gromox/element_data.hpp>
 #include <gromox/ext_buffer.hpp>
@@ -979,6 +984,188 @@ static int t_tzdef()
 	return EXIT_SUCCESS;
 }
 
+/* Wall-clock fields encoded as a UTC time_t, matching tz_to_offset's input. */
+static time_t ca_civil(int year, int month, int day, int hour, int minute)
+{
+	struct tm tm{};
+	tm.tm_year = year - 1900;
+	tm.tm_mon = month - 1;
+	tm.tm_mday = day;
+	tm.tm_hour = hour;
+	tm.tm_min = minute;
+	return timegm(&tm);
+}
+
+static int ca_expect(const char *what, const TZDEF &def, time_t local, int32_t bias)
+{
+	int32_t ofs = 0;
+	if (!tz_to_offset(def, local, ofs) || ofs != bias) {
+		printf("%s: local offset %d at %lld, expected %d\n", what, ofs,
+		       static_cast<long long>(local), bias);
+		return EXIT_FAILURE;
+	}
+	auto utc = local + static_cast<time_t>(bias) * 60;
+	ofs = 0;
+	if (!tz_utc_to_offset(def, utc, ofs) || ofs != bias) {
+		printf("%s: utc offset %d at %lld, expected %d\n", what, ofs,
+		       static_cast<long long>(utc), bias);
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
+static std::string_view ca_attr(std::string_view line, std::string_view key)
+{
+	auto pos = line.find(key);
+	if (pos == std::string_view::npos)
+		return {};
+	pos += key.size();
+	auto end = line.find('"', pos);
+	if (end == std::string_view::npos)
+		return {};
+	return line.substr(pos, end - pos);
+}
+
+/* First matching IANA name wins, matching wintz_load_namemap. */
+static std::string ca_windows_name(std::string_view xml, std::string iana)
+{
+	for (auto &c : iana)
+		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+	for (size_t pos = 0; (pos = xml.find("<mapZone ", pos)) != std::string_view::npos; ) {
+		auto end = xml.find("/>", pos);
+		if (end == std::string_view::npos)
+			break;
+		auto line = xml.substr(pos, end - pos);
+		pos = end + 2;
+		auto other = ca_attr(line, "other=\"");
+		auto type = ca_attr(line, "type=\"");
+		size_t start = 0;
+		while (start < type.size()) {
+			auto stop = type.find(' ', start);
+			if (stop == std::string_view::npos)
+				stop = type.size();
+			std::string name(type.substr(start, stop - start));
+			for (auto &c : name)
+				c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+			if (name == iana)
+				return std::string(other);
+			start = stop + 1;
+		}
+	}
+	return {};
+}
+
+static int ca_mapped_member(const archive &arc, std::string_view xml,
+    const char *iana, const char *windows, const char *member)
+{
+	auto mapped = ca_windows_name(xml, iana);
+	if (mapped != windows) {
+		printf("%s maps to %s, expected %s\n", iana,
+		       mapped.empty() ? "(missing)" : mapped.c_str(), windows);
+		return EXIT_FAILURE;
+	}
+	if (arc.find(member) == nullptr) {
+		printf("timezone.pak missing %s\n", member);
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
+/*
+ * Alberta, British Columbia and Manitoba already ship as .tzd files. This
+ * checks that timezone.pak contains them, that Edmonton, Vancouver and
+ * Winnipeg resolve to those definitions, and that unrelated mappings stay put.
+ * America/Inuvik remains on Mountain Standard Time.
+ * Offsets are minutes west of UTC. The March 02:00 transition second is omitted.
+ */
+static int t_ca_provincial_tz()
+{
+	archive arc;
+	auto err = arc.open("data/timezone.pak");
+	if (err != 0) {
+		printf("timezone.pak: %s\n", strerror(err));
+		return EXIT_FAILURE;
+	}
+	auto xml = arc.find("windowsZones.xml");
+	if (xml == nullptr) {
+		printf("timezone.pak missing windowsZones.xml\n");
+		return EXIT_FAILURE;
+	}
+
+	struct zone {
+		const char *iana, *windows, *member;
+		int32_t winter, daylight;
+	};
+	static constexpr zone zones[] = {
+		{"America/Edmonton", "Alberta Standard Time", "Alberta.tzd", 420, 360},
+		{"America/Vancouver", "British Columbia Standard Time", "British_Columbia.tzd", 480, 420},
+		{"America/Winnipeg", "Manitoba Standard Time", "Manitoba.tzd", 360, 300},
+	};
+	struct when {
+		int year, month, day, hour, minute;
+		bool daylight;
+	};
+	static constexpr when samples[] = {
+		{2025, 1, 15, 12, 0, false},
+		{2025, 7, 15, 12, 0, true},
+		{2026, 1, 1, 0, 0, false},
+		{2026, 3, 8, 3, 30, true},
+		{2026, 11, 15, 12, 0, true},
+		{2027, 1, 1, 0, 0, true},
+		{2027, 7, 15, 12, 0, true},
+	};
+	for (const auto &z : zones) {
+		if (ca_mapped_member(arc, *xml, z.iana, z.windows, z.member) != 0)
+			return EXIT_FAILURE;
+		auto def = EXT_PULL::bin_to_tzdef(*arc.find(z.member));
+		if (!def.has_value() || def->keyname != z.windows) {
+			printf("%s: key %s\n", z.member,
+			       def.has_value() ? def->keyname.c_str() : "(undecodable)");
+			return EXIT_FAILURE;
+		}
+		for (const auto &s : samples) {
+			auto bias = s.daylight ? z.daylight : z.winter;
+			char what[80];
+			snprintf(what, sizeof(what), "%s %04d-%02d-%02d %02d:%02d",
+			         z.iana, s.year, s.month, s.day, s.hour, s.minute);
+			if (ca_expect(what, *def, ca_civil(s.year, s.month, s.day, s.hour, s.minute), bias) != 0)
+				return EXIT_FAILURE;
+		}
+	}
+
+	struct kept {
+		const char *iana, *windows, *member;
+		int year, month, day, hour, minute;
+		int32_t bias;
+	};
+	static constexpr kept unchanged[] = {
+		{"America/Los_Angeles", "Pacific Standard Time", "Pacific.tzd", 2026, 11, 15, 12, 0, 480},
+		{"America/Denver", "Mountain Standard Time", "Mountain.tzd", 2026, 11, 15, 12, 0, 420},
+		{"America/Cambridge_Bay", "Mountain Standard Time", "Mountain.tzd", 2026, 11, 15, 12, 0, 420},
+		{"America/Inuvik", "Mountain Standard Time", "Mountain.tzd", 2026, 11, 15, 12, 0, 420},
+		{"America/Chicago", "Central Standard Time", "Central.tzd", 2026, 11, 15, 12, 0, 360},
+		{"America/Rankin_Inlet", "Central Standard Time", "Central.tzd", 2026, 11, 15, 12, 0, 360},
+		{"America/Resolute", "Central Standard Time", "Central.tzd", 2026, 11, 15, 12, 0, 360},
+		{"America/Creston", "US Mountain Standard Time", "US_Mountain.tzd", 2026, 7, 15, 12, 0, 420},
+		{"America/Regina", "Canada Central Standard Time", "Canada_Central.tzd", 2026, 7, 15, 12, 0, 360},
+		{"America/Whitehorse", "Yukon Standard Time", "Yukon.tzd", 2025, 1, 15, 12, 0, 420},
+	};
+	for (const auto &k : unchanged) {
+		if (ca_mapped_member(arc, *xml, k.iana, k.windows, k.member) != 0)
+			return EXIT_FAILURE;
+		auto def = EXT_PULL::bin_to_tzdef(*arc.find(k.member));
+		if (!def.has_value()) {
+			printf("%s did not decode\n", k.member);
+			return EXIT_FAILURE;
+		}
+		char what[80];
+		snprintf(what, sizeof(what), "%s unchanged", k.iana);
+		if (ca_expect(what, *def, ca_civil(k.year, k.month, k.day, k.hour, k.minute), k.bias) != 0)
+			return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
 static std::vector<time_t> fb_starts(const APPOINTMENT_RECUR_PAT &apr,
     time_t start_whole, time_t start, time_t end)
 {
@@ -1685,7 +1872,7 @@ static int runner()
 		t_id7, t_id8, t_id9, t_seq,
 		t_cmp_binary, t_cmp_guid, t_cmp_svreid, t_cmp_icaltime,
 		t_wildcard, t_utf8_prefix, t_eidcvt, t_cvidx, t_fwd_notif_rcpt, t_bin2cstr, t_log_escape,
-		t_string, t_midstr, t_unfold, t_time, t_tzdef, t_floating_dt, t_essdn, t_fb_recur,
+		t_string, t_midstr, t_unfold, t_time, t_tzdef, t_ca_provincial_tz, t_floating_dt, t_essdn, t_fb_recur,
 		t_fb_merged, t_yearly_period, t_yearly_export,
 		t_utf8_fold, t_res_content_words, t_res_content_unicode,
 		t_res_mvprop, t_srchkey_words, t_array_growth, t_rfc822_years, t_stream_skip,
