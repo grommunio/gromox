@@ -112,7 +112,7 @@ bool ab::run() try
 		return true;
 	global_workqueue.insert_task("clean_expired_ab", m_cache_interval,
 		[](std::any &self1) STATIC_IN_CXX23 {
-			std::any_cast<ab *>(self1)->work();
+			std::any_cast<ab *>(self1)->clean_expired();
 		}, this);
 	return true;
 } catch (...) {
@@ -127,12 +127,7 @@ void ab::stop()
 	global_workqueue.delete_task("clean_expired_ab");
 }
 
-/**
- * @brief      Worker thread
- *
- * Cleans up expired address books
- */
-void ab::work()
+void ab::clean_expired()
 {
 	std::vector<std::shared_ptr<ab_base>> defer_list;
 	std::unique_lock lock_guard(m_lock);

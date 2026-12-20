@@ -324,7 +324,7 @@ class GX_EXPORT ab {
 	std::condition_variable worker_signal; ///< Wake-up signal for the worker thread
 	std::atomic<int> running = 0; ///< Number of plugins that are using the address book
 
-	void work();
+	void clean_expired();
 };
 extern GX_EXPORT class ab AB;
 
