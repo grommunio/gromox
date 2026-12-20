@@ -106,11 +106,6 @@ ab::const_base_ref ab::get(int32_t base_id)
 	return std::const_pointer_cast<const ab_base>(base);
 }
 
-/**
- * @brief      Register address book consumer
- *
- * @return     true if successful, false on error
- */
 bool ab::run() try
 {
 	if (running++)
@@ -125,9 +120,6 @@ bool ab::run() try
 	return false;
 }
 
-/**
- * @brief      Unregister address book consumer
- */
 void ab::stop()
 {
 	if (--running)
