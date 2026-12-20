@@ -4108,6 +4108,7 @@ static ZEND_FUNCTION(kc_session_save)
 		RETVAL_LONG(ecMAPIOOM);
 		return;	
 	}
+	ZVAL_DEREF(pzoutstr);
 	ZVAL_STRINGL(pzoutstr, reinterpret_cast<const char *>(push_ctx.m_vdata), push_ctx.m_offset);
 	RETVAL_LONG(ecSuccess);
 }
@@ -4146,6 +4147,7 @@ static ZEND_FUNCTION(kc_session_restore)
 	presource->type = zs_objtype::session;
 	presource->hobject = 0;
 	presource->hsession = hsession;
+	ZVAL_DEREF(pzres);
 	ZVAL_RES(pzres, zend_register_resource(presource, le_mapi_session));
 	RETVAL_LONG(ecSuccess);
 }
