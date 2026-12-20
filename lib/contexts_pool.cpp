@@ -54,6 +54,13 @@ static void context_free(SCHEDULE_CONTEXT *pcontext)
 	return;
 }
 
+static size_t list_count(sctx_status which)
+{
+	auto i = static_cast<int>(which);
+	std::lock_guard hold(g_context_locks[i]);
+	return double_list_get_nodes_num(&g_context_lists[i]);
+}
+
 int contexts_pool_get_param(int type)
 {
 	switch(type) {
@@ -62,11 +69,11 @@ int contexts_pool_get_param(int type)
 	case CONTEXTS_PER_THR:
 		return g_contexts_per_thr;
 	case CUR_VALID_CONTEXTS:
-		return g_context_num - double_list_get_nodes_num(&g_context_lists[static_cast<int>(sctx_status::free)]);
+		return g_context_num - list_count(sctx_status::free);
 	case CUR_SLEEPING_CONTEXTS:
-		return double_list_get_nodes_num(&g_context_lists[static_cast<int>(sctx_status::sleeping)]);
+		return list_count(sctx_status::sleeping);
 	case CUR_SCHEDULING_CONTEXTS:
-		return double_list_get_nodes_num(&g_context_lists[static_cast<int>(sctx_status::turning)]);
+		return list_count(sctx_status::turning);
 	default:
 		return -1;
 	}
@@ -289,7 +296,7 @@ void contexts_pool_insert(schedule_context *pcontext, sctx_status tpraw)
 	
 	/* append the context at the tail of the corresponding list */
 	std::lock_guard xhold(g_context_locks[type]);
-	auto original_type = pcontext->type;
+	auto original_type = pcontext->type.load();
 	pcontext->type = tpraw;
 	if (tpraw == sctx_status::polling) {
 		int fd = contexts_pool_get_context_socket(pcontext);

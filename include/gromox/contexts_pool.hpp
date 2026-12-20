@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <gromox/clock.hpp>
 #include <gromox/common_types.hpp>
 #include <gromox/double_list.hpp>
@@ -32,7 +33,7 @@ enum class sctx_status {
 
 struct GX_EXPORT schedule_context {
 	DOUBLE_LIST_NODE node{};
-	sctx_status type = sctx_status::free;
+	std::atomic<sctx_status> type{sctx_status::free};
 	BOOL b_waiting = false; /* is still in epoll queue */
 	int polling_mask = 0;
 	unsigned int context_id = 0;
