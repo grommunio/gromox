@@ -243,11 +243,14 @@ bool sqlconn::query(std::string_view qv)
 			static_cast<int>(qv.size()), qv.data(), ers);
 		return false;
 	}
-	m_conn = le_mysql_plugin->sql_make_conn();
-	if (m_conn == nullptr) {
-		mlog(LV_ERR, "mysql_adaptor: %s, and immediate reconnect unsuccessful: %s", ers, mysql_error(m_conn));
+	auto fresh = le_mysql_plugin->sql_make_conn();
+	if (fresh == nullptr)
+		mlog(LV_ERR, "mysql_adaptor: %s, and immediate reconnect unsuccessful", ers);
+	/* ers was part of the old handle */
+	mysql_close(m_conn);
+	m_conn = fresh;
+	if (m_conn == nullptr)
 		return false;
-	}
 	ret = mysql_real_query(m_conn, qv.data(), qv.size());
 	if (ret == 0)
 		return true;
