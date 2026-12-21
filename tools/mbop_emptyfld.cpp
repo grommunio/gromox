@@ -180,7 +180,7 @@ int main(int argc, char **argv)
 			mbop_fprintf(stderr, "Not recognized/found: \"%s\"\n", result.uarg[uidx]);
 			return EXIT_FAILURE;
 		}
-		if (g_cutoff_time != 0 || g_recurse) {
+		if (g_time_str != nullptr || g_recurse) {
 			/* Deletion via client */
 			auto err = do_hierarchy(eid, 0);
 			if (err != ecSuccess)
