@@ -145,6 +145,16 @@ static GX_WUR ec_error_t omv_export_address(const message_content &mct,
 	 */
 	auto type = mct.proplist.get<const char>(tags.pr_addrtype);
 	auto emaddr = mct.proplist.get<const char>(tags.pr_emaddr);
+	/*
+	 * Imported Exchange messages may contain a legacy Exchange DN
+	 * with an empty or missing address type. Recover the EX type
+	 * so that the existing IMCEA fallback can handle the address.
+	 */
+	if (err == ecUnknownUser && (type == nullptr || *type == '\0') &&
+	    emaddr != nullptr && strncasecmp(emaddr, "/O=", 3) == 0 &&
+	    strcasestr(emaddr, "/OU=") != nullptr &&
+	    strcasestr(emaddr, "/CN=RECIPIENTS/CN=") != nullptr)
+		type = "EX";
 	if (err == ecUnknownUser && type != nullptr && *type != '\0' &&
 	    emaddr != nullptr && *emaddr != '\0') {
 		mb.setEmail(imcea_encode(type, emaddr, imcea));
