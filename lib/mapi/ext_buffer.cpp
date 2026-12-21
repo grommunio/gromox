@@ -1929,6 +1929,16 @@ pack_result EXT_PULL::g_apptrecpat(APPOINTMENT_RECUR_PAT *r) try
 	CLAMP16(count);
 	r->pexceptioninfo.resize(count);
 	r->pextendedexception.resize(count);
+
+	/* Accept legacy 0x3007 recurrence data with no exceptions
+	 * and omitted reserved block lengths. */
+	if (r->readerversion2 == 0x3006 &&
+	    r->writerversion2 == 0x3007 &&
+	    count == 0 &&
+	    r->recur_pat.pmodifiedinstancedates.empty() &&
+	    m_offset == m_data_size)
+		return pack_result::ok;
+
 	for (size_t i = 0; i < count; ++i)
 		TRY(ext_buffer_pull_exceptioninfo(this, &r->pexceptioninfo[i]));
 	uint32_t dummy = 0;

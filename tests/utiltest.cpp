@@ -1855,6 +1855,68 @@ static int t_rfc822_years()
 	return EXIT_SUCCESS;
 }
 
+
+static int t_legacy_recur_3007()
+{
+    /* Historical recurrence pattern, without reserved block lengths. */
+    uint8_t data[80] = {
+        0x04, 0x30, 0x04, 0x30, 0x0b, 0x20, 0x01, 0x00,
+        0x00, 0x00, 0x80, 0x70, 0x00, 0x00, 0x03, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00,
+        0x00, 0x00, 0x23, 0x20, 0x00, 0x00, 0x0a, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x90,
+        0x9d, 0x0c, 0xdf, 0x80, 0xe9, 0x5a, 0x06, 0x30,
+        0x00, 0x00, 0x07, 0x30, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0xa0, 0x05, 0x00, 0x00, 0x00, 0x00,
+    };
+
+    auto parse = [&](uint32_t len, bool expected) {
+        APPOINTMENT_RECUR_PAT apr{};
+        EXT_PULL ep;
+        ep.init(data, len, t_alloc, EXT_FLAG_UTF16);
+        bool ok = ep.g_apptrecpat(&apr) == pack_result::ok;
+
+        if (ok != expected) {
+            fprintf(stderr,
+                "legacy recur: unexpected result at length %u\n",
+                len);
+            return false;
+        }
+
+        if (ok && (apr.recur_pat.period != 3 ||
+                   apr.starttimeoffset != 0 ||
+                   apr.endtimeoffset != 1440 ||
+                   !apr.pexceptioninfo.empty())) {
+            fprintf(stderr, "legacy recur: incorrect decoded data\n");
+            return false;
+        }
+
+        return true;
+    };
+
+    /* Legacy format: accept only the narrow compatibility case. */
+    if (!parse(72, true) || !parse(71, false) ||
+        !parse(76, false) || !parse(80, true))
+        return EXIT_FAILURE;
+
+    /* Modern formats still require the reserved lengths. */
+    for (uint8_t version : {0x08, 0x09}) {
+        data[58] = version;
+        if (!parse(72, false) || !parse(80, true))
+            return EXIT_FAILURE;
+    }
+
+    /* A legacy pattern with missing exception data must fail. */
+    data[58] = 0x07;
+    data[70] = 0x01;
+
+    if (!parse(72, false))
+        return EXIT_FAILURE;
+
+    return EXIT_SUCCESS;
+}
+
 static int runner()
 {
 	if (t_cookie_jar() != 0)
@@ -1874,6 +1936,7 @@ static int runner()
 		t_wildcard, t_utf8_prefix, t_eidcvt, t_cvidx, t_fwd_notif_rcpt, t_bin2cstr, t_log_escape,
 		t_string, t_midstr, t_unfold, t_time, t_tzdef, t_ca_provincial_tz, t_floating_dt, t_essdn, t_fb_recur,
 		t_fb_merged, t_yearly_period, t_yearly_export,
+		t_legacy_recur_3007,
 		t_utf8_fold, t_res_content_words, t_res_content_unicode,
 		t_res_mvprop, t_srchkey_words, t_array_growth, t_rfc822_years, t_stream_skip,
 	};
