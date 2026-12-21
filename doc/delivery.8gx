@@ -92,8 +92,8 @@ Default: \fIgromox\fP
 .TP
 \fBwork_threads_max\fP
 The number of threads that gromox\-delivery may spawn to process incoming
-messages. This number must be less-or-equal to the exmdb_local(4)
-exmdb_connection_num directive to avoid rejection of messages in a message
+messages. This number should be less-or-equal to the exmdb_local(4)
+exmdb_connection_num directive, so that connections are re-used in a message
 storm.
 .br
 Default: \fI5\fP

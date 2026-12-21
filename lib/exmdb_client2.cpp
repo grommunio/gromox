@@ -179,7 +179,7 @@ namespace exmdb_client_impl {
  * @nts_lock:     protects name_to_srv
  * @maker_lock:   exclusion to wanting to increase m_active
  * @m_active:     current global connections
- * @m_maxconn:    maximum global connections
+ * @m_maxconn:    global connections up to which idle ones are kept
  */
 class locator {
 	public:
@@ -189,11 +189,12 @@ class locator {
 	void stop_async_listeners();
 	size_t bump_active_count() { return ++m_active; }
 	size_t drop_active_count();
+	bool over_limit() const { return m_active > m_maxconn; }
 
 	private:
 	srv_ident try_emplace_dir(const char *, bool sharable = false);
 	std::shared_ptr<srv_entry> try_emplace_server(const srv_ident &);
-	bool clean_some_connection(const srv_ident &dontclean);
+	void clean_some_connection(const srv_ident &dontclean);
 	void cleanup_dts();
 	void cleanup_nts();
 
@@ -560,7 +561,7 @@ void srv_conn_ref::putback()
 		return;
 	}
 	auto srv = m_pool.lock();
-	if (srv == nullptr) {
+	if (srv == nullptr || conn.m_locator->over_limit()) {
 		m_hold.clear();
 		return;
 	}
@@ -777,18 +778,17 @@ size_t locator::drop_active_count()
  * @dk:	the srv_entry for which we want to make a connection (dontkill)
  *
  * Evaluate whether the connection limits have been reached, and if so,
- * remove one connection (ideally the oldest one, but that is not guaranteed).
+ * remove one idle connection (ideally the oldest one, but that is not
+ * guaranteed). There may be none, if all of them are in use.
  *
  * The caller should have taken maker_lock before calling this function, to
  * guarantee that no other thread snatches a connection while this thread tries
  * to make room.
- *
- * Returns true if there is room / room has been made for a new connection.
  */
-bool locator::clean_some_connection(const srv_ident &dk)
+void locator::clean_some_connection(const srv_ident &dk)
 {
 	if (m_active < m_maxconn)
-		return true;
+		return;
 
 	std::lock_guard hold(nts_lock);
 	for (auto iter = name_to_srv.begin(); iter != name_to_srv.end(); ) {
@@ -807,7 +807,7 @@ bool locator::clean_some_connection(const srv_ident &dk)
 		if (dropped) {
 			if (purgable)
 				name_to_srv.erase(iter);
-			return true;
+			return;
 		}
 		/*
 		 * Keep on clearing name_to_srv entries (only) for as long as
@@ -818,7 +818,6 @@ bool locator::clean_some_connection(const srv_ident &dk)
 		else
 			++iter;
 	}
-	return false; /* found no connection for teardown */
 }
 
 /**
@@ -848,10 +847,8 @@ srv_conn_ref locator::get_connection(const char *dir) try
 		 * handshake I/O outside of it.
 		 */
 		std::lock_guard maker_hold(maker_lock);
-		if (!clean_some_connection(ident)) {
-			mlog(LV_ERR, "exmdb_client: reached global maximum connections (max:%zu)", m_maxconn);
-			return {};
-		}
+		clean_some_connection(ident);
+		/* May go past the limit, putback() then closes the surplus */
 		bump_active_count();
 	}
 	auto cl_slot = HX::make_scope_exit([this]() { drop_active_count(); });

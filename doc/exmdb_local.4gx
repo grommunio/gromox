@@ -22,6 +22,10 @@ Interval in which to scan /var/lib/gromox/queue/cache.
 Default: 3min
 .TP
 \fBexmdb_connection_num\fP
+The number of connections to Information Store processes up to which idle ones
+are kept for re-use. Connections in use count, too. Values below 2 or above 100
+are replaced by 5.
+.br
 Default: \fI5\fP
 .TP
 \fBlda_mrautoproc\fP

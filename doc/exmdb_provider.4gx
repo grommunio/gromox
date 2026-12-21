@@ -282,7 +282,8 @@ Default: \fI4\fP
 .TP
 \fBrpc_proxy_connection_num\fP
 The maximum number of (idle) connections towards (other) Information Store
-homeservers that are kept alive for re-use.
+homeservers that are kept alive for re-use. When more requests run at the
+same time, more connections are made and closed again afterwards.
 .br
 Default: \fI10\fP
 .TP
