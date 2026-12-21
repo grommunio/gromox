@@ -782,16 +782,33 @@ std::optional<fts_candidates> fts_narrow(const db_conn &db, const char *dir,
 		return failed(ret);
 	stm.finalize();
 
-	/* Messages that are not indexed yet or have changed since */
-	stm = db.prep("SELECT message_id FROM messages WHERE change_number>?");
+	/*
+	 * Messages that are not indexed yet or have changed since. Change
+	 * numbers need not be of one range, so one above the watermark may
+	 * well be indexed.
+	 */
+	auto known = gx_sql_prep(idx.get(), "SELECT 1 FROM docs WHERE mid=? AND cn=?");
+	if (known == nullptr)
+		return failed(sqlite3_errcode(idx.get()));
+	stm = db.prep("SELECT message_id, change_number FROM messages WHERE change_number>?");
 	if (stm == nullptr)
 		return std::nullopt;
 	stm.bind_int64(1, watermark);
 	size_t n_delta = 0;
 	while ((ret = stm.step()) == SQLITE_ROW) {
-		cand.mids.insert(stm.col_uint64(0));
+		auto mid = stm.col_uint64(0);
+		known.reset();
+		known.bind_int64(1, mid);
+		known.bind_int64(2, stm.col_uint64(1));
+		auto kret = known.step();
+		if (kret == SQLITE_ROW)
+			continue;
+		if (kret != SQLITE_DONE)
+			return failed(kret);
+		cand.mids.insert(mid);
 		++n_delta;
 	}
+	known.finalize();
 	if (ret != SQLITE_DONE)
 		return std::nullopt;
 	if (!fts_store_guid(db, guid, last_cn) || last_cn < cn_before)
