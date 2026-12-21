@@ -682,7 +682,8 @@ void locator::cleanup_nts()
 	m_last_nts_purge = now;
 	std::erase_if(name_to_srv, [](const decltype(name_to_srv)::value_type &entry) STATIC_IN_CXX23 {
 		std::lock_guard hold2(entry.second->conn_lock);
-		return entry.second->purgable();
+		/* get_connection may be connecting for it right now */
+		return entry.second.use_count() == 1 && entry.second->purgable();
 	});
 }
 
@@ -791,32 +792,12 @@ void locator::clean_some_connection(const srv_ident &dk)
 		return;
 
 	std::lock_guard hold(nts_lock);
-	for (auto iter = name_to_srv.begin(); iter != name_to_srv.end(); ) {
-		if (iter->first == dk) {
-			++iter;
+	for (auto &[ident, srv] : name_to_srv) {
+		if (ident == dk)
 			continue;
-		}
-		auto &srv = *iter->second;
-		bool dropped, purgable;
-		{
-			std::lock_guard hold2(srv.conn_lock);
-			dropped  = srv.drop_one_connection();
-			purgable = srv.purgable();
-			// (obviously need to release conn_lock before killing off srv)
-		}
-		if (dropped) {
-			if (purgable)
-				name_to_srv.erase(iter);
+		std::lock_guard hold2(srv->conn_lock);
+		if (srv->drop_one_connection())
 			return;
-		}
-		/*
-		 * Keep on clearing name_to_srv entries (only) for as long as
-		 * no reusable fd was found.
-		 */
-		if (purgable)
-			iter = name_to_srv.erase(iter);
-		else
-			++iter;
 	}
 }
 
