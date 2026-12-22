@@ -173,6 +173,10 @@ static hook_result xa_alias_subst(MESSAGE_CONTEXT *ctx) try
 			auto tpl = gmm_result == ML_XDOMAIN ? "mlist_domain" :
 			           gmm_result == ML_XINTERNAL ? "mlist_internal" :
 			           "mlist_specified";
+			mlog(LV_DEBUG, "mlist_expand: from=<%s> has no privilege to expand mlist <%s> (%s)",
+				ctx->ctrl.from, todo[i].c_str(), tpl);
+			if (!ctx->ctrl.need_bounce)
+				break;
 			auto bnctx = get_context();
 			if (bnctx == nullptr || !mlex_bouncer_make(ctx->ctrl.from,
 			    todo[i].c_str(), *ctx->vmail, tpl, &bnctx->mail)) {
@@ -184,8 +188,6 @@ static hook_result xa_alias_subst(MESSAGE_CONTEXT *ctx) try
 				std::size(bnctx->ctrl.from));
 			bnctx->ctrl.rcpt.emplace_back(ctx->ctrl.from);
 			throw_context(bnctx);
-			mlog(LV_DEBUG, "mlist_expand: from=<%s> has no privilege to expand mlist <%s> (%s)",
-				ctx->ctrl.from, todo[i].c_str(), tpl);
 			break;
 		}
 		}
