@@ -281,11 +281,14 @@ population.
 Default: \fI4\fP
 .TP
 \fBrpc_proxy_connection_num\fP
-The maximum number of (idle) connections towards (other) Information Store
-homeservers that are kept alive for re-use. When more requests run at the
-same time, more connections are made and closed again afterwards.
+The number of connections to Information Store processes, on this and on other
+homeservers, up to which idle ones are kept for re-use. Each mailbox in use
+needs at least one of its own. Connections in use count, too, so the value
+should be higher than the number of requests that run at the same time. More
+connections are made if necessary, and closed again after use. A connection
+that was idle for a minute is closed in any case.
 .br
-Default: \fI10\fP
+Default: \fI100\fP
 .TP
 \fBsqlite_busy_timeout\fP
 This sets the maximum time that exmdb_provider/libsqlite will wait in an

@@ -136,11 +136,14 @@ towards midb.
 Default: \fI100\fP
 .TP
 \fBrpc_proxy_connection_num\fP
-The maximum number of (idle) connections towards Information Store homeservers
-that are kept alive for rapid re-use. When more requests run at the
-same time, more connections are made and closed again afterwards.
+The number of connections to Information Store processes, on this and on other
+homeservers, up to which idle ones are kept for re-use. Each mailbox in use
+needs at least one of its own. Connections in use count, too, so the value
+should be higher than the number of requests that run at the same time. More
+connections are made if necessary, and closed again after use. A connection
+that was idle for a minute is closed in any case.
 .br
-Default: \fI10\fP
+Default: \fI100\fP
 .TP
 \fBsqlite_debug\fP
 If set to 1, every query given to SQLite prepare/execute is logged.

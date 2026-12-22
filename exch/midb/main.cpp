@@ -87,7 +87,7 @@ static constexpr cfg_directive midb_cfg_defaults[] = {
 	{"midb_schema_upgrades", "auto"},
 	{"midb_table_size", "5000", CFG_SIZE},
 	{"midb_threads_num", "100", CFG_SIZE},
-	{"rpc_proxy_connection_num", "10", CFG_SIZE},
+	{"rpc_proxy_connection_num", "100", CFG_SIZE},
 	{"sqlite_debug", "0"},
 	{"x500_org_name", "Gromox default"},
 	CFG_TABLE_END,

@@ -99,7 +99,7 @@ static constexpr cfg_directive zcore_cfg_defaults[] = {
 	{"mailbox_ping_interval", "5min", CFG_TIME, "1min", "1h"},
 	{"max_ext_rule_length", "510K", CFG_SIZE, "1"},
 	{"max_rcpt_num", "256", CFG_SIZE, "1"},
-	{"rpc_proxy_connection_num", "10", CFG_SIZE, "1", "100"},
+	{"rpc_proxy_connection_num", "100", CFG_SIZE, "1"},
 	{"user_cache_interval", "1h", CFG_TIME, "1min", "1day"},
 	{"user_table_size", "5000", CFG_SIZE, "100", "50000"},
 	{"x500_org_name", "Gromox default"},

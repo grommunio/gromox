@@ -91,7 +91,7 @@ static constexpr cfg_directive exmdb_cfg_defaults[] = {
 	{"max_rule_number", "1000", CFG_SIZE},
 	{"max_store_message_count", "0", CFG_SIZE},
 	{"populating_threads_num", "4", CFG_SIZE},
-	{"rpc_proxy_connection_num", "10", CFG_SIZE},
+	{"rpc_proxy_connection_num", "100", CFG_SIZE},
 	{"sqlite_busy_timeout", "60s", CFG_TIME_NS, "0s", "1h"},
 	{"sqlite_debug", "0"},
 	{"table_size", "5000", CFG_SIZE},
