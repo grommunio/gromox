@@ -67,6 +67,7 @@ class srv_conn {
 	wrapfd m_fd;
 	exmdb_client_impl::locator *m_locator = nullptr;
 	srv_ident m_ident;
+	time_point m_idle_since{};
 };
 
 class srv_entry;
@@ -151,6 +152,7 @@ class srv_entry {
 	public:
 	srv_conn_ref extract_one_connection();
 	bool drop_one_connection();
+	void drop_stale_connections(time_point now);
 	bool purgable() const;
 	void launch_notify_listener(exmdb_client_remote *, const char *dir);
 
@@ -565,6 +567,7 @@ void srv_conn_ref::putback()
 		m_hold.clear();
 		return;
 	}
+	conn.m_idle_since = tp_now();
 	std::lock_guard conn_guard(srv->conn_lock);
 	srv->conn_list.splice(srv->conn_list.end(), m_hold, m_hold.begin());
 }
@@ -603,6 +606,18 @@ bool srv_entry::purgable() const
 	return conn_list.empty() && (m_async == nullptr || m_async->gone());
 }
 
+/**
+ * Drops the connections which the server has closed for being idle, or is just
+ * about to. A request sent at that moment would be lost.
+ * The caller is in charge of acquiring srv_entry.conn_lock.
+ */
+void srv_entry::drop_stale_connections(time_point now)
+{
+	auto limit = now - std::chrono::seconds(SOCKET_TIMEOUT - 1);
+	while (!conn_list.empty() && conn_list.front().m_idle_since <= limit)
+		conn_list.pop_front();
+}
+
 static bool sock_is_idle(int fd)
 {
 	struct pollfd pfd = {fd, POLLIN};
@@ -614,6 +629,7 @@ srv_conn_ref srv_entry::extract_one_connection()
 {
 	srv_conn_ref fc;
 	std::lock_guard hold(conn_lock);
+	drop_stale_connections(tp_now());
 	while (conn_list.size() > 0) {
 		/* Try reusing the most recent one (in the back) */
 		/* Server may have closed the connection due to our idling, though. */
@@ -671,8 +687,9 @@ void locator::cleanup_dts()
 }
 
 /**
- * Erase name_to_srv entries with no pooled connections and no running async
- * listener. The caller must hold nts_lock. Throttled.
+ * Drop stale connections, and erase name_to_srv entries with no pooled
+ * connections and no running async listener. The caller must hold nts_lock.
+ * Throttled.
  */
 void locator::cleanup_nts()
 {
@@ -680,8 +697,9 @@ void locator::cleanup_nts()
 	if (now - m_last_nts_purge < dts_purge_time)
 		return;
 	m_last_nts_purge = now;
-	std::erase_if(name_to_srv, [](const decltype(name_to_srv)::value_type &entry) STATIC_IN_CXX23 {
+	std::erase_if(name_to_srv, [now](const decltype(name_to_srv)::value_type &entry) {
 		std::lock_guard hold2(entry.second->conn_lock);
+		entry.second->drop_stale_connections(now);
 		/* get_connection may be connecting for it right now */
 		return entry.second.use_count() == 1 && entry.second->purgable();
 	});
@@ -755,10 +773,10 @@ void locator::expire_dir(const char *dir, const srv_ident &ident,
 std::shared_ptr<srv_entry> locator::try_emplace_server(const srv_ident &ident)
 {
 	std::lock_guard hold(nts_lock);
+	cleanup_nts();
 	auto it = name_to_srv.find(ident);
 	if (it != name_to_srv.end())
 		return it->second;
-	cleanup_nts();
 	auto [iter, added] = name_to_srv.emplace(ident, std::make_shared<srv_entry>(ident));
 	return iter->second;
 }
@@ -779,8 +797,9 @@ size_t locator::drop_active_count()
  * @dk:	the srv_entry for which we want to make a connection (dontkill)
  *
  * Evaluate whether the connection limits have been reached, and if so,
- * remove one idle connection (ideally the oldest one, but that is not
- * guaranteed). There may be none, if all of them are in use.
+ * remove all stale connections, or else one idle connection (ideally the oldest
+ * one, but that is not guaranteed). There may be none, if all of them are in
+ * use.
  *
  * The caller should have taken maker_lock before calling this function, to
  * guarantee that no other thread snatches a connection while this thread tries
@@ -792,6 +811,13 @@ void locator::clean_some_connection(const srv_ident &dk)
 		return;
 
 	std::lock_guard hold(nts_lock);
+	auto now = tp_now();
+	for (auto &e : name_to_srv) {
+		std::lock_guard hold2(e.second->conn_lock);
+		e.second->drop_stale_connections(now);
+	}
+	if (m_active < m_maxconn)
+		return;
 	for (auto &[ident, srv] : name_to_srv) {
 		if (ident == dk)
 			continue;
