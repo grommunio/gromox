@@ -151,7 +151,7 @@ struct async_listener {
 class srv_entry {
 	public:
 	srv_conn_ref extract_one_connection();
-	bool drop_one_connection();
+	void drop_one_connection();
 	void drop_stale_connections(time_point now);
 	bool purgable() const;
 	void launch_notify_listener(exmdb_client_remote *, const char *dir);
@@ -578,21 +578,17 @@ void srv_conn_ref::splice_one_from_back(std::list<srv_conn> &pool)
 }
 
 /**
- * Drops any one connection (preferably the oldest).
+ * Drops the connection that was idle for the longest time, if there is one.
  * The caller is in charge of acquiring srv_entry.conn_lock
  * (because they generally want to do more operations in a chain).
- *
- * Returns a bool indicating whether some cleanup happened.
  */
-bool srv_entry::drop_one_connection()
+void srv_entry::drop_one_connection()
 {
 	if (conn_list.empty())
-		return false;
-	/* Pick an old one (in the front) */
+		return;
 	mlog(LV_DEBUG, "exmdb_client: reducing keepalives, closing [%s]:%hu (fd %d)",
 		ident.host.c_str(), ident.port, conn_list.front().m_fd.get());
 	conn_list.pop_front();
-	return true;
 }
 
 /**
@@ -797,9 +793,8 @@ size_t locator::drop_active_count()
  * @dk:	the srv_entry for which we want to make a connection (dontkill)
  *
  * Evaluate whether the connection limits have been reached, and if so,
- * remove all stale connections, or else one idle connection (ideally the oldest
- * one, but that is not guaranteed). There may be none, if all of them are in
- * use.
+ * remove all stale connections, or else the one that was idle for the longest
+ * time among all mailboxes. There may be none, if all of them are in use.
  *
  * The caller should have taken maker_lock before calling this function, to
  * guarantee that no other thread snatches a connection while this thread tries
@@ -811,20 +806,21 @@ void locator::clean_some_connection(const srv_ident &dk)
 		return;
 
 	std::lock_guard hold(nts_lock);
-	auto now = tp_now();
-	for (auto &e : name_to_srv) {
-		std::lock_guard hold2(e.second->conn_lock);
-		e.second->drop_stale_connections(now);
-	}
-	if (m_active < m_maxconn)
-		return;
+	auto now = tp_now(), oldest_since = time_point::max();
+	srv_entry *oldest = nullptr;
 	for (auto &[ident, srv] : name_to_srv) {
-		if (ident == dk)
-			continue;
 		std::lock_guard hold2(srv->conn_lock);
-		if (srv->drop_one_connection())
-			return;
+		srv->drop_stale_connections(now);
+		if (srv->conn_list.empty() || ident == dk ||
+		    srv->conn_list.front().m_idle_since >= oldest_since)
+			continue;
+		oldest = srv.get();
+		oldest_since = srv->conn_list.front().m_idle_since;
 	}
+	if (m_active < m_maxconn || oldest == nullptr)
+		return;
+	std::lock_guard hold2(oldest->conn_lock);
+	oldest->drop_one_connection();
 }
 
 /**
