@@ -278,6 +278,7 @@ static MESSAGE *message_dequeue_get_from_free(int message_option, size_t size)
 
 	MESSAGE *pmessage = nullptr;
 	{
+		std::lock_guard fr_hold(g_free_mutex);
 		if (g_free_list.empty()) {
 			mlog(LV_DEBUG, "error in %s", __PRETTY_FUNCTION__);
 			return NULL;
@@ -425,8 +426,11 @@ static void *mdq_thrwork(void *arg)
 			continue;
 		}
 		usleep(SLEEP_INTERVAL);
-		if (g_free_list.size() != g_message_units)
-			continue;
+		{
+			std::lock_guard fr_hold(g_free_mutex);
+			if (g_free_list.size() != g_message_units)
+				continue;
+		}
 		/* clean up mess */
 		seekdir(dirp, 0);
 		while ((direntp = readdir(dirp)) != NULL) {
