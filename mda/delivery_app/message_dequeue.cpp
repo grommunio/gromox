@@ -387,16 +387,16 @@ static void message_dequeue_load_from_mess(int mess) try
 		message_dequeue_put_to_free(pmessage);
 		return;
 	}
+	try {
+		/* must precede message_dequeue_put_to_used */
+		std::lock_guard h(g_hash_mutex);
+		g_mess_hash.emplace(mess, pmessage);
+	} catch (const std::bad_alloc &) {
+		message_dequeue_put_to_free(pmessage);
+		return;
+	}
 	message_dequeue_retrieve_to_message(pmessage, std::move(ptr));
 	message_dequeue_put_to_used(pmessage);
-
-	std::unique_lock h(g_hash_mutex);
-	if (g_mess_hash.size() >= 2 * g_message_units + 1)
-		mlog(LV_ERR, "E-2043: Too many messages loaded (%zu;"
-		        " derived from delivery.cfg:dequeue_maximum_mem)\n",
-		        2 * g_message_units);
-	else
-		g_mess_hash.emplace(mess, pmessage);
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "E-1940: ENOMEM");
 	return;
