@@ -302,6 +302,64 @@ static int raw_8bit_filename()
 	return EXIT_SUCCESS;
 }
 
+/* lda_ical_subject: SUMMARY names requests and cancellations */
+static int ical_subject()
+{
+	static constexpr struct {
+		const char *method, *summary, *lang;
+		bool enable;
+		const char *want_pfx, *want_subj;
+	} cases[] = {
+		{"REQUEST", "SUMMARY:Lunch\r\n", "de_DE", false, "", "Invitation: Lunch @ Thu"},
+		{"REQUEST", "SUMMARY:Lunch\r\n", "de_DE", true, nullptr, "Lunch"},
+		{"REQUEST", "", "de_DE", true, "", "Invitation: Lunch @ Thu"},
+		{"CANCEL", "SUMMARY:Lunch\r\n", "de_DE", false, "", "Invitation: Lunch @ Thu"},
+		{"CANCEL", "SUMMARY:Lunch\r\n", "de_DE", true, "Abgesagt: ", "Lunch"},
+		{"CANCEL", "SUMMARY:Lunch\r\n", "", true, "Canceled: ", "Lunch"},
+		{"CANCEL", "SUMMARY:Abgesagt: Lunch\r\n", "de_DE", true, "Abgesagt: ", "Lunch"},
+		{"CANCEL", "SUMMARY:Canceled: Lunch\r\n", "de_DE", true, "Abgesagt: ", "Lunch"},
+		{"REPLY", "SUMMARY:Lunch\r\n", "de_DE", true, "", "Invitation: Lunch @ Thu"},
+	};
+	fprintf(stderr, "=== ical_subject\n");
+	for (const auto &c : cases) {
+		auto data = std::string("From: org@example.org\r\nTo: two@example.org\r\n"
+			"Subject: Invitation: Lunch @ Thu\r\nMIME-Version: 1.0\r\n"
+			"Content-Type: text/calendar; charset=utf-8; method=") + c.method + "\r\n\r\n"
+			"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nMETHOD:" + c.method + "\r\n"
+			"BEGIN:VEVENT\r\nUID:mtg\r\nDTSTAMP:20261005T100000Z\r\n" + c.summary +
+			"ORGANIZER:mailto:org@example.org\r\n"
+			"ATTENDEE;PARTSTAT=ACCEPTED:mailto:two@example.org\r\n"
+			"DTSTART:20261030T090000Z\r\nDTEND:20261030T100000Z\r\n"
+			"END:VEVENT\r\nEND:VCALENDAR\r\n";
+		MAIL m;
+		assert(m.refonly_parse(data.data(), data.size()));
+		oxcmail_converter cvt;
+		cvt.alloc = g_alloc;
+		cvt.get_propids = ee_get_propids;
+		cvt.ical_subject = c.enable;
+		cvt.lang = c.lang;
+		auto mc = cvt.inet_to_mapi(m);
+		assert(mc != nullptr);
+		/* The store prefers the subject parts over PR_SUBJECT */
+		auto pfx  = mc->proplist.get<const char>(PR_SUBJECT_PREFIX);
+		auto norm = mc->proplist.get<const char>(PR_NORMALIZED_SUBJECT);
+		auto subj = mc->proplist.get<const char>(PR_SUBJECT);
+		auto full = std::string(znul(c.want_pfx)) + c.want_subj;
+		bool ok = c.want_pfx == nullptr ?
+		          pfx == nullptr && norm == nullptr :
+		          pfx != nullptr && strcmp(pfx, c.want_pfx) == 0 &&
+		          norm != nullptr && strcmp(norm, c.want_subj) == 0;
+		if (c.enable && *c.summary != '\0' && strcmp(c.method, "REPLY") != 0)
+			ok = ok && subj != nullptr && full == subj;
+		if (!ok) {
+			fprintf(stderr, "%s/%s/%s/%u: \"%s\" \"%s\" \"%s\"\n", c.method,
+				c.summary, c.lang, c.enable, znul(pfx), znul(norm), znul(subj));
+			return EXIT_FAILURE;
+		}
+	}
+	return EXIT_SUCCESS;
+}
+
 static int select_parts_1a()
 {
 	fprintf(stderr, "== T1a\n");
@@ -3779,7 +3837,7 @@ int main()
 		E(excess_attachment), E(nested_boundary_prefix),
 		E(raw_8bit_filename),
 		E(select_parts_1), E(select_parts_1a),
-		E(ical_meeting_attendees),
+		E(ical_meeting_attendees), E(ical_subject),
 		E(select_parts_2), E(select_parts_3), E(select_parts_4),
 		E(select_parts_5), E(select_parts_6), E(select_parts_7),
 		E(ical_export_1), E(ical_export_2), E(ical_reply_identity),

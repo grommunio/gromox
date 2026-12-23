@@ -41,7 +41,7 @@ using namespace gromox;
 DECLARE_HOOK_API(exmdb_local, );
 using namespace exmdb_local;
 
-static bool g_lda_mrautoproc, g_lda_relay_unknown;
+static bool g_lda_mrautoproc, g_lda_relay_unknown, g_lda_ical_subject;
 static char g_org_name[256];
 static thread_local alloc_context g_alloc_ctx;
 static thread_local const char *g_storedir;
@@ -378,6 +378,8 @@ delivery_status exmdb_local_deliverquota(MESSAGE_CONTEXT *pcontext,
 	cvt.get_propids = exmdb_local_get_propids;
 	if (strcasecmp(pcontext->ctrl.from, ENVELOPE_FROM_NULL) != 0)
 		cvt.envelope_from = pcontext->ctrl.from;
+	cvt.ical_subject = g_lda_ical_subject;
+	cvt.lang = mres.lang.c_str();
 	auto pmsg = cvt.inet_to_mapi(*pmail);
 	g_storedir = nullptr;
 	if (NULL == pmsg) {
@@ -531,6 +533,7 @@ static constexpr cfg_directive exmdb_local_cfg_defaults[] = {
 
 static constexpr cfg_directive mdlgx_cfg_defaults[] = {
 	{"autoreply_silence_window", "1day", CFG_TIME, "0"},
+	{"lda_ical_subject", "0", CFG_BOOL},
 	{"lda_relay_unknown_recipients", "0", CFG_BOOL},
 	CFG_TABLE_END,
 };
@@ -559,6 +562,7 @@ bool HOOK_exmdb_local(enum plugin_op reason, const struct dlfuncs &ppdata)
 			    !HX_isspace(autoreply_subject_prefix.back()))
 				autoreply_subject_prefix += ' ';
 			g_junk_rules = parse_junk_rules(cfg->get_value("lda_junk_rules"));
+			g_lda_ical_subject = cfg->get_ll("lda_ical_subject");
 			g_lda_relay_unknown = cfg->get_ll("lda_relay_unknown_recipients");
 		}
 

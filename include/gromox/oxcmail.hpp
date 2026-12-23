@@ -81,6 +81,10 @@ class GX_EXPORT oxcmail_converter {
 	const char *imcea_domain = nullptr;
 	/* SMTP envelope sender, stands in for missing From and Sender */
 	const char *envelope_from = nullptr;
+	/* Name meeting requests/cancellations after SUMMARY, not Subject: */
+	bool ical_subject = false;
+	/* Mailbox language, picks the cancellation prefix for ical_subject */
+	const char *lang = nullptr;
 };
 
 struct GX_EXPORT oxcical_converter {
