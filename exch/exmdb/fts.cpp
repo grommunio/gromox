@@ -423,29 +423,6 @@ static bool fts_contradiction(const SRestriction &res)
 	return false;
 }
 
-/**
- * Returns whether @res has a RES_COUNT for messages. Such a term counts the
- * messages that the matcher is asked for, and no message may be left out.
- */
-static bool fts_has_count(const SRestriction &res)
-{
-	switch (res.rt) {
-	case RES_AND:
-	case RES_OR:
-		return std::any_of(res.andor->begin(), res.andor->end(), fts_has_count);
-	case RES_NOT:
-		return fts_has_count(res.xnot->res);
-	case RES_COMMENT:
-	case RES_ANNOTATION:
-		return res.comment->pres != nullptr &&
-		       fts_has_count(*res.comment->pres);
-	case RES_COUNT:
-		return true;
-	default:
-		return false;
-	}
-}
-
 /* Returns whether @res looks at nothing but the message class */
 static bool fts_class_only(const SRestriction &res, ctx_type ctx)
 {
@@ -714,7 +691,12 @@ std::optional<fts_candidates> fts_narrow(const db_conn &db, const char *dir,
 {
 	if (!g_fts_running || res == nullptr || dir == nullptr)
 		return std::nullopt;
-	if (!fts_narrowable(*res, cpid, ctx_type::message) || fts_has_count(*res))
+	if (cu_has_inner_count(*res))
+		return std::nullopt;
+	/* Outlook wraps its searches in a RES_COUNT. */
+	while (res->rt == RES_COUNT)
+		res = &res->count->sub_res;
+	if (!fts_narrowable(*res, cpid, ctx_type::message))
 		return std::nullopt;
 	auto path = fts_path(dir);
 	sqlite_ptr idx;

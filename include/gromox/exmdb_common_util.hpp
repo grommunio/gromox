@@ -128,6 +128,7 @@ BOOL common_util_get_message_parent_folder(sqlite3 *psqlite,
 	uint64_t message_id, uint64_t *pfolder_id);
 extern bool cu_load_search_scopes(sqlite3 *, uint64_t folder_id, std::vector<uint64_t> &src_fo);
 extern bool cu_eval_folder_restriction(const db_conn &, uint64_t folder_id, const RESTRICTION *);
+extern bool cu_has_inner_count(const RESTRICTION &);
 extern bool cu_eval_msg_restriction(const db_conn &, cpid_t, uint64_t msgid, const RESTRICTION *);
 extern bool cu_srchfld_has_msgresult(sqlite3 *, uint64_t folder_id, uint64_t message_id, bool *exist);
 extern BOOL common_util_get_mid_string(const db_conn &, uint64_t message_id, char **ppmid_string);

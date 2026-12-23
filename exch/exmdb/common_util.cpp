@@ -4496,6 +4496,38 @@ bool cu_eval_folder_restriction(const db_conn &psqlite,
 	return FALSE;
 }
 
+static bool cu_has_count(const SRestriction &res)
+{
+	switch (res.rt) {
+	case RES_AND:
+	case RES_OR:
+		return std::any_of(res.andor->begin(), res.andor->end(), cu_has_count);
+	case RES_NOT:
+		return cu_has_count(res.xnot->res);
+	case RES_COMMENT:
+	case RES_ANNOTATION:
+		return res.comment->pres != nullptr &&
+		       cu_has_count(*res.comment->pres);
+	case RES_COUNT:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/**
+ * Returns whether @res has a RES_COUNT for messages below another term. It
+ * also counts messages that do not match @res as a whole, so every message has
+ * to be evaluated exactly once. A RES_COUNT at the top only counts matches.
+ */
+bool cu_has_inner_count(const SRestriction &res)
+{
+	auto r = &res;
+	while (r->rt == RES_COUNT)
+		r = &r->count->sub_res;
+	return cu_has_count(*r);
+}
+
 bool cu_eval_msg_restriction(const db_conn &psqlite,
     cpid_t cpid, uint64_t message_id, const RESTRICTION *pres)
 {
