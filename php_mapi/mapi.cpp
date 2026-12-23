@@ -3007,6 +3007,42 @@ static ZEND_FUNCTION(mapi_folder_modifyrules)
 	MAPI_G(hr) = ecSuccess;
 }
 
+/**
+ * Run the folder's rules over messages already in it. @flags takes
+ * RULESEXEC_SEND (0x1) to let the rules reply, forward, bounce and delegate.
+ * Returns ["processed" => int, "failed" => int].
+ */
+static ZEND_FUNCTION(mapi_folder_rulesexecute)
+{
+	ZCL_MEMORY;
+	zend_long flags = 0;
+	zval *pzarray, *pzresource;
+	MAPI_RESOURCE *pfolder;
+	BINARY_ARRAY entryid_array;
+	uint32_t processed = 0, failed = 0;
+
+	if (zend_parse_parameters(ZEND_NUM_ARGS(),
+		"ra|l", &pzresource, &pzarray, &flags) == FAILURE
+		|| NULL == pzresource || NULL == pzarray)
+		pthrow(ecInvalidParam);
+	if (flags < 0 || flags > UINT32_MAX)
+		pthrow(ecInvalidParam);
+	ZEND_FETCH_RESOURCE(pfolder, pzresource, le_mapi_folder);
+	if (pfolder->type != zs_objtype::folder)
+		pthrow(ecInvalidObject);
+	auto err = php_to_binary_array(pzarray, &entryid_array);
+	if (err != ecSuccess)
+		pthrow(err);
+	auto result = zclient_rulesexecute(pfolder->hsession, pfolder->hobject,
+	              &entryid_array, flags, &processed, &failed);
+	if (result != ecSuccess)
+		pthrow(result);
+	array_init(return_value);
+	add_assoc_long(return_value, "processed", processed);
+	add_assoc_long(return_value, "failed", failed);
+	MAPI_G(hr) = ecSuccess;
+}
+
 static ZEND_FUNCTION(mapi_zarafa_getpermissionrules)
 {
 	ZCL_MEMORY;
@@ -4396,6 +4432,7 @@ static zend_function_entry mapi_functions[] = {
 	F(mapi_folder_setsearchcriteria)
 	F(mapi_folder_getsearchcriteria)
 	F(mapi_folder_modifyrules)
+	F(mapi_folder_rulesexecute)
 	F(mapi_message_getattachmenttable)
 	F(mapi_message_getrecipienttable)
 	F(mapi_message_openattach)

@@ -1170,6 +1170,22 @@ static pack_result zrpc_pull(PULL_CTX &x, zcresp_getdelegates &d)
 	return pack_result::ok;
 }
 
+static pack_result zrpc_push(PUSH_CTX &x, const zcreq_rulesexecute::view_t &d)
+{
+	TRY(x.p_guid(d.hsession));
+	TRY(x.p_uint32(d.hfolder));
+	TRY(x.p_bin_a(*d.pentryids));
+	TRY(x.p_uint32(d.flags));
+	return pack_result::ok;
+}
+
+static pack_result zrpc_pull(PULL_CTX &x, zcresp_rulesexecute &d)
+{
+	TRY(x.g_uint32(&d.processed));
+	TRY(x.g_uint32(&d.failed));
+	return pack_result::ok;
+}
+
 pack_result rpc_ext_push_request(const zcreq &req, BINARY *pbin_out)
 {
 	PUSH_CTX push_ctx;

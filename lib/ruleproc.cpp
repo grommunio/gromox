@@ -169,6 +169,7 @@ struct rxparam {
 	unsigned int m_flags = ~0U;
 	uint32_t act_type = 0, act_idx = 0; /* action being run, for DEMs */
 	bool del = false, exit = false, cal_changed = false, moved_out = false;
+	bool send_skipped = false; /* by the rule being run */
 	int64_t oof_hist_window = -1; /* seconds, see rx_oof_hist_window */
 	std::string oof_hist_key; /* of the rule being run */
 };
@@ -1475,10 +1476,12 @@ static ec_error_t rx_fwd_new(rxparam &par,
 		return ecError;
 	}
 	auto &vhead = *vmail->getHeader();
-	for (auto &&entry : orig_head->findAllFields(vmime::fields::DELIVERED_TO))
-		vhead.appendField(std::move(entry));
-	for (auto &&entry : orig_head->findAllFields(rx_loop_hdr))
-		vhead.appendField(std::move(entry));
+	if (orig_head != nullptr) {
+		for (auto &&entry : orig_head->findAllFields(vmime::fields::DELIVERED_TO))
+			vhead.appendField(std::move(entry));
+		for (auto &&entry : orig_head->findAllFields(rx_loop_hdr))
+			vhead.appendField(std::move(entry));
+	}
 	err = cu_send_vmail(std::move(vmail), rp_smtp_url.c_str(), par.ev_to,
 	      rcpt_list);
 	if (err != ecSuccess)
@@ -2140,6 +2143,41 @@ static bool rx_skip_after_delete(const rxparam &par, uint8_t type)
 }
 
 /*
+ * Actions that make the server or a client send mail. DELIVERY_NO_SEND
+ * withholds them for callers that run rules over messages which were
+ * delivered long ago. The OP_DELETE of a rule whose sending was withheld goes
+ * as well, as nobody got the message then. A withheld bounce still ends the
+ * rule processing, but keeps the message.
+ */
+static bool rx_skip_send(rxparam &par, uint8_t type)
+{
+	if (!(par.m_flags & DELIVERY_NO_SEND))
+		return false;
+	switch (type) {
+	case OP_DELETE:
+		if (!par.send_skipped)
+			return false;
+		break;
+	case OP_BOUNCE:
+		par.exit = true;
+		[[fallthrough]];
+	case OP_FORWARD:
+	case OP_REPLY:
+	case OP_OOF_REPLY:
+	case OP_DELEGATE:
+	case OP_DEFER_ACTION:
+		par.send_skipped = true;
+		break;
+	default:
+		return false;
+	}
+	if (g_ruleproc_debug)
+		mlog(LV_DEBUG, "ruleproc: %s: action %u skipped, sending is off",
+			par.orig_dir.c_str(), type);
+	return true;
+}
+
+/*
  * After a rule with ST_EXIT_LEVEL or OP_DELETE, only Out of Office rules are
  * evaluated, MS-OXORULE v23.0 §3.2.5.1 and §3.2.5.1.1.1.
  */
@@ -2224,7 +2262,7 @@ static ec_error_t op_switch(rxparam &par, const rule_node &rule,
 		mlog(LV_DEBUG, "Rule_Action %s", act.repr().c_str());
 	par.act_type = act.type;
 	par.act_idx  = act_idx;
-	if (rx_skip_after_delete(par, act.type))
+	if (rx_skip_after_delete(par, act.type) || rx_skip_send(par, act.type))
 		return ecSuccess;
 	switch (act.type) {
 	case OP_MOVE:
@@ -2377,6 +2415,7 @@ static ec_error_t op_process(rxparam &par, const rule_node &rule)
 		return ecSuccess;
 	if (rule.state & ST_EXIT_LEVEL)
 		par.exit = true;
+	par.send_skipped = false;
 	if (rule.act == nullptr)
 		return ecSuccess;
 	for (size_t i = 0; i < rule.act->count; ++i) {
@@ -2411,7 +2450,7 @@ static ec_error_t opx_switch(rxparam &par, const rule_node &rule,
 {
 	par.act_type = act.type;
 	par.act_idx  = act_idx;
-	if (rx_skip_after_delete(par, act.type))
+	if (rx_skip_after_delete(par, act.type) || rx_skip_send(par, act.type))
 		return ecSuccess;
 	switch (act.type) {
 	case OP_MOVE:
@@ -2450,6 +2489,7 @@ static ec_error_t opx_process(rxparam &par, const rule_node &rule)
 		return ecSuccess;
 	if (rule.state & ST_EXIT_LEVEL)
 		par.exit = true;
+	par.send_skipped = false;
 	for (size_t i = 0; i < rule.xact.count; ++i) {
 		auto ret = opx_switch(par, rule, rule.xact.pblock[i], i);
 		if (ret != ecSuccess)
@@ -4687,7 +4727,9 @@ rxparam::rxparam(message_node &&x) : cur(std::move(x))
 ec_error_t rxparam::run_rules()
 {
 	bool oof = false;
-	auto err = is_oof(&oof);
+	ec_error_t err = ecSuccess;
+	if (!(m_flags & DELIVERY_NO_OOF))
+		err = is_oof(&oof);
 	if (err != ecSuccess)
 		return err;
 	orig_dir = cur.dir; /* remember where the rule table came from */
