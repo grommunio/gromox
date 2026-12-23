@@ -990,11 +990,6 @@ workqueue::~workqueue()
 	if (this == &global_workqueue && !m_tasklist.empty())
 		mlog(LV_WARN, "%s: global_wq ought to be empty at global destruction, but it's not: \"%s\"",
 			__func__, m_tasklist.front().name.c_str());
-	stop();
-}
-
-void workqueue::stop()
-{
 	std::unique_lock lk(m_thrlock);
 	if (pthread_equal(m_thrid, {}))
 		return;

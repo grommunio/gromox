@@ -35,7 +35,6 @@ struct GX_EXPORT workqueue {
 
 	bool task_exists(std::string_view) const;
 	void mainloop();
-	void stop();
 	errno_t launch_ondemand();
 
 	std::vector<wq_task> m_tasklist;
