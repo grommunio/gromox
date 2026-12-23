@@ -365,14 +365,14 @@ http_status EWSPlugin::dispatch(detail::ContextKey ctx_id, HTTP_AUTH_INFO &auth_
 	if (handler == requestMap.end()) {
 		std::string msg = fmt::format("Unknown request '{}'.", request->Name());
 		if (response_logging && enableLog)
-			mlog(LV_WARN, "[ews#%d]%s Done, code 500: unknown request '%s'", ctx_id, timestamp().c_str(), request->Name());
-		return fault(ctx_id, http_status::server_error, SOAP::Envelope::fault("SOAP:Server", msg.c_str()));
+			mlog(LV_WARN, "[ews#%d]%s Done, code 200: unknown request '%s'", ctx_id, timestamp().c_str(), request->Name());
+		return fault(ctx_id, http_status::ok, SOAP::Envelope::fault("SOAP:Client", msg.c_str()));
 	} else try {
 		handler->second(request, responseContainer, context);
 	} catch (const Exceptions::UnknownRequestError &err) {
 		if ((request_logging || response_logging) && enableLog)
 			mlog(LV_WARN, "[ews#%d]%s Error: %s", ctx_id, timestamp().c_str(), err.what());
-		return fault(ctx_id, http_status::server_error, SOAP::Envelope::fault("SOAP:Server", err.what()));
+		return fault(ctx_id, http_status::ok, SOAP::Envelope::fault("SOAP:Client", err.what()));
 	} catch (const Exceptions::InputError &err) {
 		if (response_logging && enableLog)
 			mlog(LV_WARN, "[ews#%d]%s Done, code 200, input error: '%s'", ctx_id, timestamp().c_str(), err.what());
