@@ -52,7 +52,7 @@ static propididmap_t g_thru_name_map;
 static uint8_t g_splice;
 static uint64_t g_anchor_folder; /* GCV */
 static unsigned int g_oexcl = 1, g_repeat_iter = 1;
-static unsigned int g_do_delivery, g_skip_notif, g_skip_rules;
+static unsigned int g_do_delivery, g_skip_notif, g_skip_rules, g_update_goid;
 static unsigned int g_continuous_mode, g_mrautoproc, g_mlog_level = MLOG_DEFAULT_LEVEL;
 
 static constexpr generic_module g_dfl_svc_plugins[] = {
@@ -78,6 +78,7 @@ static constexpr HXoption g_options_table[] = {
 	{"skip-notif", 0, HXTYPE_NONE, &g_skip_notif, nullptr, nullptr, 0, "Skip emission of notifications (if -D)"},
 	{"skip-rules", 0, HXTYPE_NONE, &g_skip_rules, nullptr, nullptr, 0, "Skip execution of rules (if -D)"},
 	{"autoproc", 0, HXTYPE_NONE, &g_mrautoproc, {}, {}, 0, "Perform meeting request processing (development)"},
+	{"update-goid", 0, HXTYPE_NONE, &g_update_goid, nullptr, nullptr, 0, "Rewrite a calendar item that has the same GlobalObjectId"},
 	HXOPT_AUTOHELP,
 	HXOPT_TABLEEND,
 };
@@ -385,14 +386,85 @@ static int exm_folder(const ob_desc &obd, TPROPVAL_ARRAY &props,
 	return 0;
 }
 
+/* PidLidGlobalObjectId as stored on this message, after named-prop remap. */
+static proptag_t exm_calendar_goid_tag()
+{
+	for (const auto &entry : g_src_name_map) {
+		const auto &name = entry.second;
+		if (name.kind != MNID_ID || name.lid != PidLidGlobalObjectId ||
+		    name.guid != PSETID_Meeting)
+			continue;
+		auto thru = g_thru_name_map.find(PROP_ID(entry.first));
+		if (thru == g_thru_name_map.end())
+			return 0;
+		return PROP_TAG(PT_BINARY, thru->second);
+	}
+	return 0;
+}
+
+/* First calendar message with this GlobalObjectId, or 0 when none exists. */
+static int exm_find_goid(eid_t folder, proptag_t goid_tag,
+    const BINARY *goid, uint64_t *mid)
+{
+	*mid = 0;
+	RESTRICTION_PROPERTY rprop;
+	rprop.relop = RELOP_EQ;
+	rprop.proptag = goid_tag;
+	rprop.propval.proptag = goid_tag;
+	rprop.propval.pvalue = deconst(goid);
+	RESTRICTION rst;
+	rst.rt = RES_PROPERTY;
+	rst.prop = &rprop;
+	uint32_t table_id = 0, row_count = 0;
+	if (!exmdb_client->load_content_table(g_storedir, CP_UTF8, folder,
+	    nullptr, TABLE_FLAG_NONOTIFICATIONS, &rst, nullptr,
+	    &table_id, &row_count)) {
+		fprintf(stderr, "exm: load_content_table RPC failed\n");
+		return -EIO;
+	}
+	auto unload = HX::make_scope_exit([&]() {
+		exmdb_client->unload_table(g_storedir, table_id);
+	});
+	if (row_count == 0)
+		return 0;
+	proptag_t tags[] = {PidTagMid};
+	TARRAY_SET rows{};
+	if (!exmdb_client->query_table(g_storedir, nullptr, CP_UTF8, table_id,
+	    proptag_cspan(tags, 1), 0, 1, &rows)) {
+		fprintf(stderr, "exm: query_table RPC failed\n");
+		return -EIO;
+	}
+	if (rows.count == 0 || rows.pparray == nullptr || rows.pparray[0] == nullptr)
+		return 0;
+	auto found = rows.pparray[0]->get<uint64_t>(PidTagMid);
+	if (found == nullptr)
+		return 0;
+	*mid = *found;
+	return 0;
+}
+
 static int exm_create_msg(eid_t parent_fld, MESSAGE_CONTENT *ctnt,
     const std::string &im_repr, Json::Value &digest)
 {
 	uint64_t msg_id = 0, change_num = 0;
-	if (!exmdb_client->allocate_message_id(g_storedir, parent_fld, &msg_id)) {
+	bool replaced = false;
+	if (g_update_goid && !g_public_folder &&
+	    parent_fld.raw() == eid_t(1, PRIVATE_FID_CALENDAR).raw()) {
+		auto goid_tag = exm_calendar_goid_tag();
+		auto goid = goid_tag != 0 ? ctnt->proplist.get<const BINARY>(goid_tag) : nullptr;
+		if (goid != nullptr && goid->cb != 0 && goid->pb != nullptr) {
+			auto iret = exm_find_goid(parent_fld, goid_tag, goid, &msg_id);
+			if (iret != 0)
+				return iret;
+			replaced = msg_id != 0;
+		}
+	}
+	if (!replaced &&
+	    !exmdb_client->allocate_message_id(g_storedir, parent_fld, &msg_id)) {
 		fprintf(stderr, "exm: allocate_message_id RPC failed (timeout?)\n");
 		return -EIO;
-	} else if (!exmdb_client->allocate_cn(g_storedir, &change_num)) {
+	}
+	if (!exmdb_client->allocate_cn(g_storedir, &change_num)) {
 		fprintf(stderr, "exm: allocate_cn(msg) RPC failed\n");
 		return -EIO;
 	}
@@ -441,7 +513,8 @@ static int exm_create_msg(eid_t parent_fld, MESSAGE_CONTENT *ctnt,
 		fprintf(stderr, "exm: write_message: %s\n", mapi_strerror(ret));
 		return -EIO;
 	} else if (g_verbose_create) {
-		fprintf(stderr, "Created new message f%llu:m%llu\n",
+		fprintf(stderr, "%s f%llu:m%llu\n",
+			replaced ? "Updated existing message" : "Created new message",
 			LLU{parent_fld.gcv()},
 			LLU{eid_t(outmid).gcv()});
 	}
