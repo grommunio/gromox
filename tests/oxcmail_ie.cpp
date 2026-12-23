@@ -2946,6 +2946,31 @@ static int vexport_smime()
 	/* the signed entity must come out byte-for-byte */
 	assert(strstr(ostr.c_str(), strstr(signed_blob, "--sig\r\n")) != nullptr);
 
+	/* grommunio-web: LF outer headers, CRLF inside the signed part */
+	static const char lf_blob[] =
+		"Content-Type: multipart/signed; boundary=\"sig\"; "
+			"protocol=\"application/x-pkcs7-signature\"\n"
+		"\n"
+		"--sig\n"
+		"Content-Type: text/plain; charset=\"utf-8\"\r\n"
+		"\r\n"
+		"signed text\r\n"
+		"--sig\n"
+		"Content-Type: application/x-pkcs7-signature\n"
+		"\n"
+		"SIGSIG\n"
+		"--sig--\n";
+	const BINARY lbin = {static_cast<uint32_t>(strlen(lf_blob)), {deconst(lf_blob)}};
+	atx->proplist.set(PR_ATTACH_DATA_BIN, &lbin);
+	err = cvt.mapi_to_inet(*mct, vmsg);
+	assert(err == ecSuccess);
+	ostr = vmsg->generate();
+	assert(strstr(ostr.c_str(), "--sig\r\n"
+	       "Content-Type: text/plain; charset=\"utf-8\"\r\n"
+	       "\r\n"
+	       "signed text\r\n"
+	       "--sig\r\n") != nullptr);
+
 	/* Signed, but the blob is not multipart/signed: placeholder */
 	const BINARY nbin = {5, {deconst("hello")}};
 	atx->proplist.set(PR_ATTACH_DATA_BIN, &nbin);
