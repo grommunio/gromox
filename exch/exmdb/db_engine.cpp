@@ -1100,6 +1100,7 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 	sql_transact = xtransaction();
 	bool b_linked = false;
 	static constexpr size_t batch_size = 64;
+	bool one_pass = cu_has_inner_count(*prestriction);
 	std::vector<uint64_t> matched, linked;
 	bool stop = false;
 	for (size_t pos = 0; pos < pmessage_ids.size() && !stop; ) {
@@ -1107,14 +1108,22 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 			break;
 		matched.clear();
 		{
+			/*
+			 * Evaluating a RES_COUNT uses it up. Do that to a
+			 * copy here, so that only the second pass counts.
+			 */
+			auto trial = prestriction->dup();
+			if (trial == nullptr)
+				throw std::bad_alloc();
+			auto cl_2 = HX::make_scope_exit([&]() { restriction_free(trial); });
 			auto rd = gx_sql_begin(db.psqlite, txn_mode::read);
 			if (!rd)
 				return false;
 			auto end = std::min(pos + batch_size,
 			           pmessage_ids.size());
 			for (; pos < end; ++pos)
-				if (cu_eval_msg_restriction(db, cpid,
-				    pmessage_ids[pos], prestriction))
+				if (one_pass || cu_eval_msg_restriction(db,
+				    cpid, pmessage_ids[pos], trial))
 					matched.push_back(pmessage_ids[pos]);
 		}
 		if (matched.empty())
