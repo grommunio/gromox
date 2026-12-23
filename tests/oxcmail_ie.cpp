@@ -1429,6 +1429,62 @@ static int ical_reply_mail_identity()
 	return EXIT_SUCCESS;
 }
 
+/*
+ * ActiveSync SendMail (Outlook mobile): MIME names To/Cc, the iCal REPLY has
+ * ATTENDEE but no ORGANIZER. inet_to_mapi must keep MIME To/Cc for delivery.
+ */
+static int ical_reply_no_organizer_inet_to()
+{
+	static constexpr char data[] =
+		"From: responder@example.com\r\n"
+		"To: org@example.com\r\n"
+		"Cc: cc@example.com\r\n"
+		"Subject: Accepted: meeting\r\n"
+		"MIME-Version: 1.0\r\n"
+		"Content-Type: text/calendar; method=REPLY; charset=utf-8\r\n\r\n"
+		"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//EN\r\nMETHOD:REPLY\r\n"
+		"BEGIN:VEVENT\r\nUID:norg\r\nDTSTAMP:20261005T100000Z\r\nSEQUENCE:0\r\n"
+		"DTSTART:20261030T090000Z\r\nDTEND:20261030T100000Z\r\n"
+		"ATTENDEE;PARTSTAT=ACCEPTED:mailto:responder@example.com\r\n"
+		"END:VEVENT\r\nEND:VCALENDAR\r\n";
+	fprintf(stderr, "=== ical_reply_no_organizer_inet_to\n");
+	MAIL m;
+	assert(m.refonly_parse(data, sizeof(data) - 1));
+	oxcmail_converter cvt;
+	cvt.alloc = g_alloc;
+	cvt.get_propids = ee_get_propids;
+	auto mc = cvt.inet_to_mapi(m);
+	assert(mc != nullptr);
+	auto rcpts = mc->children.prcpts;
+	unsigned int nto = 0, ncc = 0;
+	bool has_org = false, has_cc = false;
+	if (rcpts != nullptr) {
+		for (const auto &rcpt : *rcpts) {
+			auto typ = rcpt.get<const uint32_t>(PR_RECIPIENT_TYPE);
+			auto smtp = rcpt.get<const char>(PR_SMTP_ADDRESS);
+			if (typ == nullptr || smtp == nullptr)
+				continue;
+			if (*typ == MAPI_TO) {
+				++nto;
+				if (strcasecmp(smtp, "org@example.com") == 0)
+					has_org = true;
+			}
+			if (*typ == MAPI_CC) {
+				++ncc;
+				if (strcasecmp(smtp, "cc@example.com") == 0)
+					has_cc = true;
+			}
+		}
+	}
+	if (!has_org || !has_cc || nto < 1 || ncc < 1) {
+		fprintf(stderr, "rcpts=%u to=%u cc=%u org=%d cc_ok=%d\n",
+		        rcpts != nullptr ? rcpts->count : 0, nto, ncc,
+		        has_org ? 1 : 0, has_cc ? 1 : 0);
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}
+
 static int envelope_from_fallback()
 {
 	static constexpr struct {
@@ -3783,7 +3839,8 @@ int main()
 		E(select_parts_2), E(select_parts_3), E(select_parts_4),
 		E(select_parts_5), E(select_parts_6), E(select_parts_7),
 		E(ical_export_1), E(ical_export_2), E(ical_reply_identity),
-		E(ical_reply_mail_identity), E(ical_reply_ical_identity),
+		E(ical_reply_mail_identity), E(ical_reply_no_organizer_inet_to),
+		E(ical_reply_ical_identity),
 		E(ical_response_class), E(ical_reply_partstat_from),
 		E(ical_counter_export), E(envelope_from_fallback),
 		E(ical_reply_no_from),

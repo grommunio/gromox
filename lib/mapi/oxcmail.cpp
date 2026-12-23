@@ -1699,6 +1699,84 @@ static void oxcmail_remove_flag_properties(
 	pmsg->proplist.erase(PROP_TAG(PT_SYSTIME, propids[l_datecompl]));
 }
 
+static const char *oxcmail_msg_class(const MESSAGE_CONTENT &msg)
+{
+	auto cls = msg.proplist.get<const char>(PR_MESSAGE_CLASS);
+	if (cls == nullptr)
+		cls = msg.proplist.get<char>(PR_MESSAGE_CLASS_A);
+	return cls;
+}
+
+static bool oxcmail_is_meeting_resp(const char *cls)
+{
+	return class_match_prefix(cls, "IPM.Schedule.Meeting.Resp.Pos") == 0 ||
+	       class_match_prefix(cls, "IPM.Schedule.Meeting.Resp.Neg") == 0 ||
+	       class_match_prefix(cls, "IPM.Schedule.Meeting.Resp.Tent") == 0;
+}
+
+static bool oxcmail_smtp_eq(const char *a, const char *b)
+{
+	return a != nullptr && b != nullptr && strcasecmp(a, b) == 0;
+}
+
+static bool oxcmail_ics_rcpts_only_responder(const MESSAGE_CONTENT &ics,
+    const MESSAGE_CONTENT &mime)
+{
+	auto sender = mime.proplist.get<const char>(PR_SENDER_SMTP_ADDRESS);
+	auto from = mime.proplist.get<const char>(PR_SENT_REPRESENTING_SMTP_ADDRESS);
+	auto responder = ics.proplist.get<const char>(PR_SENT_REPRESENTING_SMTP_ADDRESS);
+	auto rcpts = ics.children.prcpts;
+	if (rcpts == nullptr)
+		return true;
+	for (const auto &rcpt : *rcpts) {
+		auto flags = rcpt.get<const uint32_t>(PR_RECIPIENT_FLAGS);
+		if (flags != nullptr && (*flags & recipOrganizer) != 0)
+			return false;
+		auto smtp = rcpt.get<const char>(PR_SMTP_ADDRESS);
+		if (!oxcmail_smtp_eq(smtp, sender) &&
+		    !oxcmail_smtp_eq(smtp, from) &&
+		    !oxcmail_smtp_eq(smtp, responder))
+			return false;
+	}
+	return true;
+}
+
+static bool oxcmail_mime_has_to(const MESSAGE_CONTENT &mime)
+{
+	auto rcpts = mime.children.prcpts;
+	if (rcpts == nullptr)
+		return false;
+	for (const auto &rcpt : *rcpts) {
+		auto typ = rcpt.get<const uint32_t>(PR_RECIPIENT_TYPE);
+		if (typ != nullptr && *typ == MAPI_TO)
+			return true;
+	}
+	return false;
+}
+
+static bool oxcmail_take_mime_to_cc(MESSAGE_CONTENT &dst, const MESSAGE_CONTENT &mime)
+{
+	auto src = mime.children.prcpts;
+	if (src == nullptr)
+		return false;
+	tarray_set_ptr neu(tarray_set_init());
+	if (neu == nullptr)
+		return false;
+	for (const auto &rcpt : *src) {
+		auto typ = rcpt.get<const uint32_t>(PR_RECIPIENT_TYPE);
+		if (typ == nullptr || (*typ != MAPI_TO && *typ != MAPI_CC))
+			continue;
+		auto row = neu->emplace();
+		if (row == nullptr)
+			return false;
+		for (unsigned int i = 0; i < rcpt.count; ++i)
+			if (row->set(rcpt.ppropval[i]) != ecSuccess)
+				return false;
+	}
+	dst.set_rcpts_internal(neu.release());
+	return true;
+}
+
 static BOOL oxcmail_copy_message_proplist(
 	MESSAGE_CONTENT *pmsg, MESSAGE_CONTENT *pmsg1)
 {
@@ -2730,6 +2808,11 @@ std::unique_ptr<message_content, mc_delete> oxcmail_converter::inet_to_mapi(cons
 				return imp_null;
 			pmsg1.reset();
 		} else {
+			if (oxcmail_is_meeting_resp(oxcmail_msg_class(*pmsg1)) &&
+			    oxcmail_ics_rcpts_only_responder(*pmsg1, *pmsg) &&
+			    oxcmail_mime_has_to(*pmsg) &&
+			    !oxcmail_take_mime_to_cc(*pmsg1, *pmsg))
+				return imp_null;
 			oxcmail_keep_mail_responder(*pmsg, *pmsg1, b_from_hdr);
 			if ((b_sender_hdr &&
 			    !oxcmail_keep_delegate_sender(*pmsg, *pmsg1)) ||
