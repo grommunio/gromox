@@ -358,7 +358,8 @@ delivery_status exmdb_local_deliverquota(MESSAGE_CONTEXT *pcontext,
 		    std::move(eml_content))) {
 			mlog(LV_ERR, "E-1765: write %s/eml/%s failed",
 				home_dir, mid_string.c_str());
-			return delivery_status::perm_fail;
+			/* No deliver_message RPC yet. A store outage here is retryable. */
+			return delivery_status::temp_fail;
 		}
 	}
 
