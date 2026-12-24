@@ -943,14 +943,19 @@ mCreateItemResponse execute(mCreateItemRequest &&request, const context &ctx)
 				sender = ctx.auth_info().username;
 
 			if (sender != nullptr && *sender != '\0') {
+				/* Like submitIdentity, use the address last */
+				std::string name;
+				if (!mysql_adaptor_get_user_displayname(sender, name) ||
+				    name.empty())
+					name = sender;
 				content->proplist.set(PR_SENT_REPRESENTING_ADDRTYPE, "SMTP");
 				content->proplist.set(PR_SENDER_ADDRTYPE, "SMTP");
 				content->proplist.set(PR_SENT_REPRESENTING_EMAIL_ADDRESS, sender);
 				content->proplist.set(PR_SENDER_EMAIL_ADDRESS, sender);
 				content->proplist.set(PR_SENT_REPRESENTING_SMTP_ADDRESS, sender);
 				content->proplist.set(PR_SENDER_SMTP_ADDRESS, sender);
-				content->proplist.set(PR_SENT_REPRESENTING_NAME, sender);
-				content->proplist.set(PR_SENDER_NAME, sender);
+				content->proplist.set(PR_SENT_REPRESENTING_NAME, name.c_str());
+				content->proplist.set(PR_SENDER_NAME, name.c_str());
 			}
 		}
 
