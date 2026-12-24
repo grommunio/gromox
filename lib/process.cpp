@@ -1158,7 +1158,7 @@ workqueue::taskid_t workqueue::insert_task_2(std::string_view name, func_t fn,
 	}
 	reap_locked();
 	auto err = start_locked();
-	if (!err)
+	if (err == 0)
 		return id;
 	m_schedule.erase({t->next, id});
 	m_tasklist.erase(id);
