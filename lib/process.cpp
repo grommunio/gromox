@@ -6,7 +6,6 @@
 #	include "config.h"
 #endif
 #include <algorithm>
-#include <any>
 #include <cassert>
 #include <cerrno>
 #include <climits>
@@ -127,7 +126,7 @@ heap_reaper::heap_reaper(unsigned int sec)
 	if (sec == 0)
 		return;
 	m_task = global_workqueue.insert_task("heap_reaper",
-	         std::chrono::seconds(sec), [](std::any &) STATIC_IN_CXX23 { malloc_trim(0); });
+	         std::chrono::seconds(sec), []() STATIC_IN_CXX23 { malloc_trim(0); });
 	if (m_task < 0)
 		mlog(LV_WARN, "cannot start heap reaper task: %s", strerror(-m_task));
 #endif
@@ -1032,7 +1031,6 @@ void workqueue::mainloop()
 		 * list though, so that delete_task can still find it.
 		 */
 		auto func   = std::move(tsk->func);
-		auto obj    = std::move(tsk->obj);
 		auto period = tsk->period;
 		auto id     = tsk->id;
 		auto name   = tsk->name;
@@ -1041,10 +1039,7 @@ void workqueue::mainloop()
 		m_running = id;
 		lk.unlock();
 		try {
-			func(obj);
-		} catch (const std::bad_any_cast &) {
-			mlog(LV_ERR, "%s: Uncaught std::bad_any_cast in wq task %s",
-				__func__, name.c_str());
+			func();
 		} catch (...) {
 #ifdef __GNUC__
 			auto ti = __cxxabiv1::__cxa_current_exception_type();
@@ -1084,7 +1079,6 @@ void workqueue::mainloop()
 		}
 		tsk->start_time = std::move(next_time);
 		tsk->func = std::move(func);
-		tsk->obj = std::move(obj);
 	}
 }
 
@@ -1128,7 +1122,7 @@ void workqueue::delete_task(taskid_t id)
 }
 
 workqueue::taskid_t workqueue::insert_task(std::string_view name,
-    std::chrono::nanoseconds period, void (*func)(std::any &), std::any &&obj) try
+    std::chrono::nanoseconds period, func_t func) try
 {
 	auto start_time = tp_now();
 	taskid_t id;
@@ -1143,8 +1137,8 @@ workqueue::taskid_t workqueue::insert_task(std::string_view name,
 		            [](time_point tp, const struct wq_task &task) STATIC_IN_CXX23 {
 		            	return tp < task.start_time;
 		            });	
-		m_tasklist.emplace(here, start_time, period, std::move(obj),
-			func, id, std::string(name));
+		m_tasklist.emplace(here, start_time, period,
+			std::move(func), id, std::string(name));
 		m_cv.notify_one();
 	}
 	auto err = launch_ondemand();

@@ -1,7 +1,7 @@
 #pragma once
-#include <any>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <pthread.h>
 #include <string>
 #include <vector>
@@ -13,10 +13,11 @@ namespace gromox {
 
 struct GX_EXPORT workqueue {
 	public:
+	using func_t = std::function<void()>;
 	using taskid_t = long;
 
 	~workqueue();
-	taskid_t insert_task(std::string_view name, std::chrono::nanoseconds, void (*)(std::any &), std::any && = {}) __attribute__((nonnull(4)));
+	taskid_t insert_task(std::string_view name, std::chrono::nanoseconds, func_t);
 	void delete_task(taskid_t);
 
 	protected:
@@ -24,8 +25,7 @@ struct GX_EXPORT workqueue {
 		auto operator<=>(const wq_task &o) const { return start_time <=> o.start_time; }
 		gromox::time_point start_time;
 		std::chrono::nanoseconds period;
-		std::any obj;
-		void (*func)(std::any &);
+		func_t func;
 		taskid_t id{};
 		std::string name; /* only for diagnostics */
 	};

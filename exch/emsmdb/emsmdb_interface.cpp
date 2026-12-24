@@ -102,7 +102,7 @@ unsigned int emsmdb_collapse_notif_storm;
 static size_t ems_high_active_sessions, ems_high_active_users;
 static size_t ems_high_active_notifh, ems_high_pending_sesnotif;
 
-static void emsi_scanwork(std::any &);
+static void emsi_scanwork();
 
 static void emsmdb_report_one_ses(emsmdb_session &h, report_stats &st)
 {
@@ -1151,7 +1151,7 @@ void emsmdb_interface_event_proc(const char *dir, BOOL b_table,
 	mlog(LV_ERR, "%s: ENOMEM", __func__);
 }
 
-static void emsi_scanwork(std::any &)
+static void emsi_scanwork()
 {
 	std::vector<GUID> temp_list;
 	auto cur_time = tp_now();

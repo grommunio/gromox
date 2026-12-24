@@ -57,7 +57,7 @@ static std::mutex g_async_lock; /* protects g_tag_hash & g_async_hash */
 static std::condition_variable g_waken_cond;
 static std::unordered_map<int, std::shared_ptr<ASYNC_WAIT>> g_async_hash;
 
-static void aemsi_scanwork(std::any &);
+static void aemsi_scanwork();
 static void *aemsi_thrwork(void *);
 
 static void (*activate_hpm_context)(int context_id, BOOL b_pending);
@@ -317,7 +317,7 @@ static void *aemsi_thrwork(void *param)
 	return nullptr;
 }
 
-static void aemsi_scanwork(std::any &)
+static void aemsi_scanwork()
 {
 	std::vector<std::shared_ptr<ASYNC_WAIT>> tl;
 	auto cur_time = time(nullptr);

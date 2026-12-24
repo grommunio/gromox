@@ -111,9 +111,7 @@ bool ab::run() try
 	if (running++)
 		return true;
 	m_clean_task = global_workqueue.insert_task("clean_expired_ab", m_cache_interval,
-	               [](std::any &self1) STATIC_IN_CXX23 {
-	               	std::any_cast<ab *>(self1)->clean_expired();
-	               }, this);
+	               [this]() { clean_expired(); });
 	if (m_clean_task < 0) {
 		mlog(LV_ERR, "ab::run: start clean_expired_ab: %s",
 			strerror(-m_clean_task));

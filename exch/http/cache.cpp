@@ -119,7 +119,7 @@ static bool stat4_eq(const struct stat &a, const struct stat &b)
 	       a.st_mtime == b.st_mtime && a.st_size == b.st_size;
 }
 
-static void mod_cache_scanwork(std::any &)
+static void mod_cache_scanwork()
 {
 	std::lock_guard hhold(g_hash_lock);
 	std::erase_if(g_cache_hash, [](const decltype(g_cache_hash)::value_type &iter) STATIC_IN_CXX23 {

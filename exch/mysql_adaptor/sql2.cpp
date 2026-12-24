@@ -655,13 +655,12 @@ mysql_plugin::~mysql_plugin()
 int mysql_plugin::run()
 {
 	m_reap_task = gromox::global_workqueue.insert_task("sqlpool_reap",
-	              std::chrono::minutes(1), [](std::any &self1) STATIC_IN_CXX23 {
-	              	auto self = std::any_cast<mysql_plugin *>(self1);
-	              	auto ttl = self->g_parm.pool_idle_timeout;
+	              std::chrono::minutes(1), [this]() {
+	              	auto ttl = g_parm.pool_idle_timeout;
 	              	if (ttl <= 0)
 	              		return;
-	              	self->g_sqlconn_pool.drop_idle(std::chrono::seconds(ttl));
-	              }, this);
+	              	g_sqlconn_pool.drop_idle(std::chrono::seconds(ttl));
+	              });
 	if (m_reap_task < 0) {
 		mlog(LV_ERR, "%s: sqlpool_reap start: %s",
 			__func__, strerror(-m_reap_task));
