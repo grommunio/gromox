@@ -294,7 +294,25 @@ static bool max_routers_reached()
 }
 
 static std::mutex spwork_lock;
-static std::map<std::string, socketpass_worker> spworkers;
+struct store_slot {
+	std::mutex lock;
+	socketpass_worker worker;
+};
+static std::map<std::string, std::shared_ptr<store_slot>> spworkers;
+
+/* The registry lock only protects membership, never process or socket I/O. */
+static std::shared_ptr<store_slot> store_slot_for(const char *dir)
+{
+	std::lock_guard lk(spwork_lock);
+	/* No replacement slot while the listener drains the registry. */
+	if (g_exmdblisten_stop)
+		return {};
+	auto it = spworkers.find(dir);
+	if (it != spworkers.end())
+		return it->second;
+	return spworkers.emplace(dir, std::make_shared<store_slot>()).first->second;
+}
+
 static bool rqi_handoff(exmdb_connection &conn, const char *dir,
     std::string_view input_buf)
 {
@@ -316,9 +334,11 @@ static bool rqi_handoff(exmdb_connection &conn, const char *dir,
 	}
 	const char *args[] = {prog.c_str(), "-x", dir, nullptr};
 
-	std::lock_guard lk(spwork_lock);
-	auto [iter, added] = spworkers.try_emplace(dir);
-	auto &worker = iter->second;
+	auto slot = store_slot_for(dir);
+	if (!slot)
+		return false;
+	std::lock_guard lk(slot->lock);
+	auto &worker = slot->worker;
 	auto err = worker.start(prog.c_str(), const_cast<char **>(args));
 	if (err < 0) {
 		mlog(LV_ERR, "spworker_start %s: %s", prog.c_str(), strerror(-err));
@@ -334,7 +354,7 @@ static bool rqi_handoff(exmdb_connection &conn, const char *dir,
 	}
 	/*
 	 * Process is a bit "older" and might have shutdown due to inactivity
-	 * timer, try to revive and retry once. We still hold spwork_lock, so
+	 * timer, try to revive and retry once. We still hold the store lock, so
 	 * no other thread can create a third spawn for this dir between these
 	 * calls.
 	 */
@@ -379,8 +399,11 @@ int exmdb_wake_worker(const char *dir)
 		prog += "/istore";
 	}
 	const char *args[] = {prog.c_str(), "-x", dir, nullptr};
-	std::lock_guard lk(spwork_lock);
-	auto err = spworkers.try_emplace(dir).first->second.start(prog.c_str(),
+	auto slot = store_slot_for(dir);
+	if (!slot)
+		return -1;
+	std::lock_guard lk(slot->lock);
+	auto err = slot->worker.start(prog.c_str(),
 	           const_cast<char **>(args));
 	if (err < 0) {
 		mlog(LV_ERR, "exmdb_wake_worker %s: %s", prog.c_str(), strerror(-err));
@@ -784,8 +807,11 @@ static void *spwz_cleaner(void *)
 	while (!g_exmdblisten_stop) {
 		sleep(60);
 		std::lock_guard lk(spwork_lock);
-		for (auto &e : spworkers)
-			e.second.maybe_reap();
+		for (auto &e : spworkers) {
+			std::unique_lock slot_lock(e.second->lock, std::try_to_lock);
+			if (slot_lock.owns_lock())
+				e.second->worker.maybe_reap();
+		}
 	}
 	return nullptr;
 }

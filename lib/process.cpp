@@ -808,14 +808,36 @@ int socketpass_worker::start_raw(const char *prog, char **argv)
 int socketpass_worker::start(const char *prog, char **argv)
 {
 	if (running())
-		return 0;
+		return m_channel >= 0 ? 0 : -ETIMEDOUT;
 	stop();
 	return start_raw(prog, argv);
 }
 
 int socketpass_worker::restart(const char *prog, char **argv)
 {
-	stop();
+	/*
+	 * A broken control channel does not guarantee that the old store
+	 * process has exited. Never start a second owner while it is alive.
+	 */
+	if (m_channel >= 0) {
+		close(m_channel);
+		m_channel = -1;
+	}
+	if (m_pid > 0) {
+		kill(m_pid, SIGTERM);
+		const auto deadline = tp_now() + std::chrono::seconds(2);
+		for (;;) {
+			auto pid = waitpid(m_pid, nullptr, WNOHANG);
+			if (pid == m_pid || (pid < 0 && errno == ECHILD))
+				break;
+			if (pid < 0 && errno != EINTR)
+				return -errno;
+			if (tp_now() >= deadline)
+				return -ETIMEDOUT;
+			usleep(10000);
+		}
+		m_pid = -1;
+	}
 	return start_raw(prog, argv);
 }
 
@@ -862,8 +884,12 @@ bool socketpass_worker::running()
 	auto pid = waitpid(m_pid, &status, WNOHANG);
 	if (pid == 0)
 		return true;
-	if (pid < 0)
-		return false; /* no child */
+	if (pid < 0) {
+		if (errno != ECHILD)
+			return true; /* never spawn twice on a transient wait error */
+		m_pid = -1;
+		return false;
+	}
 	/* just reaped */
 	if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
 		mlog(LV_NOTICE, "socketpass worker %d terminated with exit status %d",
