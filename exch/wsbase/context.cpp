@@ -4659,7 +4659,7 @@ void context::applyRecurrence(const std::string &dir, uint64_t mid,
 
 	shape.write(NtRecurrenceType, TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(rectype)});
 	shape.write(NtAppointmentRecur, TAGGED_PROPVAL{PT_BINARY, construct<BINARY>(BINARY{tmp_bin.cb, {recurdata}})});
-	shape.write(NtRecurring, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint32_t>(1)});
+	shape.write(NtRecurring, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint8_t>(1)});
 	auto clipstart = construct<uint64_t>(clip_time(item_tz, apr.recur_pat.startdate));
 	shape.write(NtClipStart, TAGGED_PROPVAL{PT_SYSTIME, clipstart});
 	auto clipend = construct<uint64_t>(clip_time(item_tz, apr.recur_pat.enddate));
@@ -7180,9 +7180,9 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 	}
 
 	if (item.IsAllDayEvent)
-		shape.write(NtAppointmentSubType, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint32_t>(item.IsAllDayEvent.value())});
+		shape.write(NtAppointmentSubType, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint8_t>(item.IsAllDayEvent.value())});
 	else
-		shape.write(NtAppointmentSubType, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint32_t>(0)});
+		shape.write(NtAppointmentSubType, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint8_t>(0)});
 	if (item.LegacyFreeBusyStatus)
 		shape.write(NtBusyStatus, TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(item.LegacyFreeBusyStatus->index())});
 	else
@@ -7190,7 +7190,7 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 	if (item.IsResponseRequested)
 		shape.write(TAGGED_PROPVAL{PR_RESPONSE_REQUESTED, construct<uint32_t>(item.IsResponseRequested.value())});
 	if (item.AllowNewTimeProposal)
-		shape.write(NtAppointmentNotAllowPropose, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint32_t>(!item.AllowNewTimeProposal.value())});
+		shape.write(NtAppointmentNotAllowPropose, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint8_t>(!item.AllowNewTimeProposal.value())});
 	if (item.Location)
 		shape.write(NtLocation, TAGGED_PROPVAL{PT_UNICODE, deconst(item.Location.value().c_str())});
 
@@ -7434,7 +7434,7 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 		auto clipend = context::construct<uint64_t>(clip_time(item_tz, apr.recur_pat.enddate));
 		shape.write(NtClipEnd, TAGGED_PROPVAL{PT_SYSTIME, clipend});
 	}
-	shape.write(NtRecurring, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint32_t>(isrecurring)});
+	shape.write(NtRecurring, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint8_t>(isrecurring)});
 
 	/*
 	 * Read timezone name directly from item rather than shape – the
@@ -7530,7 +7530,7 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 		shape.write(NtAppointmentDuration, TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(
 			*end > *start ? (*end - *start) / 600000000 : 0)});
 
-	shape.write(NtReminderSet, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint32_t>(
+	shape.write(NtReminderSet, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint8_t>(
 		item.ReminderIsSet && item.ReminderIsSet.value() ? 1 : 0)});
 	uint32_t reminderdelta = 0;
 	if (item.ReminderMinutesBeforeStart)
