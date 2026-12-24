@@ -323,6 +323,7 @@ class GX_EXPORT ab {
 	std::thread worker; ///< Worker thread removing expired bases
 	std::condition_variable worker_signal; ///< Wake-up signal for the worker thread
 	std::atomic<int> running = 0; ///< Number of plugins that are using the address book
+	long m_clean_task = 0;
 
 	void clean_expired();
 };

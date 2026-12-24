@@ -2,7 +2,6 @@
 #include <any>
 #include <chrono>
 #include <condition_variable>
-#include <optional>
 #include <pthread.h>
 #include <string>
 #include <vector>
@@ -14,9 +13,11 @@ namespace gromox {
 
 struct GX_EXPORT workqueue {
 	public:
+	using taskid_t = long;
+
 	~workqueue();
-	errno_t insert_task(std::string_view name, std::chrono::nanoseconds, void (*)(std::any &), std::any && = {}) __attribute__((nonnull(4)));
-	void delete_task(std::string_view);
+	taskid_t insert_task(std::string_view name, std::chrono::nanoseconds, void (*)(std::any &), std::any && = {}) __attribute__((nonnull(4)));
+	void delete_task(taskid_t);
 
 	protected:
 	struct wq_task {
@@ -25,15 +26,15 @@ struct GX_EXPORT workqueue {
 		std::chrono::nanoseconds period;
 		std::any obj;
 		void (*func)(std::any &);
-		std::string name;
+		taskid_t id{};
+		std::string name; /* only for diagnostics */
 	};
 
-	struct task_name_eq {
-		std::string_view m_name;
-		bool operator()(const struct wq_task &task) { return task.name == m_name; }
+	struct task_id_eq {
+		taskid_t m_id;
+		bool operator()(const struct wq_task &task) const { return task.id == m_id; }
 	};
 
-	bool task_exists(std::string_view) const;
 	void mainloop();
 	errno_t launch_ondemand();
 
@@ -42,8 +43,8 @@ struct GX_EXPORT workqueue {
 	gromox::atomic_bool m_stop{false};
 	std::condition_variable m_cv;
 	std::condition_variable m_done_cv; /* signalled when func() returns */
-	std::optional<std::string> m_running; /* name of task currently executing */
-	std::mutex m_tasklock; /* protects m_tasks, m_running */
+	taskid_t m_running = 0, m_next_id = 0;
+	std::mutex m_tasklock; /* protects m_tasklist, m_running, m_next_id */
 	std::mutex m_thrlock; /* protects m_thrid */
 };
 

@@ -29,6 +29,10 @@ struct GX_EXPORT heap_reaper {
 	public:
 	heap_reaper(unsigned int intvl);
 	~heap_reaper();
+	NOMOVE(heap_reaper);
+
+	protected:
+	long m_task = 0;
 };
 
 #ifdef __OpenBSD__

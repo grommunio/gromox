@@ -86,6 +86,7 @@ static std::mutex g_cxr_lock; /* protects g_cxr_bitmap */
 static std::mutex g_lock; /* protects g_handle_hash & g_user_hash */
 static std::mutex g_notify_lock;
 static gromox::atomic_bool g_emsi_stop{true};
+static workqueue::taskid_t g_emsi_task; /* workqueue task id */
 static thread_local std::shared_ptr<emsmdb_session> g_handle_key;
 static std::unordered_map<GUID, std::shared_ptr<emsmdb_session>> g_handle_hash;
 static std::unordered_map<std::string, std::vector<emsmdb_session *>> g_user_hash; /* merely for counting sessions, otherwise no use */
@@ -450,10 +451,12 @@ void emsmdb_interface_init()
 int emsmdb_interface_run()
 {
 	g_emsi_stop = false;
-	auto ret = global_workqueue.insert_task("emsi_scan", std::chrono::seconds(3), emsi_scanwork);
-	if (ret != 0) {
+	g_emsi_task = global_workqueue.insert_task("emsi_scan",
+	              std::chrono::seconds(3), emsi_scanwork);
+	if (g_emsi_task < 0) {
 		g_emsi_stop = true;
-		mlog(LV_ERR, "%s: start emsi_scan: %s", __func__, strerror(ret));
+		mlog(LV_ERR, "%s: start emsi_scan: %s",
+			__func__, strerror(-g_emsi_task));
 		return -4;
 	}
 	return 0;
@@ -463,7 +466,8 @@ void emsmdb_interface_stop()
 {
 	if (!g_emsi_stop)
 		g_emsi_stop = true;
-	global_workqueue.delete_task("emsi_scan");
+	global_workqueue.delete_task(g_emsi_task);
+	g_emsi_task = {};
 	{ /* silence cov-scan, take locks even in single-thread scenarios */
 		std::lock_guard lk(g_notify_lock);
 		g_notify_hash.clear();

@@ -9,6 +9,7 @@
 #include <any>
 #include <cassert>
 #include <cerrno>
+#include <climits>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
@@ -125,17 +126,17 @@ heap_reaper::heap_reaper(unsigned int sec)
 #ifdef __GLIBC__
 	if (sec == 0)
 		return;
-	auto ret = global_workqueue.insert_task("heap_reaper",
-	           std::chrono::seconds(sec), [](std::any &) STATIC_IN_CXX23 { malloc_trim(0); });
-	if (ret != 0)
-		mlog(LV_WARN, "cannot start heap reaper task: %s", strerror(ret));
+	m_task = global_workqueue.insert_task("heap_reaper",
+	         std::chrono::seconds(sec), [](std::any &) STATIC_IN_CXX23 { malloc_trim(0); });
+	if (m_task < 0)
+		mlog(LV_WARN, "cannot start heap reaper task: %s", strerror(-m_task));
 #endif
 }
 
 heap_reaper::~heap_reaper()
 {
 #ifdef __GLIBC__
-	global_workqueue.delete_task("heap_reaper");
+	global_workqueue.delete_task(m_task);
 #endif
 }
 
@@ -988,8 +989,8 @@ static thread_local const workqueue *g_wq_thread; /* queue run by this thread */
 workqueue::~workqueue()
 {
 	if (this == &global_workqueue && !m_tasklist.empty())
-		mlog(LV_WARN, "%s: global_wq ought to be empty at global destruction, but it's not: \"%s\"",
-			__func__, m_tasklist.front().name.c_str());
+		mlog(LV_WARN, "%s: global_wq ought to be empty at global destruction, but it's not: #%ld \"%s\"",
+			__func__, m_tasklist.front().id, m_tasklist.front().name.c_str());
 	std::unique_lock lk(m_thrlock);
 	if (pthread_equal(m_thrid, {}))
 		return;
@@ -1028,15 +1029,16 @@ void workqueue::mainloop()
 		/*
 		 * The iterator is going invalid with lk.unlock. Move important
 		 * parts to the local scope. The task object must stay in the
-		 * list though, so the duplicate name check still works.
+		 * list though, so that delete_task can still find it.
 		 */
 		auto func   = std::move(tsk->func);
 		auto obj    = std::move(tsk->obj);
 		auto period = tsk->period;
+		auto id     = tsk->id;
 		auto name   = tsk->name;
 
 		/* Execute this task now */
-		m_running = name;
+		m_running = id;
 		lk.unlock();
 		try {
 			func(obj);
@@ -1055,18 +1057,18 @@ void workqueue::mainloop()
 		}
 		auto next_time = tp_now() + period;
 		lk.lock();
-		m_running.reset();
+		m_running = 0;
 		m_done_cv.notify_all();
 		if (period == time_duration{}) {
 			/* That was a run-once task */
-			std::erase_if(m_tasklist, task_name_eq(name));
+			std::erase_if(m_tasklist, task_id_eq(id));
 			continue;
 		}
 		/*
 		 * The position of the task object in the vector may have
 		 * changed, so re-obtain the iterator.
 		 */
-		tsk = std::find_if(m_tasklist.begin(), m_tasklist.end(), task_name_eq(name));
+		tsk = std::find_if(m_tasklist.begin(), m_tasklist.end(), task_id_eq(id));
 		if (tsk == m_tasklist.end())
 			continue;
 
@@ -1105,11 +1107,6 @@ errno_t workqueue::launch_ondemand()
 	return err;
 }
 
-bool workqueue::task_exists(std::string_view name) const
-{
-	return std::any_of(m_tasklist.cbegin(), m_tasklist.cend(), task_name_eq(name));
-}
-
 /**
  * Remove a task from the queue. If the task's function is currently
  * executing, wait for it to return, so that the caller can safely tear down
@@ -1119,34 +1116,45 @@ bool workqueue::task_exists(std::string_view name) const
  * When called from within a task function (i.e. on the workqueue thread),
  * no waiting takes place, as that would deadlock.
  */
-void workqueue::delete_task(std::string_view name)
+void workqueue::delete_task(taskid_t id)
 {
+	if (id <= 0)
+		return;
 	std::unique_lock lk(m_tasklock);
-	std::erase_if(m_tasklist, task_name_eq(name));
+	std::erase_if(m_tasklist, task_id_eq(id));
 	m_cv.notify_one();
 	if (g_wq_thread != this)
-		m_done_cv.wait(lk, [&]() { return m_running != name; });
+		m_done_cv.wait(lk, [&]() { return m_running != id; });
 }
 
-errno_t workqueue::insert_task(std::string_view name,
-    std::chrono::nanoseconds period, void (*func)(std::any &), std::any &&obj)
+workqueue::taskid_t workqueue::insert_task(std::string_view name,
+    std::chrono::nanoseconds period, void (*func)(std::any &), std::any &&obj) try
 {
 	auto start_time = tp_now();
+	taskid_t id;
 
 	{
 		std::unique_lock lk(m_tasklock);
-		if (task_exists(name))
-			return EEXIST;
+		if (m_next_id == LONG_MAX)
+			return -EOVERFLOW;
+		id = ++m_next_id;
 		auto here = std::upper_bound(m_tasklist.begin(), m_tasklist.end(),
 		            start_time,
 		            [](time_point tp, const struct wq_task &task) STATIC_IN_CXX23 {
 		            	return tp < task.start_time;
 		            });	
 		m_tasklist.emplace(here, start_time, period, std::move(obj),
-			func, std::string(name));
+			func, id, std::string(name));
 		m_cv.notify_one();
 	}
-	return launch_ondemand();
+	auto err = launch_ondemand();
+	if (err == 0)
+		return id;
+	std::unique_lock lk(m_tasklock);
+	std::erase_if(m_tasklist, task_id_eq(id));
+	return -err;
+} catch (const std::bad_alloc &) {
+	return -ENOMEM;
 }
 
 /**

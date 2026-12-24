@@ -96,6 +96,7 @@ struct mysql_plugin final {
 	protected:
 	mysql_adaptor_init_param g_parm;
 	sqlconnpool g_sqlconn_pool;
+	long m_reap_task = 0;
 };
 
 }

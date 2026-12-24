@@ -48,6 +48,7 @@ struct ASYNC_WAIT {
 static unsigned int g_threads_num;
 static std::vector<pthread_t> g_thread_ids;
 static gromox::atomic_bool g_aemsi_stop{true};
+static workqueue::taskid_t g_aemsi_task; /* workqueue task id */
 static std::vector<std::shared_ptr<ASYNC_WAIT>> g_wakeup_list;
 static std::unordered_map<std::string, std::shared_ptr<ASYNC_WAIT>> g_tag_hash;
 static size_t g_tag_hash_max;
@@ -80,15 +81,17 @@ int asyncemsmdb_interface_run()
 	context_num = get_context_num();
 	g_tag_hash_max = context_num;
 	g_aemsi_stop = false;
-	auto ret = global_workqueue.insert_task("aemsi_scan", std::chrono::seconds(1), aemsi_scanwork);
-	if (ret != 0) {
-		mlog(LV_ERR, "%s: start aemsi_scan: %s", __func__, strerror(ret));
+	g_aemsi_task = global_workqueue.insert_task("aemsi_scan",
+	               std::chrono::seconds(1), aemsi_scanwork);
+	if (g_aemsi_task < 0) {
+		mlog(LV_ERR, "%s: start aemsi_scan: %s",
+			__func__, strerror(-g_aemsi_task));
 		g_aemsi_stop = true;
 		return -5;
 	}
 	for (unsigned int i = 0; i < g_threads_num; ++i) {
 		pthread_t tid;
-		ret = pthread_create4(&tid, nullptr, aemsi_thrwork, nullptr);
+		auto ret = pthread_create4(&tid, nullptr, aemsi_thrwork, nullptr);
 		if (ret != 0) {
 			mlog(LV_ERR, "emsmdb: failed to create wake up "
 			       "thread for asyncemsmdb: %s", strerror(ret));
@@ -108,7 +111,8 @@ void asyncemsmdb_interface_stop()
 	if (!g_aemsi_stop) {
 		g_aemsi_stop = true;
 		g_waken_cond.notify_all();
-		global_workqueue.delete_task("aemsi_scan");
+		global_workqueue.delete_task(g_aemsi_task);
+		g_aemsi_task = {};
 		for (auto tid : g_thread_ids) {
 			pthread_kill(tid, SIGALRM);
 			pthread_join(tid, nullptr);
