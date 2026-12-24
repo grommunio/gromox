@@ -44,6 +44,7 @@
 #include <gromox/svc_common.h>
 #include <gromox/svc_loader.hpp>
 #include <gromox/util.hpp>
+#include <gromox/workqueue.hpp>
 #include "sql2.hpp"
 #define JOIN_WITH_DISPLAYTYPE "LEFT JOIN user_properties AS dt ON u.id=dt.user_id AND dt.proptag=956628995 " /* PR_DISPLAY_TYPE_EX */
 
@@ -654,13 +655,12 @@ mysql_plugin::~mysql_plugin()
  */
 int mysql_plugin::run()
 {
-	m_reap_task = gromox::global_workqueue.insert_task("sqlpool_reap",
-	              std::chrono::minutes(1), [this]() {
+	m_reap_task = global_workqueue.insert_task("sqlpool_reap", [this]() {
 	              	auto ttl = g_parm.pool_idle_timeout;
 	              	if (ttl <= 0)
 	              		return;
 	              	g_sqlconn_pool.drop_idle(std::chrono::seconds(ttl));
-	              });
+	              }, std::chrono::minutes(1), std::chrono::minutes(1));
 	if (m_reap_task < 0) {
 		mlog(LV_ERR, "%s: sqlpool_reap start: %s",
 			__func__, strerror(-m_reap_task));

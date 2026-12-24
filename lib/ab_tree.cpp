@@ -110,14 +110,9 @@ bool ab::run() try
 {
 	if (running++)
 		return true;
-	m_clean_task = global_workqueue.insert_task("clean_expired_ab", m_cache_interval,
-	               [this]() { clean_expired(); });
-	if (m_clean_task < 0) {
-		mlog(LV_ERR, "ab::run: start clean_expired_ab: %s",
-			strerror(-m_clean_task));
-		running = 0;
-		return false;
-	}
+	m_clean_task = global_workqueue.insert_task("clean_expired_ab",
+	               [this]() { clean_expired(); },
+	               m_cache_interval, m_cache_interval);
 	return true;
 } catch (...) {
 	running = 0;

@@ -175,7 +175,8 @@ int mod_cache_run() try
 	g_context_list = std::make_unique<cache_context[]>(g_context_num);
 	g_httpcache_stop = false;
 	g_httpcache_task = global_workqueue.insert_task("mod_cache",
-	                   std::chrono::minutes(10), mod_cache_scanwork);
+	                   mod_cache_scanwork, std::chrono::minutes(10),
+	                   std::chrono::minutes(10));
 	if (g_httpcache_task < 0) {
 		mlog(LV_ERR, "%s: start side thread: %s",
 			__func__, strerror(-g_httpcache_task));

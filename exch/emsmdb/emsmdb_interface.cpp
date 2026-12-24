@@ -452,7 +452,7 @@ int emsmdb_interface_run()
 {
 	g_emsi_stop = false;
 	g_emsi_task = global_workqueue.insert_task("emsi_scan",
-	              std::chrono::seconds(3), emsi_scanwork);
+	              emsi_scanwork, std::chrono::seconds(3));
 	if (g_emsi_task < 0) {
 		g_emsi_stop = true;
 		mlog(LV_ERR, "%s: start emsi_scan: %s",

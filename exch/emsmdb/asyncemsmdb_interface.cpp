@@ -82,7 +82,7 @@ int asyncemsmdb_interface_run()
 	g_tag_hash_max = context_num;
 	g_aemsi_stop = false;
 	g_aemsi_task = global_workqueue.insert_task("aemsi_scan",
-	               std::chrono::seconds(1), aemsi_scanwork);
+	               aemsi_scanwork, std::chrono::seconds(1));
 	if (g_aemsi_task < 0) {
 		mlog(LV_ERR, "%s: start aemsi_scan: %s",
 			__func__, strerror(-g_aemsi_task));
