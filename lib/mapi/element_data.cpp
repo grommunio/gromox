@@ -40,6 +40,8 @@ void attachment_content::set_embedded_internal(message_content *e)
 
 void attachment_content_free(ATTACHMENT_CONTENT *pattachment)
 {
+	if (pattachment == nullptr)
+		return;
 	if (NULL != pattachment->pembedded) {
 		message_content_free(pattachment->pembedded);
 	}
@@ -87,8 +89,9 @@ ATTACHMENT_LIST* attachment_list_init()
 
 void attachment_list_free(ATTACHMENT_LIST *plist)
 {
+	if (plist == nullptr)
+		return;
 	int i;
-	
 	for (i=0; i<plist->count; i++) {
 		attachment_content_free(plist->pplist[i]);
 	}
@@ -240,6 +243,8 @@ void message_content::set_attachments_internal(ATTACHMENT_LIST *pattachments)
 
 void message_content_free_internal(MESSAGE_CONTENT *pmsgctnt)
 {	
+	if (pmsgctnt == nullptr)
+		return;
 	tpropval_array_free_internal(&pmsgctnt->proplist);
 	if (NULL != pmsgctnt->children.prcpts) {
 		tarray_set_free(pmsgctnt->children.prcpts);
@@ -251,6 +256,8 @@ void message_content_free_internal(MESSAGE_CONTENT *pmsgctnt)
 
 void message_content_free(MESSAGE_CONTENT *pmsgctnt)
 {
+	if (pmsgctnt == nullptr)
+		return;
 	message_content_free_internal(pmsgctnt);
 	free(pmsgctnt);
 }

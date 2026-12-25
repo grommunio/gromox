@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
+// SPDX-FileCopyrightText: 2021-2026 grommunio GmbH
+// This file is part of Gromox.
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -103,6 +105,8 @@ TPROPVAL_ARRAY* tpropval_array_init()
 
 void tpropval_array_free_internal(TPROPVAL_ARRAY *parray)
 {
+	if (parray == nullptr)
+		return;
 	for (size_t i = 0; i < parray->count; ++i)
 		propval_free(PROP_TYPE(parray->ppropval[i].proptag),
 			parray->ppropval[i].pvalue);
@@ -111,6 +115,8 @@ void tpropval_array_free_internal(TPROPVAL_ARRAY *parray)
 
 void tpropval_array_free(TPROPVAL_ARRAY *parray)
 {
+	if (parray == nullptr)
+		return;
 	tpropval_array_free_internal(parray);
 	free(parray);
 }

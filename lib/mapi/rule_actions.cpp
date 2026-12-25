@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
+// SPDX-FileCopyrightText: 2021-2026 grommunio GmbH
+// This file is part of Gromox.
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -126,6 +128,8 @@ static BOOL recipient_block_dup_internal(
 
 static void recipient_block_free_internal(RECIPIENT_BLOCK *pblock)
 {
+	if (pblock == nullptr)
+		return;
 	for (auto &p : *pblock)
 		propval_free(PROP_TYPE(p.proptag), p.pvalue);
 	free(pblock->ppropval);
@@ -240,6 +244,8 @@ static BOOL action_block_dup_internal(
 
 static void action_block_free_internal(ACTION_BLOCK *paction)
 {
+	if (paction->pdata == nullptr)
+		return;
 	switch (paction->type) {
 	case OP_MOVE:
 	case OP_COPY:
@@ -301,6 +307,8 @@ RULE_ACTIONS* rule_actions_dup(const RULE_ACTIONS *prule)
 
 void rule_actions_free(RULE_ACTIONS *prule)
 {
+	if (prule == nullptr)
+		return;
 	for (auto &blk : *prule)
 		action_block_free_internal(&blk);
 	free(prule->pblock);

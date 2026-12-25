@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
+// SPDX-FileCopyrightText: 2021-2026 grommunio GmbH
+// This file is part of Gromox.
 #include <cstdint>
 #include <cstdlib>
 #include <sstream>
@@ -328,6 +330,8 @@ static void *restriction_dup_by_type(mapi_rtype rt, const void *prestriction)
 
 static void restriction_free_by_type(mapi_rtype rt, void *prestriction)
 {
+	if (prestriction == nullptr)
+		return;
 	switch (rt) {
 	case RES_AND:
 	case RES_OR:
@@ -375,6 +379,8 @@ SRestriction *SRestriction::dup() const
 
 void restriction_free(RESTRICTION *prestriction)
 {
+	if (prestriction == nullptr)
+		return;
 	restriction_free_by_type(prestriction->rt, prestriction->pres);
 	free(prestriction);
 }

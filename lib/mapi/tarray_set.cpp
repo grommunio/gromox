@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH linking exception
+// SPDX-FileCopyrightText: 2021-2026 grommunio GmbH
+// This file is part of Gromox.
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -22,6 +24,8 @@ TARRAY_SET* tarray_set_init()
 
 void tarray_set_free(TARRAY_SET *pset)
 {
+	if (pset == nullptr)
+		return;
 	for (size_t i = 0; i < pset->count; ++i)
 		if (NULL != pset->pparray[i]) {
 			tpropval_array_free(pset->pparray[i]);
