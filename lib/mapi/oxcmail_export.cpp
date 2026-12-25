@@ -905,15 +905,15 @@ static GX_WUR ec_error_t omv_smime_signed_fold(vmime::bodyPart &vmsg,
 		else
 			*exfield = std::move(*f);
 	}
-	/* Keep the signed entity byte-for-byte; the signature covers it. */
-	auto sep = blob.find("\r\n\r\n");
-	size_t sep_len = 4;
-	if (sep == blob.npos) {
-		sep = blob.find("\n\n");
-		sep_len = 2;
-	}
+	/*
+	 * Keep the signed entity byte-for-byte; the signature covers it.
+	 * grommunio-web stores LF in the outer headers and CRLF further in, so
+	 * canonicalize before looking for the end of the headers.
+	 */
+	auto canon = omv_crlf(blob);
+	auto sep = canon.find("\r\n\r\n");
 	vmsg.getBody()->setContents(vmime::make_shared<vmime::stringContentHandler>(
-		sep != blob.npos ? blob.substr(sep + sep_len) : std::string()));
+		sep != canon.npos ? canon.substr(sep + 4) : std::string()));
 	return ecSuccess;
 }
 
