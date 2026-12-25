@@ -648,6 +648,7 @@ struct GX_EXPORT tAttachment : public NS_Types {
 	std::optional<int32_t> Size;
 	std::optional<sTimePoint> LastModifiedTime; ///< PR_LAST_MODIFICATION_TIME
 	std::optional<bool> IsInline; ///< PR_ATTACH_FLAGS & ATT_MHTML_REF
+	std::optional<mapitime_t> CreationTime; ///< PR_CREATION_TIME, internal
 
 	void serialize(tinyxml2::XMLElement *) const;
 };
@@ -1722,6 +1723,8 @@ struct GX_EXPORT tIntervalRecurrencePatternBase : public tRecurrencePatternBase 
 
 /**
  * Types.xsd:4577
+ *
+ * @Interval: Years between occurrences (not in the XML type)
  */
 struct GX_EXPORT tRelativeYearlyRecurrencePattern : public tRecurrencePatternBase {
 	static constexpr char NAME[] = "RelativeYearlyRecurrence";
@@ -1729,6 +1732,7 @@ struct GX_EXPORT tRelativeYearlyRecurrencePattern : public tRecurrencePatternBas
 	std::string DaysOfWeek;
 	Enum::DayOfWeekIndexType DayOfWeekIndex;
 	Enum::MonthNamesType Month;
+	int Interval = 1;
 
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -1741,12 +1745,15 @@ struct GX_EXPORT tRelativeYearlyRecurrencePattern : public tRecurrencePatternBas
 
 /**
  * Types.xsd:4589
+ *
+ * @Interval: Years between occurrences (not in the XML type)
  */
 struct GX_EXPORT tAbsoluteYearlyRecurrencePattern : public tRecurrencePatternBase {
 	static constexpr char NAME[] = "AbsoluteYearlyRecurrence";
 
 	int DayOfMonth;
 	Enum::MonthNamesType Month;
+	int Interval = 1;
 
 	void serialize(tinyxml2::XMLElement *) const;
 
@@ -2433,7 +2440,7 @@ struct GX_EXPORT tCalendarView final : public tBasePagingType {
 	RESTRICTION* restriction(const sGetNameId&) const override;
 
 	static RESTRICTION *datefilter(const sTimePoint &, enum relop, const sGetNameId &);
-	static RESTRICTION *window(const sTimePoint *, const sTimePoint *, const sGetNameId &);
+	static SRestriction *window(const sTimePoint *, const sTimePoint *, const sGetNameId &, bool strict = false);
 
 	private:
 	static RESTRICTION *recurfilter(const sTimePoint *, const sTimePoint *, const sGetNameId &);
@@ -2593,6 +2600,9 @@ struct GX_EXPORT tContact : public tItem {
 	                             const std::optional<std::string>&);
 
 	static void genFields(sShape&);
+	static void declareEmailBook(sShape &);
+	static std::vector<gromox::proptag_t> emailBookTags(const sShape &);
+	static void genEmailBook(sShape &, const TPROPVAL_ARRAY &);
 };
 
 struct GX_EXPORT tItemChange {
@@ -5311,5 +5321,6 @@ extern GX_EXPORT void putSensitivity(uint32_t idx, sShape &);
 extern GX_EXPORT void putDate(proptag_t, time_point, bool local, sShape &);
 extern GX_EXPORT void putPercentComplete(double pc, sShape &);
 extern GX_EXPORT void putStrArray(proptag_t, const std::vector<std::string> &, sShape &);
+extern GX_EXPORT tTaskRecurrence taskRecurrenceOf(const RECURRENCE_PATTERN &);
 
 }

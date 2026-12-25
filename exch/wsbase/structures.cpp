@@ -375,8 +375,10 @@ tRecurrencePattern get_recurrence_pattern(const RECURRENCE_PATTERN& recur_pat)
 		}
 		if (recur_pat.slidingflag)
 			return tYearlyRegeneratingPattern(recur_pat.period);
-		return tAbsoluteYearlyRecurrencePattern(recur_pat.pts.dayofmonth,
-				Enum::MonthNamesType(static_cast<uint8_t>(itime.month - 1)));
+		tAbsoluteYearlyRecurrencePattern yearly(recur_pat.pts.dayofmonth,
+			Enum::MonthNamesType(static_cast<uint8_t>(itime.month - 1)));
+		yearly.Interval = recur_pat.period / 12;
+		return yearly;
 	}
 	case rptMonthNth:
 	case rptHjMonthNth: {
@@ -392,8 +394,10 @@ tRecurrencePattern get_recurrence_pattern(const RECURRENCE_PATTERN& recur_pat)
 		}
 		if (recur_pat.slidingflag)
 			return tYearlyRegeneratingPattern(recur_pat.period);
-		return tRelativeYearlyRecurrencePattern(daysofweek, dayofweekindex,
-				Enum::MonthNamesType(static_cast<uint8_t>(itime.month - 1)));
+		tRelativeYearlyRecurrencePattern yearly(daysofweek, dayofweekindex,
+			Enum::MonthNamesType(static_cast<uint8_t>(itime.month - 1)));
+		yearly.Interval = recur_pat.period / 12;
+		return yearly;
 	}
 	default:
 		throw InputError(E3110);
@@ -2427,6 +2431,9 @@ tAttachment::tAttachment(const sAttachmentId& aid, const sShape& shape)
 	fromProp(shape.get(PR_ATTACH_CONTENT_ID), ContentId);
 	fromProp(shape.get(PR_ATTACH_SIZE), Size);
 	fromProp(shape.get(PR_LAST_MODIFICATION_TIME), LastModifiedTime);
+	auto made = shape.get<const mapitime_t>(PR_CREATION_TIME);
+	if (made != nullptr)
+		CreationTime = *made;
 	auto flags = shape.get<const uint32_t>(PR_ATTACH_FLAGS);
 	if (flags != nullptr && *flags & ATT_MHTML_REF)
 		IsInline = true;
@@ -2919,7 +2926,9 @@ tCalendarEvent::tCalendarEvent(const freebusy_event& fb_event,
  *
  * @param      time      Timestamp to filter by
  * @param      op        relop::ge for the beginning of the time range,
- *                       relop::lt or relop::le for its end
+ *                       relop::lt or relop::le for its end. relop::gt for
+ *                       a beginning that leaves out what ends there; an
+ *                       event without duration that starts there stays.
  * @param      getId     Function to retrieve named property IDs
  *
  * @return     Pointer to restriction or nullptr if no condition is set
@@ -2931,14 +2940,25 @@ RESTRICTION* tCalendarView::datefilter(const sTimePoint& time, enum relop op, co
 		endName   = {MNID_ID, PSETID_Appointment, PidLidAppointmentEndWhole};
 	// Counterintuitive: the window start is tested against the end of
 	// the event and vice versa
-	const PROPERTY_NAME &tagName = op == relop::ge ? endName : startName;
+	const PROPERTY_NAME &tagName = op == relop::ge || op == relop::gt ?
+	                               endName : startName;
 	RESTRICTION *res = context::construct<RESTRICTION>();
 	res->rt = mapi_rtype::property;
 	res->prop = context::construct<RESTRICTION_PROPERTY>();
 	res->prop->relop = op;
 	res->prop->proptag = res->prop->propval.proptag = PROP_TAG(PT_SYSTIME, getId(tagName));
 	res->prop->propval.pvalue = context::construct<uint64_t>(time.toNT());
-	return res;
+	if (op != relop::gt)
+		return res;
+
+	auto within = context::construct<SRestriction>();
+	within->rt = mapi_rtype::property;
+	within->prop = context::construct<SPropertyRestriction>();
+	within->prop->relop = relop::ge;
+	within->prop->proptag = within->prop->propval.proptag =
+		PROP_TAG(PT_SYSTIME, getId(startName));
+	within->prop->propval.pvalue = context::construct<mapitime_t>(time.toNT());
+	return tRestriction::any(res, within);
 }
 
 /**
@@ -3049,17 +3069,21 @@ RESTRICTION *tCalendarView::recurfilter(const sTimePoint *StartDate,
  * @start:   Start of the window or nullptr
  * @end:     End of the window or nullptr
  * @getId:   Function to retrieve named property IDs
+ * @strict:  Leave out what ends at @start, and make no exception
+ *           for a window without length. An item without duration that
+ *           starts at @start stays.
  *
  * Returns a restriction, or nullptr if no window is set.
  */
 RESTRICTION *tCalendarView::window(const sTimePoint *start,
-    const sTimePoint *end, const sGetNameId &getId)
+    const sTimePoint *end, const sGetNameId &getId, bool strict)
 {
+	auto start_op = strict ? relop::gt : relop::ge;
 	/* EndDate is exclusive, except in a zero-length view */
 	auto end_op = relop::lt;
-	if (start && end && start->toNT() == end->toNT())
+	if (!strict && start && end && start->toNT() == end->toNT())
 		end_op = relop::le;
-	auto startRes = start ? datefilter(*start, relop::ge, getId) : nullptr;
+	auto startRes = start ? datefilter(*start, start_op, getId) : nullptr;
 	auto endRes   = end   ? datefilter(*end, end_op, getId) : nullptr;
 	return tRestriction::any(tRestriction::all(startRes, endRes),
 	       recurfilter(start, end, getId));
@@ -3210,6 +3234,203 @@ void tContact::genFields(sShape& shape)
 		if ((tag = shape.tag(ec.disp)) && !shape.writes(tag))
 			shape.write(TAGGED_PROPVAL{tag, addr});
 	}
+}
+
+namespace {
+
+/* MS-OXOCNTC v21 §2.2.1.2.11 */
+const PROPERTY_NAME NtBookEmailList = {MNID_ID, PSETID_Address, PidLidAddressBookProviderEmailList};
+const PROPERTY_NAME NtBookArrayType = {MNID_ID, PSETID_Address, PidLidAddressBookProviderArrayType};
+constexpr uint32_t bookEmailSlots = 3, bookSlots = 6;
+
+/* PidLidEmailNOriginalDisplayName and PidLidEmailNOriginalEntryId */
+const struct {
+	const PROPERTY_NAME &addr, &type, &disp;
+	PROPERTY_NAME origName, origEntry;
+} bookSlotNames[bookEmailSlots] = {
+	{
+		NtEmailAddress1, NtEmailAddressType1, NtEmailDisplayName1,
+		{MNID_ID, PSETID_Address, PidLidEmail1OriginalDisplayName},
+		{MNID_ID, PSETID_Address, PidLidEmail1OriginalEntryId}
+	},
+	{
+		NtEmailAddress2, NtEmailAddressType2, NtEmailDisplayName2,
+		{MNID_ID, PSETID_Address, PidLidEmail2OriginalDisplayName},
+		{MNID_ID, PSETID_Address, PidLidEmail2OriginalEntryId}
+	},
+	{
+		NtEmailAddress3, NtEmailAddressType3, NtEmailDisplayName3,
+		{MNID_ID, PSETID_Address, PidLidEmail3OriginalDisplayName},
+		{MNID_ID, PSETID_Address, PidLidEmail3OriginalEntryId}
+	},
+};
+
+/* Return the text that is about to be written under a name, else nullptr */
+const char *writtenText(const sShape &shape, const PROPERTY_NAME &name)
+{
+	if (shape.tag(name) == 0)
+		return nullptr;
+	const auto *prop = shape.writes(name);
+	return prop != nullptr && prop->proptag != 0 ?
+	       static_cast<const char *>(prop->pvalue) : nullptr;
+}
+
+/* Check whether a name with a known id is about to be removed */
+bool removesName(const sShape &shape, const PROPERTY_NAME &name)
+{
+	auto tag = shape.tag(name);
+	const auto &gone = shape.remove_vec();
+	return PROP_ID(tag) != 0 && ct_contains(gone, tag);
+}
+
+/* Remove a name with a known id. A new item has nothing to remove. */
+void removeName(sShape &shape, const PROPERTY_NAME &name)
+{
+	auto tag = shape.tag(name);
+	if (PROP_ID(tag) != 0)
+		shape.remove(tag);
+}
+
+/* Build a one-off entry id of an SMTP address, nullptr if it cannot be made */
+BINARY *mkOneOff(const char *name, const char *addr)
+{
+	ONEOFF_ENTRYID_view oneoff;
+	oneoff.ctrl_flags    = MAPI_ONE_OFF_NO_RICH_INFO | MAPI_ONE_OFF_UNICODE;
+	oneoff.pdisplay_name = name;
+	oneoff.paddress_type = "SMTP";
+	oneoff.pmail_address = addr;
+	EXT_PUSH ep;
+	if (!ep.init(nullptr, 0, EXT_FLAG_UTF16) ||
+	    ep.p_oneoff_eid(oneoff) != pack_result::ok)
+		return nullptr;
+	auto data = context::alloc<char>(ep.m_offset);
+	memcpy(data, ep.m_udata, ep.m_offset);
+	return context::construct<BINARY>(BINARY{ep.m_offset, {data}});
+}
+
+} /* anonymous namespace */
+
+/**
+ * Declare the names that genEmailBook writes
+ *
+ * @shape: Shape to add the names to
+ *
+ * Does nothing unless the shape names an e-mail address slot.
+ */
+void tContact::declareEmailBook(sShape &shape)
+{
+	if (std::none_of(std::begin(bookSlotNames), std::end(bookSlotNames),
+	    [&](const auto &slot) { return shape.tag(slot.addr) != 0; }))
+		return;
+	auto declare = [&](const PROPERTY_NAME &name, proptype_t type) {
+		if (shape.tag(name) == 0)
+			shape.add(name, type);
+	};
+	declare(NtBookEmailList, PT_MV_LONG);
+	declare(NtBookArrayType, PT_LONG);
+	for (const auto &s : bookSlotNames) {
+		declare(s.origName, PT_UNICODE);
+		declare(s.origEntry, PT_BINARY);
+	}
+}
+
+/**
+ * Return the tags that genEmailBook needs of the stored contact
+ *
+ * @shape: Shape with resolved names
+ *
+ * Returns the tags to load, or empty if no e-mail address slot changes.
+ */
+std::vector<proptag_t> tContact::emailBookTags(const sShape &shape)
+{
+	std::vector<proptag_t> tags;
+	if (PROP_ID(shape.tag(NtBookArrayType)) == 0)
+		return tags;
+	bool touched = false;
+	for (const auto &s : bookSlotNames) {
+		auto tag = shape.tag(s.addr);
+		if (PROP_ID(tag) == 0)
+			continue;
+		tags.emplace_back(tag);
+		touched |= writtenText(shape, s.addr) != nullptr ||
+		           removesName(shape, s.addr);
+	}
+	if (!touched)
+		return {};
+	tags.emplace_back(shape.tag(NtBookArrayType));
+	return tags;
+}
+
+/**
+ * Generate the address book properties of the e-mail slots
+ *
+ * @shape:  Shape with the written and removed slots.
+ * @before: Stored properties named by emailBookTags. Empty
+ *          for a new contact.
+ *
+ * Outlook offers a contact as recipient only if the provider list and
+ * mask name a slot. A written slot also gets its original display name
+ * and a one-off entry id. A removed slot loses both. The names must have
+ * been declared with declareEmailBook.
+ */
+void tContact::genEmailBook(sShape &shape, const TPROPVAL_ARRAY &before)
+{
+	if (shape.tag(NtBookArrayType) == 0)
+		return;
+	auto stored = before.get<const uint32_t>(shape.tag(NtBookArrayType));
+	/* The bits of the fax numbers stay as they are */
+	uint32_t mask = stored != nullptr ? *stored & ((1U << bookSlots) - 1) &
+	                ~((1U << bookEmailSlots) - 1) : 0;
+	bool touched = false;
+	for (uint32_t k = 0; k < bookEmailSlots; ++k) {
+		const auto &s = bookSlotNames[k];
+		auto addr = writtenText(shape, s.addr);
+		if (addr != nullptr && *addr == '\0')
+			addr = nullptr;
+		if (addr == nullptr && !removesName(shape, s.addr)) {
+			auto old = before.get<const char>(shape.tag(s.addr));
+			if (old != nullptr && *old != '\0')
+				mask |= 1U << k;
+			continue;
+		}
+		touched = true;
+		if (addr == nullptr) {
+			removeName(shape, s.origName);
+			removeName(shape, s.origEntry);
+			continue;
+		}
+		mask |= 1U << k;
+		if (writtenText(shape, s.origName) == nullptr)
+			shape.write(s.origName, TAGGED_PROPVAL{PT_UNICODE,
+				deconst(addr)});
+		if (shape.writes(s.origEntry) != nullptr &&
+		    shape.writes(s.origEntry)->proptag != 0)
+			continue;
+		auto type  = writtenText(shape, s.type);
+		auto name  = writtenText(shape, s.disp);
+		auto entry = type != nullptr && strcasecmp(type, "SMTP") != 0 ?
+		             nullptr : mkOneOff(name != nullptr ? name : addr, addr);
+		if (entry != nullptr)
+			shape.write(s.origEntry, TAGGED_PROPVAL{PT_BINARY, entry});
+		else
+			removeName(shape, s.origEntry);
+	}
+	if (!touched)
+		return;
+	if (mask == 0) {
+		removeName(shape, NtBookEmailList);
+		removeName(shape, NtBookArrayType);
+		return;
+	}
+	auto list = context::construct<LONG_ARRAY>();
+	list->pl  = context::alloc<uint32_t>(bookSlots);
+	list->count = 0;
+	for (uint32_t k = 0; k < bookSlots; ++k)
+		if (mask & (1U << k))
+			list->pl[list->count++] = k;
+	shape.write(NtBookEmailList, TAGGED_PROPVAL{PT_MV_LONG, list});
+	shape.write(NtBookArrayType, TAGGED_PROPVAL{PT_LONG,
+		context::construct<uint32_t>(mask)});
 }
 
 /**
@@ -5537,6 +5758,21 @@ namespace gromox::wsbase::Structures {
  * that go beyond one property write. Values are copied. A named
  * property must be registered in the shape and resolved.
  */
+
+/**
+ * Return the pattern and range of a stored recurrence pattern
+ *
+ * @rp: Pattern of PidLidTaskRecurrence
+ *
+ * Returns the recurrence that a task shows for it.
+ */
+tTaskRecurrence taskRecurrenceOf(const RECURRENCE_PATTERN &rp)
+{
+	tTaskRecurrence rec;
+	rec.TaskRecurrencePattern = get_recurrence_pattern(rp);
+	rec.RecurrenceRange = get_recurrence_range(rp);
+	return rec;
+}
 
 /**
  * Write the text form of an HTML body

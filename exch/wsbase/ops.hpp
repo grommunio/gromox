@@ -3,6 +3,7 @@
 #include <ctime>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -21,6 +22,25 @@ using sMoveCopyItemResponse = std::variant<Structures::mCopyItemResponse, Struct
  */
 using res_builder  = RESTRICTION *(*)(void *arg, const Structures::sGetNameId &, const Structures::sGetEssdn &);
 using sort_builder = SORTORDER_SET *(*)(void *arg, const Structures::sGetNameId &);
+
+/**
+ * What get_attachment loads besides the properties of the attachment
+ * @content:    Bytes of a file attachment
+ * @exported:   Embedded item as text: iCalendar for an appointment, vCard for
+ *              a contact, MIME for anything else
+ * @item_shape: Shape to load the embedded item with, by its message class.
+ *              Unset or a null result: the item is not loaded.
+ */
+struct GX_EXPORT attachment_opts {
+	bool content = false, exported = false;
+	Structures::sShape *(*item_shape)(void *arg, const char *msgclass) = nullptr;
+	void *arg = nullptr;
+};
+
+struct GX_EXPORT attachment_data {
+	Structures::sAttachment att;
+	std::string exported, exported_type;
+};
 
 struct GX_EXPORT find_query {
 	Structures::sFolderSpec folder;
@@ -118,6 +138,10 @@ extern GX_EXPORT Structures::mExecuteSearchResponse execute(const Structures::mE
 extern GX_EXPORT sMoveCopyFolderResponse execute(const Structures::mBaseMoveCopyFolder &, const context &);
 extern GX_EXPORT sMoveCopyItemResponse execute(const Structures::mBaseMoveCopyItem &, const context &);
 extern GX_EXPORT Structures::sFolder update_folder(const context &, const Structures::sFolderSpec &, const folder_patch &);
+extern GX_EXPORT std::vector<Structures::sAttachment> list_attachments(const context &, const Structures::sMessageEntryId &);
+extern GX_EXPORT attachment_data get_attachment(const context &, const Structures::sAttachmentId &, const attachment_opts &);
+extern GX_EXPORT Structures::sAttachmentId create_attachment(const context &, const Structures::sMessageEntryId &, const TPROPVAL_ARRAY &props);
+extern GX_EXPORT void set_contact_photo(const context &, const Structures::sMessageEntryId &, std::string_view image, const char *mime, const char *filename);
 extern GX_EXPORT std::optional<std::string> load_user_photo(const context &, const std::string &dir);
 extern GX_EXPORT find_result find_items(const context &, const find_query &, Structures::sShape &);
 extern GX_EXPORT find_result find_items(const context &, const find_query &, Structures::sShape &, const Structures::tBasePagingType *, Structures::tFindResponsePagingAttributes *);

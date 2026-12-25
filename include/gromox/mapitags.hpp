@@ -1101,6 +1101,8 @@ enum {
 	PidLidMailingAdress = 0x8022,  // PT_UNICODE
 	PidLidPostalAddressIndex = 0x8022, // PT_LONG
 	dispidEmailList = 0x8027,
+	PidLidAddressBookProviderEmailList = 0x8028,
+	PidLidAddressBookProviderArrayType = 0x8029,
 	PidLidYomiFirstName = 0x802C,
 	PidLidYomiLastName = 0x802D,
 	PidLidYomiCompanyName = 0x802E,
@@ -1119,12 +1121,18 @@ enum {
 	PidLidEmail1DisplayName = 0x8080,
 	PidLidEmail1AddressType = 0x8082,
 	PidLidEmail1EmailAddress = 0x8083,
+	PidLidEmail1OriginalDisplayName = 0x8084,
+	PidLidEmail1OriginalEntryId = 0x8085,
 	PidLidEmail2DisplayName = 0x8090,
 	PidLidEmail2AddressType = 0x8092,
 	PidLidEmail2EmailAddress = 0x8093,
+	PidLidEmail2OriginalDisplayName = 0x8094,
+	PidLidEmail2OriginalEntryId = 0x8095,
 	PidLidEmail3DisplayName = 0x80A0,
 	PidLidEmail3AddressType = 0x80A2,
 	PidLidEmail3EmailAddress = 0x80A3,
+	PidLidEmail3OriginalDisplayName = 0x80A4,
+	PidLidEmail3OriginalEntryId = 0x80A5,
 	PidLidFreeBusyLocation = 0x80D8,
 
 	/* PSETID_Task */
