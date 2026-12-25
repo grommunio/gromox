@@ -643,8 +643,12 @@ static int exm_packet(std::string &&buf)
 		if (ep.g_str(&im_std) != pack_result::ok ||
 		    ep.g_str(&reserved) != pack_result::ok)
 			throw YError("PG-1113");
-		reserved = {};
-		return exm_message(obd, ctnt, im_std);
+		reserved.clear();
+		reserved.shrink_to_fit();
+		ep = {};
+		buf.clear();
+		buf.shrink_to_fit();
+		return exm_message(obd, ctnt, std::move(im_std));
 	}
 	throw YError("PG-1117: unknown obd.mapitype %u", static_cast<unsigned int>(obd.mapitype));
 }
