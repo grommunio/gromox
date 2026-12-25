@@ -107,6 +107,8 @@ static std::optional<std::counting_semaphore<>> g_autoupg_limiter;
 std::atomic<unsigned int> g_exmdb_schema_upgrades, g_exmdb_search_nice;
 std::atomic<unsigned int> g_exmdb_pvt_folder_softdel, g_exmdb_max_sqlite_spares;
 std::atomic<unsigned long long> g_sqlite_busy_timeout_ns;
+std::atomic<unsigned int> g_exmdb_msgid_index_batch{256}, g_exmdb_msgid_index_pause_ms{250};
+static pthread_t g_msgid_backfill_tid;
 std::string exmdb_eph_prefix;
 
 static bool dbase_is_purgable(const db_base &, time_point);
@@ -598,7 +600,7 @@ table_node::table_node(const table_node &o, clone_t) :
 	prestriction(o.prestriction), psorts(o.psorts),
 	instance_tag(o.instance_tag), extremum_tag(o.extremum_tag),
 	header_id(o.header_id), accel_tag(o.accel_tag), accel_dir(o.accel_dir),
-	b_search(o.b_search), b_hint(o.b_hint)
+	b_search(o.b_search), b_hint(o.b_hint), parked(o.parked)
 {}
 
 table_node::~table_node()
@@ -674,6 +676,441 @@ db_handle db_base::get_db(const char* dir, DB_TYPE type)
 	return hdb;
 }
 
+/*
+ * running message counts per (is_associated, is_deleted).
+ *
+ * A store table load (zcore, i.e. every grommunio-web request) asks for all
+ * store properties, among them PR_CONTENT_COUNT, PR_ASSOC_CONTENT_COUNT,
+ * PR_DELETED_MSG_COUNT and PR_DELETED_ASSOC_MSG_COUNT. Each was a separate
+ * SELECT COUNT(*) over the messages table through assoc_index plus a row
+ * lookup per message for is_deleted: ~3500 page reads per load for 121k
+ * messages, seconds on a cold page cache. Triggers now keep the four counts in
+ * store_msgcount within the transaction of every change (cascades included);
+ * cu_get_store_msgcount reads them. assoc_deleted_index makes the
+ * fallback count index-only. Set up (and counted) in one transaction; set up
+ * again and recounted whenever a part is missing, e.g. after a schema upgrade
+ * rebuilt the messages table (which drops its triggers). Checked at every
+ * open rather than being a dbop_sqlite schema version, so that triggers lost
+ * that way are set up again.
+ */
+static bool sql_prep_ok(sqlite3 *db, const char *query)
+{
+	sqlite3_stmt *st = nullptr;
+	auto ret = sqlite3_prepare_v2(db, query, -1, &st, nullptr);
+	sqlite3_finalize(st);
+	return ret == SQLITE_OK;
+}
+
+static void db_engine_store_msgcount(sqlite3 *db, const char *dir)
+{
+	/* only schemas with both columns (current private and public stores) */
+	if (!sql_prep_ok(db, "SELECT is_associated, is_deleted FROM messages LIMIT 0"))
+		return;
+	{
+		auto st = gx_sql_prep(db, "SELECT COUNT(*) FROM sqlite_master WHERE "
+		          "(type='index' AND name='assoc_deleted_index') OR "
+		          "(type='table' AND name='store_msgcount') OR (type='trigger' AND "
+		          "name IN ('store_msgcount_ins','store_msgcount_del','store_msgcount_upd'))");
+		if (st != nullptr && st.step() == SQLITE_ROW && sqlite3_column_int64(st, 0) == 5)
+			return;
+	}
+	static constexpr char ddl[] =
+		"CREATE INDEX IF NOT EXISTS assoc_deleted_index ON messages(is_associated, is_deleted);"
+		"CREATE TABLE IF NOT EXISTS store_msgcount (is_associated INTEGER NOT NULL,"
+		" is_deleted INTEGER NOT NULL, n INTEGER NOT NULL,"
+		" PRIMARY KEY (is_associated, is_deleted)) WITHOUT ROWID;"
+		"DROP TRIGGER IF EXISTS store_msgcount_ins;"
+		"DROP TRIGGER IF EXISTS store_msgcount_del;"
+		"DROP TRIGGER IF EXISTS store_msgcount_upd;"
+		"DELETE FROM store_msgcount;"
+		"INSERT INTO store_msgcount VALUES (0,0,0),(0,1,0),(1,0,0),(1,1,0);"
+		"UPDATE store_msgcount SET n=(SELECT COUNT(*) FROM messages AS m WHERE"
+		" m.is_associated=store_msgcount.is_associated AND m.is_deleted=store_msgcount.is_deleted);"
+		"CREATE TRIGGER store_msgcount_ins AFTER INSERT ON messages BEGIN"
+		" UPDATE store_msgcount SET n=n+1 WHERE is_associated=NEW.is_associated AND is_deleted=NEW.is_deleted; END;"
+		"CREATE TRIGGER store_msgcount_del AFTER DELETE ON messages BEGIN"
+		" UPDATE store_msgcount SET n=n-1 WHERE is_associated=OLD.is_associated AND is_deleted=OLD.is_deleted; END;"
+		"CREATE TRIGGER store_msgcount_upd AFTER UPDATE OF is_associated, is_deleted ON messages"
+		" WHEN OLD.is_associated IS NOT NEW.is_associated OR OLD.is_deleted IS NOT NEW.is_deleted BEGIN"
+		" UPDATE store_msgcount SET n=n-1 WHERE is_associated=OLD.is_associated AND is_deleted=OLD.is_deleted;"
+		" UPDATE store_msgcount SET n=n+1 WHERE is_associated=NEW.is_associated AND is_deleted=NEW.is_deleted; END;";
+	auto start = tp_now();
+	auto txn = gx_sql_begin(db, txn_mode::write);
+	if (!txn) {
+		mlog(LV_ERR, "E-5901: store msgcount %s: cannot begin a transaction", dir);
+		return;
+	}
+	if (gx_sql_exec(db, ddl) != SQLITE_OK || txn.commit() != SQLITE_OK) {
+		mlog(LV_ERR, "E-5902: store msgcount %s: set-up failed, store counts are computed", dir);
+		return;
+	}
+	auto secs = std::chrono::duration<double>(tp_now() - start).count();
+	mlog(LV_NOTICE, "exmdb: %s: running message counts set up in %.2fs", dir, secs);
+}
+
+/*
+ * running message counts per folder.
+ *
+ * PR_CONTENT_COUNT, PR_ASSOC_CONTENT_COUNT and PR_CONTENT_UNREAD of a folder
+ * were a SELECT COUNT(*) per folder and property, through
+ * parent_read_assoc_index plus one row lookup per message for is_deleted: a
+ * hierarchy table of 81 folders with these columns took 9.2 s on a cold page
+ * cache for a mailbox of 121k messages, and every folder tree load pays it.
+ * Triggers keep the counts per (folder, is_associated, is_deleted, read or
+ * not) in folder_msgcount within the transaction of every insert, delete,
+ * move, soft-delete, restore and read-state change (cascades included);
+ * cu_folder_counts reads them. Messages without a parent folder (embedded
+ * ones) and rows with NULL flags are not counted, as before (the queries
+ * never matched them). Set up and counted in one transaction, again whenever
+ * a part is missing (e.g. after a schema upgrade rebuilt the messages table).
+ */
+static void db_engine_folder_msgcount(sqlite3 *db, const char *dir)
+{
+	if (!sql_prep_ok(db, "SELECT parent_fid, is_associated, is_deleted, read_state FROM messages LIMIT 0"))
+		return;
+	{
+		auto st = gx_sql_prep(db, "SELECT COUNT(*) FROM sqlite_master WHERE "
+		          "(type='table' AND name='folder_msgcount') OR (type='trigger' AND "
+		          "name IN ('folder_msgcount_ins','folder_msgcount_del','folder_msgcount_upd'))");
+		if (st != nullptr && st.step() == SQLITE_ROW && sqlite3_column_int64(st, 0) == 4)
+			return;
+	}
+#define NFC_KEY(r) r ".parent_fid, " r ".is_associated, " r ".is_deleted, COALESCE(" r ".read_state, 0) <> 0"
+#define NFC_COUNTED(r) r ".parent_fid IS NOT NULL AND " r ".is_associated IS NOT NULL AND " r ".is_deleted IS NOT NULL"
+#define NFC_DEC(r) "UPDATE folder_msgcount SET n=n-1 WHERE folder_id=" r ".parent_fid AND " \
+	"is_associated=" r ".is_associated AND is_deleted=" r ".is_deleted AND " \
+	"is_read=(COALESCE(" r ".read_state, 0) <> 0);"
+#define NFC_INC(r) "INSERT INTO folder_msgcount SELECT " NFC_KEY(r) ", 1 WHERE " NFC_COUNTED(r) \
+	" ON CONFLICT (folder_id, is_associated, is_deleted, is_read) DO UPDATE SET n=n+1;"
+	static constexpr char ddl[] =
+		"CREATE TABLE IF NOT EXISTS folder_msgcount (folder_id INTEGER NOT NULL,"
+		" is_associated INTEGER NOT NULL, is_deleted INTEGER NOT NULL,"
+		" is_read INTEGER NOT NULL, n INTEGER NOT NULL,"
+		" PRIMARY KEY (folder_id, is_associated, is_deleted, is_read)) WITHOUT ROWID;"
+		"DROP TRIGGER IF EXISTS folder_msgcount_ins;"
+		"DROP TRIGGER IF EXISTS folder_msgcount_del;"
+		"DROP TRIGGER IF EXISTS folder_msgcount_upd;"
+		"DELETE FROM folder_msgcount;"
+		"INSERT INTO folder_msgcount SELECT " NFC_KEY("m") ", COUNT(*) FROM messages AS m"
+		" WHERE " NFC_COUNTED("m") " GROUP BY 1, 2, 3, 4;"
+		"CREATE TRIGGER folder_msgcount_ins AFTER INSERT ON messages BEGIN " NFC_INC("NEW") " END;"
+		"CREATE TRIGGER folder_msgcount_del AFTER DELETE ON messages BEGIN " NFC_DEC("OLD") " END;"
+		"CREATE TRIGGER folder_msgcount_upd AFTER UPDATE OF parent_fid, is_associated, is_deleted, read_state"
+		" ON messages WHEN OLD.parent_fid IS NOT NEW.parent_fid OR OLD.is_associated IS NOT NEW.is_associated"
+		" OR OLD.is_deleted IS NOT NEW.is_deleted OR (COALESCE(OLD.read_state, 0) <> 0) IS NOT"
+		" (COALESCE(NEW.read_state, 0) <> 0) BEGIN " NFC_DEC("OLD") " " NFC_INC("NEW") " END;";
+#undef NFC_KEY
+#undef NFC_COUNTED
+#undef NFC_DEC
+#undef NFC_INC
+	auto start = tp_now();
+	auto txn = gx_sql_begin(db, txn_mode::write);
+	if (!txn) {
+		mlog(LV_ERR, "E-5904: folder msgcount %s: cannot begin a transaction", dir);
+		return;
+	}
+	if (gx_sql_exec(db, ddl) != SQLITE_OK || txn.commit() != SQLITE_OK) {
+		mlog(LV_ERR, "E-5905: folder msgcount %s: set-up failed, folder counts are computed", dir);
+		return;
+	}
+	auto secs = std::chrono::duration<double>(tp_now() - start).count();
+	mlog(LV_NOTICE, "exmdb: %s: running folder counts set up in %.2fs", dir, secs);
+}
+
+/*
+ * Message-ID index.
+ *
+ * Finding a message by its Message-ID (a restriction on
+ * PR_INTERNET_MESSAGE_ID, e.g. to find the original of a sent reply, as a
+ * tool that marks originals as answered does) made exmdb read that property of
+ * every message in the folder: 106 s and 326 s for a 66k-message Inbox on a
+ * cold page cache, under the store's read lock, so table loads of that
+ * mailbox waited too (69 s and 89 s). msgid_index maps the normalised
+ * Message-ID (MSGID_NORM_SQL) to the messages carrying it; table.cpp uses
+ * it for restrictions that require an exact Message-ID (see msgid_keys).
+ *
+ * Triggers keep it current from the moment it is set up (one short
+ * transaction, nothing is read); the messages that existed then (message_id
+ * <= 'limit' in msgid_index_state) are added by a background thread in small
+ * paced steps (exmdb_msgid_index_batch messages, then a pause of at least
+ * exmdb_msgid_index_pause_ms and at least twice as long as the step's reads took),
+ * so it never holds the store for long nor takes more than a third of the
+ * disk's time. Until 'next' passes 'limit' the index is not
+ * used and lookups read the messages as before. Set up again (and refilled)
+ * whenever a part is missing, e.g. after a schema upgrade rebuilt
+ * message_properties.
+ *
+ * Returns whether the index is complete.
+ */
+static bool db_engine_msgid_index(sqlite3 *db, const char *dir)
+{
+	if (!sql_prep_ok(db, "SELECT message_id, proptag, propval FROM message_properties LIMIT 0"))
+		return false;
+	{
+		auto st = gx_sql_prep(db, "SELECT COUNT(*) FROM sqlite_master WHERE "
+		          "(type='table' AND name IN ('msgid_index','msgid_index_state')) OR "
+		          "(type='index' AND name='msgid_index_norm') OR (type='trigger' AND "
+		          "name IN ('msgid_index_ins','msgid_index_upd','msgid_index_del'))");
+		if (st != nullptr && st.step() == SQLITE_ROW && sqlite3_column_int64(st, 0) == 6) {
+			st = gx_sql_prep(db, "SELECT (SELECT v FROM msgid_index_state WHERE k='next') >"
+			     " (SELECT v FROM msgid_index_state WHERE k='limit')");
+			return st != nullptr && st.step() == SQLITE_ROW && sqlite3_column_int64(st, 0) == 1;
+		}
+	}
+#define NMI_TAGS "(0x1035001F, 0x1035001E)" /* PR_INTERNET_MESSAGE_ID, _A */
+#define NMI_PUT(r) "INSERT OR REPLACE INTO msgid_index VALUES (" r ".message_id, " r ".proptag, " \
+	MSGID_NORM_SQL(r ".propval") ");"
+	static constexpr char ddl[] =
+		"CREATE TABLE IF NOT EXISTS msgid_index (message_id INTEGER NOT NULL,"
+		" proptag INTEGER NOT NULL, norm TEXT NOT NULL, PRIMARY KEY (message_id, proptag),"
+		" FOREIGN KEY (message_id) REFERENCES messages (message_id) ON DELETE CASCADE ON UPDATE CASCADE)"
+		" WITHOUT ROWID;"
+		"CREATE INDEX IF NOT EXISTS msgid_index_norm ON msgid_index(norm);"
+		"CREATE TABLE IF NOT EXISTS msgid_index_state (k TEXT NOT NULL PRIMARY KEY, v INTEGER NOT NULL) WITHOUT ROWID;"
+		"DROP TRIGGER IF EXISTS msgid_index_ins;"
+		"DROP TRIGGER IF EXISTS msgid_index_upd;"
+		"DROP TRIGGER IF EXISTS msgid_index_del;"
+		"DELETE FROM msgid_index;"
+		"DELETE FROM msgid_index_state;"
+		"INSERT INTO msgid_index_state VALUES ('next', 0),"
+		" ('limit', (SELECT IFNULL(MAX(message_id), 0) FROM messages));"
+		/* REPLACE INTO message_properties fires only the insert trigger, hence INSERT OR REPLACE */
+		"CREATE TRIGGER msgid_index_ins AFTER INSERT ON message_properties"
+		" WHEN NEW.proptag IN " NMI_TAGS " BEGIN " NMI_PUT("NEW") " END;"
+		"CREATE TRIGGER msgid_index_upd AFTER UPDATE OF propval ON message_properties"
+		" WHEN NEW.proptag IN " NMI_TAGS " BEGIN " NMI_PUT("NEW") " END;"
+		"CREATE TRIGGER msgid_index_del AFTER DELETE ON message_properties"
+		" WHEN OLD.proptag IN " NMI_TAGS " BEGIN DELETE FROM msgid_index WHERE"
+		" message_id=OLD.message_id AND proptag=OLD.proptag; END;";
+#undef NMI_PUT
+	auto txn = gx_sql_begin(db, txn_mode::write);
+	if (!txn) {
+		mlog(LV_ERR, "E-5906: msgid index %s: cannot begin a transaction", dir);
+		return false;
+	}
+	if (gx_sql_exec(db, ddl) != SQLITE_OK || txn.commit() != SQLITE_OK) {
+		mlog(LV_ERR, "E-5907: msgid index %s: set-up failed, Message-ID lookups read every message", dir);
+		return false;
+	}
+	mlog(LV_NOTICE, "exmdb: %s: Message-ID index set up, existing messages are added in the background", dir);
+	return false;
+}
+
+/*
+ * per-message change stamp (PidTagMessageChangeSeq).
+ *
+ * midb re-reads every message of a folder (eight properties each) whenever the
+ * folder's PR_LOCAL_COMMIT_TIME_MAX moved since its last sync - on the first
+ * IMAP access after a start, after 30 min of IMAP idle and every 60 min while
+ * in use; for a 66k-message Inbox that held midb's mailbox lock past the IMAP
+ * timeout. Neither PidTagChangeNumber nor PR_LAST_MODIFICATION_TIME can tell
+ * it which messages changed: set_message_properties (EWS, zcore, rules, midb
+ * itself) moves neither. Triggers therefore stamp a message in msg_changeseq
+ * on every write of its properties and every change of its read state,
+ * folder or deleted flag, in the writing transaction, whatever the caller.
+ * A message without a row has not changed since the set-up and reports the
+ * set-up's 'base' (microseconds since 1970 then), so the set-up reads
+ * nothing; stamps start above it and only grow, and a new set-up (e.g. after
+ * a schema upgrade dropped a trigger) gets a new, higher base, so a stamp
+ * never repeats. midb compares the stamps and reads only the messages whose
+ * stamp differs from the one it stored.
+ */
+static void db_engine_msg_changeseq(sqlite3 *db, const char *dir)
+{
+	if (!sql_prep_ok(db, "SELECT message_id, read_state, parent_fid, is_deleted FROM messages LIMIT 0") ||
+	    !sql_prep_ok(db, "SELECT message_id FROM message_properties LIMIT 0"))
+		return;
+	{
+		auto st = gx_sql_prep(db, "SELECT COUNT(*) FROM sqlite_master WHERE "
+		          "(type='table' AND name IN ('msg_changeseq','msg_changeseq_state')) OR (type='trigger' AND "
+		          "name IN ('msg_changeseq_pins','msg_changeseq_pupd','msg_changeseq_pdel',"
+		          "'msg_changeseq_mupd','msg_changeseq_mdel'))");
+		if (st != nullptr && st.step() == SQLITE_ROW && sqlite3_column_int64(st, 0) == 7)
+			return;
+	}
+#define NMS_BUMP(m) "INSERT INTO msg_changeseq VALUES (" m ", (SELECT v FROM msg_changeseq_state" \
+	" WHERE k='base') + 1) ON CONFLICT (message_id) DO UPDATE SET seq=seq+1;"
+	auto base = std::chrono::duration_cast<std::chrono::microseconds>(
+	            std::chrono::system_clock::now().time_since_epoch()).count();
+	auto ddl = fmt::format(
+		"CREATE TABLE IF NOT EXISTS msg_changeseq (message_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);"
+		"CREATE TABLE IF NOT EXISTS msg_changeseq_state (k TEXT NOT NULL PRIMARY KEY, v INTEGER NOT NULL) WITHOUT ROWID;"
+		"DROP TRIGGER IF EXISTS msg_changeseq_pins;"
+		"DROP TRIGGER IF EXISTS msg_changeseq_pupd;"
+		"DROP TRIGGER IF EXISTS msg_changeseq_pdel;"
+		"DROP TRIGGER IF EXISTS msg_changeseq_mupd;"
+		"DROP TRIGGER IF EXISTS msg_changeseq_mdel;"
+		"DELETE FROM msg_changeseq;"
+		"INSERT OR REPLACE INTO msg_changeseq_state VALUES ('base', MAX({},"
+		" IFNULL((SELECT v FROM msg_changeseq_state WHERE k='base'), 0) + 1000000000));"
+		"CREATE TRIGGER msg_changeseq_pins AFTER INSERT ON message_properties BEGIN "
+		NMS_BUMP("NEW.message_id") " END;"
+		"CREATE TRIGGER msg_changeseq_pupd AFTER UPDATE ON message_properties BEGIN "
+		NMS_BUMP("NEW.message_id") " END;"
+		/* not for the rows a message's own deletion cascades to */
+		"CREATE TRIGGER msg_changeseq_pdel AFTER DELETE ON message_properties WHEN EXISTS"
+		" (SELECT 1 FROM messages WHERE message_id=OLD.message_id) BEGIN "
+		NMS_BUMP("OLD.message_id") " END;"
+		"CREATE TRIGGER msg_changeseq_mupd AFTER UPDATE OF read_state, parent_fid, is_deleted ON messages"
+		" WHEN OLD.read_state IS NOT NEW.read_state OR OLD.parent_fid IS NOT NEW.parent_fid OR"
+		" OLD.is_deleted IS NOT NEW.is_deleted BEGIN " NMS_BUMP("NEW.message_id") " END;"
+		"CREATE TRIGGER msg_changeseq_mdel AFTER DELETE ON messages BEGIN"
+		" DELETE FROM msg_changeseq WHERE message_id=OLD.message_id; END;", base);
+#undef NMS_BUMP
+	auto txn = gx_sql_begin(db, txn_mode::write);
+	if (!txn) {
+		mlog(LV_ERR, "E-5910: change stamps %s: cannot begin a transaction", dir);
+		return;
+	}
+	if (gx_sql_exec(db, ddl.c_str()) != SQLITE_OK || txn.commit() != SQLITE_OK) {
+		mlog(LV_ERR, "E-5911: change stamps %s: set-up failed, midb reads whole folders", dir);
+		return;
+	}
+	mlog(LV_NOTICE, "exmdb: %s: message change stamps set up", dir);
+}
+
+/*
+ * One backfill step for the store at @dir: the next exmdb_msgid_index_batch
+ * messages (by message_id, up to 'limit'). Their rows are read first in a
+ * read transaction, which blocks nobody; the write transaction then finds
+ * them in the page cache and is short. Returns how long the reads took (ms),
+ * -1 when the store has nothing left to do: complete, not set up, or a step
+ * failed (then it is resumed when the store is opened again).
+ */
+static long long msgid_backfill_step(const std::string &dir, unsigned int batch, bool is_private)
+{
+	/* opening a store asks exmdb_server::is_private(): this thread has no request environment */
+	exmdb_server::build_env(is_private ? EM_PRIVATE : 0, dir.c_str());
+	auto cl_env = HX::make_scope_exit(exmdb_server::free_env);
+	auto conn = db_engine_get_db(dir.c_str());
+	if (!conn)
+		return -1;
+	auto db = conn->psqlite;
+	uint64_t next = 0, limit = 0;
+	if (!sql_prep_ok(db, "SELECT k, v FROM msgid_index_state"))
+		return -1; /* not set up (E-5907, or a foreign schema) */
+	{
+		auto st = gx_sql_prep(db, "SELECT k, v FROM msgid_index_state");
+		if (st == nullptr)
+			return -1;
+		while (st.step() == SQLITE_ROW) {
+			auto k = reinterpret_cast<const char *>(sqlite3_column_text(st, 0));
+			if (k != nullptr && strcmp(k, "next") == 0)
+				next = st.col_uint64(1);
+			else if (k != nullptr && strcmp(k, "limit") == 0)
+				limit = st.col_uint64(1);
+		}
+	}
+	if (next > limit)
+		return -1;
+	auto t0 = tp_now();
+	uint64_t hi = limit;
+	{
+		auto txn = gx_sql_begin(db, txn_mode::read);
+		if (!txn)
+			return -1;
+		auto st = gx_sql_prep(db, "SELECT message_id FROM messages WHERE message_id>=? AND"
+		          " message_id<=? ORDER BY message_id LIMIT 1 OFFSET ?");
+		if (st == nullptr)
+			return -1;
+		st.bind_int64(1, next);
+		st.bind_int64(2, limit);
+		st.bind_int64(3, std::max(batch, 1U) - 1);
+		if (st.step() == SQLITE_ROW)
+			hi = st.col_uint64(0);
+		/*
+		 * CROSS JOIN keeps messages the outer loop, so each message
+		 * costs two seeks on (message_id, proptag); with a plain range
+		 * on message_properties SQLite reads every property row.
+		 */
+		st = gx_sql_prep(db, "SELECT SUM(LENGTH(p.propval)) FROM messages AS m CROSS JOIN"
+		     " message_properties AS p ON p.message_id=m.message_id AND p.proptag IN " NMI_TAGS
+		     " WHERE m.message_id BETWEEN ? AND ?");
+		if (st == nullptr)
+			return -1;
+		st.bind_int64(1, next);
+		st.bind_int64(2, hi);
+		st.step();
+	}
+	auto read_ms = std::chrono::duration_cast<std::chrono::milliseconds>(tp_now() - t0).count();
+	{
+		auto txn = gx_sql_begin(db, txn_mode::write);
+		if (!txn)
+			return -1;
+		auto st = gx_sql_prep(db, "INSERT OR REPLACE INTO msgid_index SELECT p.message_id, p.proptag, "
+		          MSGID_NORM_SQL("p.propval") " FROM messages AS m CROSS JOIN message_properties AS p"
+		          " ON p.message_id=m.message_id AND p.proptag IN " NMI_TAGS
+		          " WHERE m.message_id BETWEEN ? AND ?");
+		if (st == nullptr)
+			return -1;
+		st.bind_int64(1, next);
+		st.bind_int64(2, hi);
+		if (st.step() != SQLITE_DONE)
+			return -1;
+		st = gx_sql_prep(db, "UPDATE msgid_index_state SET v=? WHERE k='next'");
+		if (st == nullptr)
+			return -1;
+		st.bind_int64(1, hi + 1);
+		if (st.step() != SQLITE_DONE || txn.commit() != SQLITE_OK) {
+			mlog(LV_WARN, "W-5909: msgid index %s: backfill step failed, retried when the store is opened again", dir.c_str());
+			return -1;
+		}
+	}
+	if (hi >= limit) {
+		mlog(LV_NOTICE, "exmdb: %s: Message-ID index complete", dir.c_str());
+		return -1;
+	}
+	return read_ms;
+}
+#undef NMI_TAGS
+
+static void *msgid_backfill_thread(void *)
+{
+	pthread_setname_np(pthread_self(), "msgid_index");
+	std::string last;
+	while (!g_dbeng_stop) {
+		auto batch = g_exmdb_msgid_index_batch.load();
+		long long wait_ms = std::max(g_exmdb_msgid_index_pause_ms.load(), 10U);
+		if (batch > 0) {
+			/* round robin over the open stores that still need it */
+			std::string dir;
+			bool priv = false;
+			{
+				std::lock_guard hhold(g_hash_lock);
+				for (const auto &[k, base] : g_hash_table) {
+					if (base.msgid_index_done || base.reference < 0)
+						continue;
+					if (dir.empty() || (k > last && (dir <= last || k < dir))) {
+						dir = k;
+						priv = base.msgid_private;
+					}
+				}
+			}
+			if (!dir.empty()) {
+				last = dir;
+				auto ms = msgid_backfill_step(dir, batch, priv);
+				if (ms < 0) {
+					/* complete, or not usable until the store is opened again */
+					std::lock_guard hhold(g_hash_lock);
+					auto it = g_hash_table.find(dir);
+					if (it != g_hash_table.end())
+						it->second.msgid_index_done = true;
+				} else if (2 * ms > wait_ms) {
+					/* at most a third of the time reading */
+					wait_ms = 2 * ms;
+				}
+			} else {
+				wait_ms = 5000;
+			}
+		} else {
+			wait_ms = 5000;
+		}
+		for (long long t = 0; t < wait_ms && !g_dbeng_stop; t += 10)
+			usleep(10000);
+	}
+	return nullptr;
+}
+
 /**
  * Get cached database handles or open new ones.
  */
@@ -720,6 +1157,12 @@ void db_base::ctor2_and_open(const char *dir)
 	auto ret = db_engine_autoupgrade(hdb.get(), dir);
 	if (ret != 0)
 		throw std::runtime_error(fmt::format("E-2105: autoupgrade {}: {}", dir, ret));
+	db_engine_store_msgcount(hdb.get(), dir);
+	db_engine_folder_msgcount(hdb.get(), dir);
+	if (exmdb_server::is_private())
+		db_engine_msg_changeseq(hdb.get(), dir);
+	msgid_private = exmdb_server::is_private();
+	msgid_index_done = db_engine_msgid_index(hdb.get(), dir);
 	if (exmdb_server::is_private())
 		db_engine_load_dynamic_list(this, hdb.get());
 
@@ -1433,6 +1876,12 @@ int db_engine_run()
 		mlog(LV_ERR, "exmdb_provider: failed to create db scan thread: %s", strerror(ret));
 		return -4;
 	}
+	ret = pthread_create4(&g_msgid_backfill_tid, nullptr, msgid_backfill_thread, nullptr);
+	if (ret != 0) {
+		mlog(LV_ERR, "E-5908: msgid index: pthread_create: %s", strerror(ret));
+		db_engine_stop();
+		return -5;
+	}
 	for (unsigned int i = 0; i < g_sfpop_thrmax; ++i) {
 		pthread_t tid;
 		ret = pthread_create4(&tid, nullptr, sf_popul_thread, nullptr);
@@ -1477,6 +1926,10 @@ void db_engine_stop()
 		if (!pthread_equal(g_scan_tid, {})) {
 			pthread_kill(g_scan_tid, SIGALRM);
 			pthread_join(g_scan_tid, NULL);
+		}
+		if (!pthread_equal(g_msgid_backfill_tid, {})) {
+			pthread_join(g_msgid_backfill_tid, nullptr);
+			g_msgid_backfill_tid = {};
 		}
 	}
 	g_sfpop_thrids.clear();
@@ -2050,6 +2503,9 @@ static inline void *pick_single_val(proptype_t type, void *mv, size_t j)
 
 static db_conn::ID_ARRAYS table_to_idarray(const table_node &o)
 {
+	if (o.parked)
+		/* a parked table has no client to tell */
+		return {};
 	return db_conn::ID_ARRAYS{{o.remote_id, {o.table_id}}};
 }
 
@@ -2177,6 +2633,125 @@ static int ctar_unsorted(db_conn &db, const table_node &table,
 	return 0;
 }
 
+/*
+ * does message @message_id (sort values @propvals) go before row
+ * @inst? Same rule as the walk in ctar_uncateg_sort: first differing key in
+ * its direction, then message_id in the primary direction.
+ */
+static int ctar_goes_before(db_conn &db, const table_node &table,
+    uint64_t message_id, const TAGGED_PROPVAL *propvals, const proptype_t *sort_type,
+    const bool *sort_asc, size_t sort_count, uint64_t inst)
+{
+	for (size_t i = 0; i < sort_count; ++i) {
+		void *pvalue = nullptr;
+		if (!cu_get_property(MAPI_MESSAGE, inst, table.cpid, db,
+		    propvals[i].proptag, &pvalue))
+			return -1;
+		auto result = db_engine_compare_propval(sort_type[i], propvals[i].pvalue, pvalue);
+		if (result != 0)
+			return (sort_asc[i] && result < 0) || (!sort_asc[i] && result > 0);
+	}
+	return (sort_asc[0] && message_id < inst) || (!sort_asc[0] && message_id > inst);
+}
+
+static bool ctar_row_at(db_conn &db, uint32_t table_id, uint32_t idx,
+    uint64_t &row_id, uint64_t &inst_id)
+{
+	char qstr[96];
+	snprintf(qstr, std::size(qstr), "SELECT row_id, inst_id FROM t%u WHERE idx=%u",
+	         table_id, idx);
+	auto stm = db.eph_prep(qstr);
+	if (stm == nullptr || stm.step() != SQLITE_ROW)
+		return false;
+	row_id  = stm.col_int64(0);
+	inst_id = stm.col_int64(1);
+	return true;
+}
+
+/*
+ * Sets idx/row ids the way the walk would leave them. Returns 1 if done,
+ * 0 to fall back to the walk, -1 on error.
+ */
+static int ctar_bisect(db_conn &db, const table_node &table, uint64_t message_id,
+    const TAGGED_PROPVAL *propvals, const proptype_t *sort_type, const bool *sort_asc,
+    size_t sort_count, uint32_t &idx, uint64_t &row_id, uint64_t &inst_id,
+    uint64_t &row_id1, uint64_t &inst_id1, bool &b_break)
+{
+	char qstr[96];
+	snprintf(qstr, std::size(qstr), "SELECT COUNT(*), MIN(idx), MAX(idx) FROM t%u", table.table_id);
+	auto stm = db.eph_prep(qstr);
+	if (stm == nullptr || stm.step() != SQLITE_ROW)
+		return 0;
+	uint32_t n = stm.col_int64(0);
+	if (n == 0)
+		return 1; /* empty: idx stays 0 */
+	if (stm.col_int64(1) != 1 || stm.col_int64(2) != n)
+		return 0;
+	stm.finalize();
+	uint32_t lo = 1, hi = n + 1; /* first idx the message goes before; n+1: none */
+	while (lo < hi) {
+		uint32_t mid = lo + (hi - lo) / 2;
+		uint64_t r = 0, inst = 0;
+		if (!ctar_row_at(db, table.table_id, mid, r, inst))
+			return 0;
+		auto before = ctar_goes_before(db, table, message_id, propvals,
+		              sort_type, sort_asc, sort_count, inst);
+		if (before < 0)
+			return -1;
+		if (before)
+			hi = mid;
+		else
+			lo = mid + 1;
+	}
+	if (lo > n) {
+		/* after the last row */
+		if (!ctar_row_at(db, table.table_id, n, row_id1, inst_id1))
+			return 0;
+		idx = n;
+		b_break = false;
+		return 1;
+	}
+	if (!ctar_row_at(db, table.table_id, lo, row_id1, inst_id1))
+		return 0;
+	if (lo > 1 && !ctar_row_at(db, table.table_id, lo - 1, row_id, inst_id))
+		return 0;
+	idx = lo;
+	b_break = true;
+	return 1;
+}
+
+/*
+ * an accel (msgtime_index) table keeps rows in (time, message_id)
+ * order, but a modified message was only reported, never moved, so a changed
+ * delivery/submit/modification time left it at its old place. True if the
+ * row now sits out of order between its neighbours (then it is deleted and
+ * inserted again, as for stbl-sorted tables).
+ */
+static bool accel_row_misplaced(db_conn &db, const table_node &table, uint64_t message_id)
+{
+	char qstr[128];
+	snprintf(qstr, std::size(qstr), "SELECT idx FROM t%u WHERE inst_id=%llu AND inst_num=0",
+	         table.table_id, LLU{message_id});
+	auto stm = db.eph_prep(qstr);
+	if (stm == nullptr || stm.step() != SQLITE_ROW)
+		return false;
+	uint32_t idx = stm.col_int64(0);
+	stm.finalize();
+	TAGGED_PROPVAL pv{table.accel_tag, nullptr};
+	if (!cu_get_property(MAPI_MESSAGE, message_id, table.cpid, db, pv.proptag, &pv.pvalue))
+		return false;
+	proptype_t type = PROP_TYPE(table.accel_tag);
+	bool asc = table.accel_dir > 0;
+	uint64_t r = 0, inst = 0;
+	if (idx > 1 && ctar_row_at(db, table.table_id, idx - 1, r, inst) &&
+	    ctar_goes_before(db, table, message_id, &pv, &type, &asc, 1, inst) == 1)
+		return true;
+	if (ctar_row_at(db, table.table_id, idx + 1, r, inst) &&
+	    ctar_goes_before(db, table, message_id, &pv, &type, &asc, 1, inst) == 0)
+		return true;
+	return false;
+}
+
 /**
  * Uncategorized sort, or an accel/msgtime_index table (psorts is null; the
  * single sort key lives in accel_tag/accel_dir). Compute the insertion point
@@ -2211,15 +2786,26 @@ static int ctar_uncateg_sort(db_conn &db, const table_node &table,
 		    &propvals[i].pvalue))
 			return -1;
 	char qstr[148];
-	snprintf(qstr, std::size(qstr), "SELECT row_id, inst_id,"
-		" idx FROM t%u ORDER BY idx ASC", table.table_id);
-	auto stm = db.eph_prep(qstr);
-	if (stm == nullptr)
-		return 0;
-
 	uint32_t idx = 0;
 	uint64_t row_id = 0, row_id1 = 0, inst_id = 0, inst_id1 = 0;
 	bool b_break = false;
+	/*
+	 * the rows are in sort order, so find the first row the new
+	 * message goes before by bisection over idx: O(log n) sort-key reads.
+	 * The whole table used to be walked, reading every row's sort keys
+	 * from the message store (66k reads for a 66k-message Inbox, per open
+	 * table, per new message). Falls back to that walk if idx has a gap.
+	 */
+	int bis = ctar_bisect(db, table, message_id, propvals, sort_type,
+	          sort_asc, sort_count, idx, row_id, inst_id, row_id1, inst_id1, b_break);
+	if (bis < 0)
+		return -1;
+	snprintf(qstr, std::size(qstr), "SELECT row_id, inst_id,"
+		" idx FROM t%u ORDER BY idx ASC", table.table_id);
+	auto stm = db.eph_prep(bis > 0 ? "SELECT 1 WHERE 0" : qstr);
+	if (stm == nullptr)
+		return 0;
+
 	while (stm.step() == SQLITE_ROW) {
 		row_id   = row_id1;
 		inst_id  = inst_id1;
@@ -2352,6 +2938,11 @@ static void dbeng_notify_cttbl_add_row(db_conn &db, uint64_t folder_id,
 		if (ptable->type != table_type::content ||
 		    folder_id != ptable->folder_id)
 			continue;
+		if (ptable->parked) {
+			/* a parked snapshot is not maintained, just retired */
+			ptable->park_stale = true;
+			continue;
+		}
 		if (!!(ptable->table_flags & TABLE_FLAG_ASSOCIATED) == !b_fai)
 			continue;
 		if (!!(ptable->table_flags & TABLE_FLAG_SOFTDELETES) == !b_del)
@@ -3139,6 +3730,11 @@ static void dbeng_notify_cttbl_delete_row(db_conn &db, uint64_t folder_id,
 		if (ptable->type != table_type::content ||
 		    folder_id != ptable->folder_id)
 			continue;
+		if (ptable->parked) {
+			/* a parked snapshot is not maintained, just retired */
+			ptable->park_stale = true;
+			continue;
+		}
 		if (dbase.tables.b_batch && ptable->b_hint)
 			continue;
 
@@ -3744,6 +4340,11 @@ static void dbeng_notify_cttbl_modify_row(db_conn &db, uint64_t folder_id,
 		if (ptable->type != table_type::content ||
 		    folder_id != ptable->folder_id)
 			continue;
+		if (ptable->parked) {
+			/* a parked snapshot is not maintained, just retired */
+			ptable->park_stale = true;
+			continue;
+		}
 		if (ptable->instance_tag == 0)
 			snprintf(sql_string, std::size(sql_string), "SELECT count(*) "
 				"FROM t%u WHERE inst_id=%llu AND inst_num=0",
@@ -3753,10 +4354,24 @@ static void dbeng_notify_cttbl_modify_row(db_conn &db, uint64_t folder_id,
 							" FROM t%u WHERE inst_id=%llu",
 							ptable->table_id, LLU{message_id});
 		auto pstmt = pdb->eph_prep(sql_string);
-		if (pstmt == nullptr || pstmt.step() != SQLITE_ROW ||
-		    sqlite3_column_int64(pstmt, 0) == 0)
+		if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
 			continue;
+		bool b_present = sqlite3_column_int64(pstmt, 0) != 0;
 		pstmt.finalize();
+		/*
+		 * a modified message can start or stop matching the
+		 * table's restriction. Only rows already in the table used to be
+		 * updated, so it was never added (or removed). The refresh below
+		 * deletes and re-adds, and both steps evaluate the restriction.
+		 */
+		if (ptable->prestriction != nullptr && ptable->instance_tag == 0 &&
+		    (ptable->psorts == nullptr || ptable->psorts->ccategories == 0) &&
+		    !(dbase.tables.b_batch && ptable->b_hint) &&
+		    cu_eval_msg_restriction(db, ptable->cpid, message_id,
+		    ptable->prestriction) != b_present)
+			goto REFRESH_TABLE;
+		if (!b_present)
+			continue;
 		if (NULL == pmodified_row) {
 			pmodified_row = &datagram.db_notify;
 			if (!common_util_get_message_parent_folder(pdb->psqlite,
@@ -3765,6 +4380,9 @@ static void dbeng_notify_cttbl_modify_row(db_conn &db, uint64_t folder_id,
 		}
 		datagram.id_array[0] = ptable->table_id; // reserved earlier
 		if (NULL == ptable->psorts) {
+			if (ptable->accel_dir != 0 &&
+			    accel_row_misplaced(db, *ptable, message_id))
+				goto REFRESH_TABLE;
 			if (ptable->table_flags & TABLE_FLAG_NONOTIFICATIONS)
 				continue;
 			pmodified_row->row_folder_id = row_folder_id;
@@ -4241,7 +4859,7 @@ static void dbeng_notify_cttbl_modify_row(db_conn &db, uint64_t folder_id,
 		}
  REFRESH_TABLE:
 		auto &stor = tmp_list.emplace_back(*ptable, table_node::clone_t{});
-		if (ptable->psorts->ccategories != 0)
+		if (ptable->psorts != nullptr && ptable->psorts->ccategories != 0)
 			stor.table_flags |= TABLE_FLAG_NONOTIFICATIONS;
 
 		/* Else, some methods will need to be written */
@@ -4266,7 +4884,7 @@ static void dbeng_notify_cttbl_modify_row(db_conn &db, uint64_t folder_id,
 			if (ptable->table_id != ptnode->table_id)
 				continue;
 			ptnode->header_id = ptable->header_id;
-			if (ptable->psorts->ccategories == 0 ||
+			if (ptable->psorts == nullptr || ptable->psorts->ccategories == 0 ||
 			    (ptnode->table_flags & TABLE_FLAG_NONOTIFICATIONS))
 				break;
 			datagram.db_notify.type = ptnode->b_search ?

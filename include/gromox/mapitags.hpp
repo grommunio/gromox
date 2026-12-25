@@ -226,6 +226,8 @@ enum {
 	// PR_PREPROCESS = PROP_TAG(PT_BOOLEAN, 0x0E22), /* PidTagPreprocess */
 	PR_INTERNET_ARTICLE_NUMBER = PROP_TAG(PT_LONG, 0x0E23), /* PidTagInternetArticleNumber */
 	PidTagMidString = PROP_TAG(PT_UNICODE, 0x0E23),
+	/* self-defined, changes whenever a message's properties or read state change (exmdb msg_changeseq) */
+	PidTagMessageChangeSeq = PROP_TAG(PT_I8, 0x67EE),
 	// PR_NEWSGROUP_NAME = PROP_TAG(PT_UNICODE, 0x0E24),
 	// PR_ORIGINATING_MTA_CERTIFICATE = PROP_TAG(PT_BINARY, 0x0E25), /* PidTagOriginatingMtaCertificate */
 	// PR_PROOF_OF_SUBMISSION = PROP_TAG(PT_BINARY, 0x0E26), /* PidTagProofOfSubmission */
