@@ -1709,7 +1709,7 @@ std::string context::exportContent(const std::string &dir,
 	                   	return TRUE;
 	                   };
 	if (cvt.mapi_to_inet(content, mail) != ecSuccess)
-		throw mb_error::ItemCorrupt(E3072);
+		throw mb_error::MimeContentConversionFailed(E3072);
 	auto xhdr = content.proplist.get<const char>(PR_TRANSPORT_MESSAGE_HEADERS);
 	if (xhdr == nullptr)
 		xhdr = content.proplist.get<const char>(PR_TRANSPORT_MESSAGE_HEADERS_A);
@@ -2432,6 +2432,7 @@ void context::loadSpecial(const std::string &dir, uint64_t fid, uint64_t mid,
 			item.MimeContent.emplace(exportContent(dir, *content, log_id));
 		} catch (const std::exception &e) {
 			mlog(LV_WARN, "[%s] %s: MIME export failed: %s", m_be.tag, log_id.c_str(), e.what());
+			throw;
 		}
 	}
 	if (special & sShape::Attachments) {
