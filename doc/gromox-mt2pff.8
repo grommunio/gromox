@@ -1,0 +1,47 @@
+.\" SPDX-License-Identifier: CC-BY-SA-4.0 or-later
+.\" SPDX-FileCopyrightText: 2026 grommunio GmbH
+.TH gromox\-mt2pff 8 "" "Gromox" "Gromox admin reference"
+.SH Name
+gromox\-mt2pff \(em Utility for converting a Gromox Mailbox Transfer stream to
+a Personal Folder file
+.SH Synopsis
+\fBgromox\-mt2pff \-o\fP \fIoutput.pst\fP <\fIinput.mt\fP
+.SH Description
+gromox\-mt2pff reads a Gromox Mailbox Transfer (GXMT) data stream from stdin,
+as produced by gromox\-exm2mt(8), gromox\-pff2mt(8), gromox\-kdb2mt(8) and the
+other *2mt utilities, and writes its folders and messages to a new Personal
+Folder File (.pst) in the Unicode format, which Outlook 2003 and later can
+open. No connection to a mailbox or to the user database is made.
+.SH Options
+.TP
+\fB\-o\fP \fIoutput.pst\fP
+Output filename.
+.TP
+\fB\-p\fP
+Show properties in detail (enhances \fB\-t\fP).
+.TP
+\fB\-t\fP
+Show a diagnostic tree view of the source data as it is being read.
+.TP
+\fB\-\-encryption\fP {\fBpermute\fP|\fBnone\fP}
+Encoding of the data blocks of the PST. \fBpermute\fP is what Outlook uses for
+new files and calls "compressible encryption". It is an obfuscation without a
+key.
+.br
+Default: \fIpermute\fP
+.TP
+\fB\-\-loglevel\fP \fIn\fP
+Maximum verbosity of general logging (not connected to \fB\-p\fP or
+\fB\-t\fP). 1=crit, 2=error, 3=warn, 4=notice, 5=info, 6=debug.
+.br
+Default: \fI4\fP (notice)
+.SH Examples
+Export of a Gromox mailbox to a .pst file:
+.PP
+.RS 4
+.nf
+gromox\-export \-u user@domain.example \-r / | gromox\-mt2pff \-o user.pst
+.fi
+.RE
+.SH See also
+\fBgromox\fP(7), \fBgromox\-export\fP(8)
