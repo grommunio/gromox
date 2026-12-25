@@ -54,6 +54,9 @@ endif
 if HAVE_PFF
 sbin_PROGRAMS += gromox-pff2mt
 endif
+if HAVE_PFF_WRITE
+sbin_PROGRAMS += gromox-mt2pff
+endif
 
 BUILT_SOURCES = exch/exmdb/rpc.cpp include/exmdb_dispatch.cpp include/mapierr.cpp include/mapitags.cpp include/zrpc_dispatch.cpp include/gromox/paths.h lib/exmdb_rpc.cpp php_mapi/zrpc.cpp
 CLEANFILES = ${BUILT_SOURCES} dldcheck.stamp data/abkt.pak data/timezone.pak tools/gromox-rtftohtml
@@ -223,6 +226,8 @@ gromox_kdb2mt_SOURCES = tools/genimport.cpp tools/kdb2mt.cpp
 gromox_kdb2mt_LDADD = ${fmt_LIBS} ${libHX_LIBS} ${jsoncpp_LIBS} ${mysql_LIBS} ${libpff_LIBS} ${zlib_LIBS} libgromox_common.la libgromox_exrpc.la libgromox_mapi.la
 gromox_import_SOURCES = tools/genimport.cpp tools/giclient.cpp tools/importer.cpp
 gromox_import_LDADD = ${fmt_LIBS} ${jsoncpp_LIBS} ${libHX_LIBS} ${mysql_LIBS} ${vmime_LIBS} libgromox_common.la libgromox_exrpc.la libgromox_mapi.la libgxs_mysql_adaptor.la libgxs_ruleproc.la
+gromox_mt2pff_SOURCES = tools/genimport.cpp tools/mt2pff.cpp
+gromox_mt2pff_LDADD = ${libHX_LIBS} ${libpff_LIBS} libgromox_common.la libgromox_mapi.la
 gromox_oxm2mt_SOURCES = tools/genimport.cpp tools/oxm2mt.cpp
 gromox_oxm2mt_LDADD = ${fmt_LIBS} ${libHX_LIBS} ${fmt_LIBS} ${iconv_LIBS} ${mysql_LIBS} ${libolecf_LIBS} libgromox_common.la libgromox_exrpc.la libgromox_mapi.la
 gromox_pff2mt_SOURCES = tools/genimport.cpp tools/pff2mt.cpp
@@ -334,7 +339,7 @@ dist_man_MANS = \
 	doc/gromox-kdb2mt.8 doc/gromox-mailq.8 doc/gromox-mbck.8 \
 	doc/gromox-mbop.8 doc/gromox-mbox2mt.8 doc/gromox-mbsize.8 \
 	doc/gromox-mkmidb.8 doc/gromox-mkprivate.8 doc/gromox-mkpublic.8 \
-	doc/gromox-mt2exm.8 doc/gromox-oidc.7gx doc/gromox-oxm2mt.8 doc/gromox-pff2mt.8 \
+	doc/gromox-mt2exm.8 doc/gromox-oidc.7gx doc/gromox-oxm2mt.8 \
 	doc/gromox-selinux.5 doc/gromox-snapshot.8 doc/gromox-tnef2mt.8 \
 	doc/gromox-vcf2mt.8 doc/http.8gx doc/imap.8gx doc/istore.8gx \
 	doc/kdb-uidextract.8 doc/kdb-uidextract-limited.8 \
@@ -383,7 +388,7 @@ EXTRA_DIST += \
 	system/gromox-delivery-queue.tps system/gromox-delivery.tps system/gromox-event.tps system/gromox-http.tps system/gromox-imap.tps system/gromox-istore.tps system/gromox-midb.tps system/gromox-pop3.tps system/gromox-snapshot.tps system/gromox-zcore.tps \
 	system/selinux/gromox.fc system/selinux/gromox.if system/selinux/gromox.te system/selinux/readme.rst \
 	tests/eps_1_01_03.b tests/eps_1_02.b tests/eps_1_04.b tests/eps_2_05.b tests/epv_1.b tests/epv_2.b tests/epv_3.b tests/epv_4.b \
-	tests/gxl-475.ics tests/gxl-598.ics tests/http_oidc_live.py tests/httppipe.pl tests/mainstub.cpp tests/oidc_http_live.py tests/php_oidc.py tests/zlogin.php \
+	tests/gxl-475.ics tests/gxl-598.ics tests/http_oidc_live.py tests/httppipe.pl tests/mainstub.cpp tests/mt/eml-attach.mt tests/mt/eml-plain.mt tests/mt/ical-event.mt tests/mt/tree-small.mt tests/mt/vcf-contact.mt tests/oidc_http_live.py tests/php_oidc.py tests/zlogin.php \
 	tools/abtohex tools/create_k2g_migration_lists.sh tools/defs2php.pl tools/defs2php.sh tools/duplogid tools/enumsort tools/exchange2grommunio.ps1 tools/exmidl.pl tools/exmidl.sh tools/genmails tools/hunpack tools/includesort tools/kopano2grommunio.sh tools/mpak.pl tools/mpak.sh tools/procnames tools/proptagsort tools/gromox-rtftohtml.in tools/smtpaddr.cpp tools/smtpaddr.rst tools/stackusage tools/thunderbird_oauth_provider/README.md tools/thunderbird_oauth_provider/manifest.json tools/tzdef_decode tools/warncount tools/zcidl.pl tools/zcidl.sh
 
 data/abkt.pak: ${abkt_files}

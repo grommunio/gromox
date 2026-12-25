@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 grommunio GmbH
+// This file is part of Gromox.
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <utility>
+#include <libHX/endian.h>
+#include <libHX/io.h>
+#include <libHX/option.h>
+#include <libHX/string.h>
+#include <libpff.h>
+#include <gromox/genimport.hpp>
+#include <gromox/tie.hpp>
+#include <gromox/util.hpp>
+
+using namespace gromox;
+using namespace gi_dump;
+
+struct libpff_error_del { STATIC_IN_CXX23 inline void operator()(libpff_error_t *x) CONST_BEFORE_CXX23 { libpff_error_free(&x); } };
+struct libpff_file_del { STATIC_IN_CXX23 inline void operator()(libpff_file_t *x) CONST_BEFORE_CXX23 { libpff_file_free(&x, nullptr); } };
+struct libpff_witem_del { STATIC_IN_CXX23 inline void operator()(libpff_write_item_t *x) CONST_BEFORE_CXX23 { libpff_write_item_free(&x, nullptr); } };
+
+using libpff_error_ptr = std::unique_ptr<libpff_error_t, libpff_error_del>;
+using libpff_file_ptr  = std::unique_ptr<libpff_file_t, libpff_file_del>;
+using libpff_witem_ptr = std::unique_ptr<libpff_write_item_t, libpff_witem_del>;
+
+namespace {
+
+struct ob_desc {
+	enum mapi_object_type mapitype = MAPI_STORE;
+	uint64_t nid = 0;
+	parent_desc parent;
+};
+
+struct archive {
+	int open(const char *);
+	int close();
+	libpff_file_t *rhandle() { return m_handle.get(); }
+
+	libpff_file_ptr m_handle;
+	std::string errstr;
+};
+
+}
+
+static unsigned int g_mlog_level = MLOG_DEFAULT_LEVEL;
+static std::string g_encryption;
+static constexpr struct HXoption g_options_table[] = {
+	{nullptr, 'o', HXTYPE_STRING, {}, {}, {}, 0, "Name of the PST file to create", "FILE"},
+	{nullptr, 'p', HXTYPE_NONE | HXOPT_INC, &g_show_props, nullptr, nullptr, 0, "Show properties in detail (if -t)"},
+	{nullptr, 't', HXTYPE_NONE, &g_show_tree, nullptr, nullptr, 0, "Show tree-based analysis of the archive"},
+	{"encryption", 0, HXTYPE_STRING, {}, {}, {}, 'e', "Encoding of the data blocks: \"permute\" or \"none\"", "TYPE"},
+	{"loglevel", 0, HXTYPE_UINT, &g_mlog_level, {}, {}, {}, "Basic loglevel of the program", "N"},
+	HXOPT_AUTOHELP,
+	HXOPT_TABLEEND,
+};
+
+static std::string pff_error(libpff_error_ptr &err)
+{
+	std::string buf;
+	buf.resize(320);
+	if (err != nullptr)
+		libpff_error_backtrace_sprint(err.get(), buf.data(), buf.size());
+	HX_chomp(buf.data());
+	buf.resize(strlen(buf.data()));
+	return buf;
+}
+
+static std::string pff_error(const char *prefix, libpff_error_ptr &err)
+{
+	return std::string(prefix) + ": " + pff_error(err);
+}
+
+int archive::open(const char *filename)
+{
+	libpff_error_ptr err;
+
+	if (libpff_file_initialize(&unique_tie(m_handle), &unique_tie(err)) < 1) {
+		errstr = pff_error("PW-1060", err);
+		return -1;
+	}
+	if (libpff_file_open(rhandle(), filename, LIBPFF_OPEN_WRITE,
+	    &~unique_tie(err)) < 1) {
+		errstr = pff_error("PW-1061", err);
+		return -1;
+	}
+	uint8_t enc = LIBPFF_ENCRYPTION_TYPE_COMPRESSIBLE;
+	if (g_encryption == "none")
+		enc = LIBPFF_ENCRYPTION_TYPE_NONE;
+	if (libpff_file_set_encryption_type(rhandle(), enc, &~unique_tie(err)) < 1) {
+		errstr = pff_error("PW-1062", err);
+		return -1;
+	}
+	return 0;
+}
+
+int archive::close()
+{
+	libpff_error_ptr err;
+
+	if (libpff_file_write_finalize(rhandle(), &~unique_tie(err)) < 1) {
+		errstr = pff_error("PW-1068", err);
+		return -1;
+	}
+	uint64_t size = 0;
+	if (libpff_file_get_write_size(rhandle(), &size, &~unique_tie(err)) < 1)
+		size = 0;
+	if (libpff_file_close(rhandle(), &~unique_tie(err)) != 0) {
+		errstr = pff_error("PW-1069", err);
+		return -1;
+	}
+	return 0;
+}
+
+static int exm_packet(archive &file, std::string &&buf)
+{
+	EXT_PULL ep;
+	ep.init(buf.data(), buf.size(), zalloc, EXT_FLAG_WCOUNT);
+	ob_desc obd;
+	uint32_t type = 0, parent_type = 0;
+	if (ep.g_uint32(&type) != pack_result::ok ||
+	    ep.g_uint64(&obd.nid) != pack_result::ok)
+		throw YError("PG-1121");
+	if (ep.g_uint32(&parent_type) != pack_result::success ||
+	    ep.g_uint64(&obd.parent.folder_id) != pack_result::ok)
+		throw YError("PG-1116");
+	if (type == GXMT_NAMEDPROP) {
+		PROPERTY_NAME propname{};
+		if (ep.g_propname(&propname) != pack_result::success)
+			throw YError("PG-1138");
+		return 0;
+	}
+	obd.mapitype = static_cast<enum mapi_object_type>(type);
+	obd.parent.type = static_cast<enum mapi_object_type>(parent_type);
+
+	if (obd.mapitype == MAPI_FOLDER) {
+		TPROPVAL_ARRAY props{};
+		auto cl_0 = HX::make_scope_exit([&]() { tpropval_array_free_internal(&props); });
+		if (ep.g_tpropval_a(&props) != pack_result::ok)
+			throw YError("PG-1118");
+		uint64_t acl_items = 0;
+		if (ep.g_uint64(&acl_items) != pack_result::ok)
+			throw YError("PG-1132");
+		for (uint64_t i = 0; i < acl_items; ++i) {
+			PERMISSION_DATA d;
+			if (ep.g_permission_data(&d) != pack_result::ok)
+				throw YError("PG-1129");
+		}
+		return 0;
+	} else if (obd.mapitype == MAPI_MESSAGE) {
+		message_content ctnt{};
+		auto cl_0 = HX::make_scope_exit([&]() { message_content_free_internal(&ctnt); });
+		if (ep.g_msgctnt(&ctnt) != pack_result::ok)
+			throw YError("PG-1119");
+
+		{
+			/* EML, Digest fields have no equivalent in PFF */
+			std::string u;
+			if (ep.g_str(&u) != pack_result::ok ||
+			    ep.g_str(&u) != pack_result::ok)
+				throw YError("PG-1113");
+		}
+		ep = {};
+		buf.clear();
+		buf.shrink_to_fit();
+		return 0;
+	}
+	throw YError("PG-1117: unknown obd.mapitype %u", static_cast<unsigned int>(obd.mapitype));
+}
+
+int main(int argc, char **argv) try
+{
+	HXopt6_auto_result argp;
+	setvbuf(stdout, nullptr, _IOLBF, 0);
+	if (HX_getopt6(g_options_table, argc, argv, &argp,
+	    HXOPT_USAGEONERR | HXOPT_ITER_OPTS) != HXOPT_ERR_SUCCESS)
+		return EXIT_FAILURE;
+
+	const char *out_filename = nullptr;
+	for (int i = 0; i < argp.nopts; ++i) {
+		if (argp.desc[i]->val == 'e')
+			g_encryption = argp.oarg[i];
+		else if (argp.desc[i]->sh == 'o')
+			out_filename = argp.oarg[i];
+	}
+	if (out_filename == nullptr) {
+		fprintf(stderr, "You need to specify an output filename (-o argument)\n");
+		return EXIT_FAILURE;
+	}
+
+	mlog_init(nullptr, nullptr, g_mlog_level, nullptr);
+	setup_utf8_locale();
+	if (iconv_validate() != 0)
+		return EXIT_FAILURE;
+
+	archive le_file;
+	if (le_file.open(out_filename) < 0) {
+		fprintf(stderr, "open %s: %s\n", out_filename, le_file.errstr.c_str());
+		return EXIT_FAILURE;
+	}
+	auto cl_pst = HX::make_scope_exit([&]() {
+		if (le_file.close() < 0)
+			fprintf(stderr, "close %s: %s\n", out_filename, le_file.errstr.c_str());
+	});
+
+	mt_reader rdr;
+	int iret = rdr.read_base_maps(STDIN_FILENO);
+	if (iret < 0)
+		return EXIT_FAILURE;
+	else if (iret == 0)
+		return EXIT_SUCCESS;
+	iret = EXIT_SUCCESS;
+	while (true) {
+		std::string buf;
+		auto ret = rdr.read_atom(STDIN_FILENO, buf);
+		if (ret == 0)
+			break;
+		else if (ret < 0)
+			throw YError(std::move(rdr.errstr));
+		auto pkret = exm_packet(le_file, std::move(buf));
+		if (pkret != EXIT_SUCCESS) {
+			iret = pkret;
+			break;
+		}
+	}
+	return iret;
+} catch (const std::exception &e) {
+	fprintf(stderr, "gromox-import: Exception: %s\n", e.what());
+	return EXIT_FAILURE;
+}
