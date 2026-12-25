@@ -79,9 +79,9 @@ extern unsigned int g_public_folder, g_verbose_create;
 
 extern void gi_dump_folder_map(const gi_folder_map_t &);
 extern void gi_dump_name_map(const gi_name_map &);
-extern void gi_folder_map_read(const void *, size_t, gi_folder_map_t &);
+extern void gi_folder_map_read(std::string_view, gi_folder_map_t &);
 extern void gi_folder_map_write(const gi_folder_map_t &);
-extern void gi_name_map_read(const void *, size_t, gi_name_map &);
+extern void gi_name_map_read(std::string_view, gi_name_map &);
 extern void gi_name_map_write(const gi_name_map &);
 extern gromox::propid_t gi_resolve_namedprop(const PROPERTY_XNAME &);
 extern int exm_set_change_keys(TPROPVAL_ARRAY *props, eid_t cn, const BINARY *oldpcl = nullptr);

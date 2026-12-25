@@ -135,13 +135,13 @@ static int exm_read_base_maps()
 	ret = HXio_fullread(STDIN_FILENO, &xsize, sizeof(xsize));
 	if (ret < 0 || static_cast<size_t>(ret) != sizeof(xsize))
 		throw YError("PG-1001: %s", strerror_eof(errno));
-	xsize = le64_to_cpu(xsize);
-	auto buf = std::make_unique<char[]>(xsize);
+	std::string buf;
+	buf.resize(le64_to_cpu(xsize));
 	errno = 0;
-	ret = HXio_fullread(STDIN_FILENO, buf.get(), xsize);
-	if (ret < 0 || static_cast<size_t>(ret) != xsize)
+	ret = HXio_fullread(STDIN_FILENO, buf.data(), buf.size());
+	if (ret < 0 || static_cast<size_t>(ret) != buf.size())
 		throw YError("PG-1002: %s", strerror_eof(errno));
-	gi_folder_map_read(buf.get(), xsize, g_folder_map);
+	gi_folder_map_read(buf, g_folder_map);
 	gi_dump_folder_map(g_folder_map);
 	filter_folder_map(g_folder_map);
 	if (g_show_props)
@@ -152,12 +152,11 @@ static int exm_read_base_maps()
 	ret = HXio_fullread(STDIN_FILENO, &xsize, sizeof(xsize));
 	if (ret < 0 || static_cast<size_t>(ret) != sizeof(xsize))
 		throw YError("PG-1003: %s", strerror_eof(errno));
-	xsize = std::min(le64_to_cpu(xsize), static_cast<uint64_t>(UINT64_MAX));
-	buf = std::make_unique<char[]>(xsize);
-	ret = HXio_fullread(STDIN_FILENO, buf.get(), xsize);
-	if (ret < 0 || static_cast<size_t>(ret) != xsize)
+	buf.resize(std::min(le64_to_cpu(xsize), static_cast<uint64_t>(UINT64_MAX)));
+	ret = HXio_fullread(STDIN_FILENO, buf.data(), buf.size());
+	if (ret < 0 || static_cast<size_t>(ret) != buf.size())
 		throw YError("PG-1004: %s", strerror_eof(errno));
-	gi_name_map_read(buf.get(), xsize, g_src_name_map);
+	gi_name_map_read(buf, g_src_name_map);
 	gi_dump_name_map(g_src_name_map);
 	return 1;
 }
@@ -590,10 +589,10 @@ static int exm_message(const ob_desc &obd, MESSAGE_CONTENT &ctnt,
 	return EXIT_SUCCESS;
 }
 
-static int exm_packet(const void *buf, size_t bufsize)
+static int exm_packet(std::string &&buf)
 {
 	EXT_PULL ep;
-	ep.init(buf, bufsize, zalloc, EXT_FLAG_WCOUNT);
+	ep.init(buf.data(), buf.size(), zalloc, EXT_FLAG_WCOUNT);
 	ob_desc obd;
 	uint32_t type = 0, parent_type = 0;
 	if (ep.g_uint32(&type) != pack_result::ok ||
@@ -717,13 +716,13 @@ int main(int argc, char **argv) try
 			break;
 		else if (ret < 0 || static_cast<size_t>(ret) != sizeof(xsize))
 			throw YError("PG-1005: %s", strerror_eof(errno));
-		xsize = std::min(le64_to_cpu(xsize), UINT64_MAX);
-		auto buf = std::make_unique<char[]>(xsize);
+		std::string buf;
+		buf.resize(std::min(le64_to_cpu(xsize), UINT64_MAX));
 		errno = 0;
-		ret = HXio_fullread(STDIN_FILENO, buf.get(), xsize);
-		if (ret < 0 || static_cast<size_t>(ret) != xsize)
+		ret = HXio_fullread(STDIN_FILENO, buf.data(), buf.size());
+		if (ret < 0 || static_cast<size_t>(ret) != buf.size())
 			throw YError("PG-1006: %s", strerror_eof(errno));
-		auto pkret = exm_packet(buf.get(), xsize);
+		auto pkret = exm_packet(std::move(buf));
 		if (pkret != EXIT_SUCCESS && !g_continuous_mode) {
 			iret = pkret;
 			break;

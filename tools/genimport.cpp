@@ -91,10 +91,10 @@ void gi_dump_name_map(const gi_name_map &map)
 			proptag, propname.repr(16).c_str());
 }
 
-void gi_folder_map_read(const void *buf, size_t bufsize, gi_folder_map_t &map)
+void gi_folder_map_read(std::string_view buf, gi_folder_map_t &map)
 {
 	EXT_PULL ep;
-	ep.init(buf, bufsize, zalloc, EXT_FLAG_WCOUNT);
+	ep.init(buf.data(), buf.size(), zalloc, EXT_FLAG_WCOUNT);
 	uint64_t max = 0;
 	if (ep.g_uint64(&max) != pack_result::ok)
 		throw YError("PG-1100");
@@ -132,10 +132,10 @@ void gi_folder_map_write(const gi_folder_map_t &map)
 		throw YError("PG-1106: %s", strerror(errno));
 }
 
-void gi_name_map_read(const void *buf, size_t bufsize, gi_name_map &map)
+void gi_name_map_read(std::string_view buf, gi_name_map &map)
 {
 	EXT_PULL ep;
-	ep.init(buf, bufsize, zalloc, EXT_FLAG_WCOUNT);
+	ep.init(buf.data(), buf.size(), zalloc, EXT_FLAG_WCOUNT);
 	uint64_t max = 0;
 	if (ep.g_uint64(&max) != pack_result::ok)
 		throw YError("PG-1108");
