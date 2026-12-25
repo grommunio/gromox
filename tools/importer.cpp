@@ -59,9 +59,9 @@ static constexpr generic_module g_dfl_svc_plugins[] = {
 	{"libgxs_ruleproc.so", SVC_ruleproc},
 };
 
-static const char *strerror_eof(int e)
+static const char *strerror_eof(ssize_t r)
 {
-	return e != 0 ? strerror(e) : "EOF";
+	return r < 0 ? strerror(errno) : "Short read/EOF";
 }
 
 static constexpr HXoption g_options_table[] = {
@@ -115,14 +115,14 @@ static int exm_read_base_maps()
 	if (ret == 0)
 		return 0;
 	if (ret < 0 || static_cast<size_t>(ret) != std::size(magic))
-		throw YError("PG-1126: %s", strerror_eof(errno));
+		throw YError("PG-1126: %s", strerror_eof(ret));
 	validate_magic(magic);
 	ret = HXio_fullread(STDIN_FILENO, &g_splice, sizeof(g_splice));
 	if (ret < 0 || static_cast<size_t>(ret) != sizeof(g_splice))
-		throw YError("PG-1120: %s", strerror_eof(errno));
+		throw YError("PG-1120: %s", strerror_eof(ret));
 	ret = HXio_fullread(STDIN_FILENO, &magic[0], 1);
 	if (ret < 0 || static_cast<size_t>(ret) != 1)
-		throw YError("PG-1124: %s", strerror_eof(errno));
+		throw YError("PG-1124: %s", strerror_eof(ret));
 	if (g_splice && g_public_folder && magic[0] != 1)
 		throw YError("PG-1125: Cannot satisfy splice request. The target is a public store, but input is from a private store."
 			" Remove the -s option from your kdb2mt/pff2mt command and retry.");
@@ -134,13 +134,13 @@ static int exm_read_base_maps()
 	errno = 0;
 	ret = HXio_fullread(STDIN_FILENO, &xsize, sizeof(xsize));
 	if (ret < 0 || static_cast<size_t>(ret) != sizeof(xsize))
-		throw YError("PG-1001: %s", strerror_eof(errno));
+		throw YError("PG-1001: %s", strerror_eof(ret));
 	std::string buf;
 	buf.resize(le64_to_cpu(xsize));
 	errno = 0;
 	ret = HXio_fullread(STDIN_FILENO, buf.data(), buf.size());
 	if (ret < 0 || static_cast<size_t>(ret) != buf.size())
-		throw YError("PG-1002: %s", strerror_eof(errno));
+		throw YError("PG-1002: %s", strerror_eof(ret));
 	gi_folder_map_read(buf, g_folder_map);
 	gi_dump_folder_map(g_folder_map);
 	filter_folder_map(g_folder_map);
@@ -151,11 +151,11 @@ static int exm_read_base_maps()
 	errno = 0;
 	ret = HXio_fullread(STDIN_FILENO, &xsize, sizeof(xsize));
 	if (ret < 0 || static_cast<size_t>(ret) != sizeof(xsize))
-		throw YError("PG-1003: %s", strerror_eof(errno));
+		throw YError("PG-1003: %s", strerror_eof(ret));
 	buf.resize(std::min(le64_to_cpu(xsize), static_cast<uint64_t>(UINT64_MAX)));
 	ret = HXio_fullread(STDIN_FILENO, buf.data(), buf.size());
 	if (ret < 0 || static_cast<size_t>(ret) != buf.size())
-		throw YError("PG-1004: %s", strerror_eof(errno));
+		throw YError("PG-1004: %s", strerror_eof(ret));
 	gi_name_map_read(buf, g_src_name_map);
 	gi_dump_name_map(g_src_name_map);
 	return 1;
@@ -719,13 +719,13 @@ int main(int argc, char **argv) try
 		if (ret == 0)
 			break;
 		else if (ret < 0 || static_cast<size_t>(ret) != sizeof(xsize))
-			throw YError("PG-1005: %s", strerror_eof(errno));
+			throw YError("PG-1005: %s", strerror_eof(ret));
 		std::string buf;
 		buf.resize(std::min(le64_to_cpu(xsize), UINT64_MAX));
 		errno = 0;
 		ret = HXio_fullread(STDIN_FILENO, buf.data(), buf.size());
 		if (ret < 0 || static_cast<size_t>(ret) != buf.size())
-			throw YError("PG-1006: %s", strerror_eof(errno));
+			throw YError("PG-1006: %s", strerror_eof(ret));
 		auto pkret = exm_packet(std::move(buf));
 		if (pkret != EXIT_SUCCESS && !g_continuous_mode) {
 			iret = pkret;
