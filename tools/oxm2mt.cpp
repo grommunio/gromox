@@ -303,7 +303,7 @@ static int pte_to_prop(const struct pte &pte, const char *cset,
 		/* Because of the union, the pointer for v_ui2, v_ui4, v_ui8 is the same. */
 		return ece2nerrno(proplist.set(pte.proptag, &pte.v_ui8));
 	case PT_BOOLEAN: {
-		BOOL w = !!pte.v_ui4;
+		uint8_t w = !!pte.v_ui4;
 		return ece2nerrno(proplist.set(pte.proptag, &w));
 	}
 	case PT_MV_STRING8:
