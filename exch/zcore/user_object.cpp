@@ -73,7 +73,7 @@ ec_error_t oneoff_object::get_props(proptag_cspan tags, TPROPVAL_ARRAY *vals)
 			break;
 		}
 		case PR_SEND_RICH_INFO: {
-			auto rich = cu_alloc<BOOL>();
+			auto rich = cu_alloc<uint8_t>();
 			if (rich == nullptr)
 				return ecServerOOM;
 			*rich = !!(m_flags & MAPI_ONE_OFF_NO_RICH_INFO);
