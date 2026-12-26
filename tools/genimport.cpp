@@ -88,7 +88,7 @@ void gi_dump_name_map(const gi_name_map &map)
 	fprintf(stderr, "\t# proptag (hex) -> MAPINAMEID definition:\n");
 	for (const auto &[proptag, propname] : map)
 		fprintf(stderr, "\t%08xh -> %s\n",
-			proptag, propname.repr(16).c_str());
+			proptag, propname.repr(16, 1).c_str());
 }
 
 void gi_folder_map_read(std::string_view buf, gi_folder_map_t &map)

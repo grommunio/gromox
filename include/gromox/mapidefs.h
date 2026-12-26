@@ -1127,7 +1127,7 @@ struct GX_EXPORT property_name {
 	/* upper bound for formatting buffers "GUID=<36 chars>,NAME=<255 octets>\0" */
 	static constexpr size_t repr_maxsize = 5 + 36 + 1 + 5 + 255 + 1;
 
-	std::string repr(unsigned int base = 10) const;
+	std::string repr(unsigned int base = 10, bool symbolic_guids = false) const;
 	inline bool operator==(const property_name &o) const
 	{
 		return kind == o.kind && guid == o.guid &&

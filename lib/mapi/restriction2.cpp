@@ -746,23 +746,32 @@ std::string DB_NOTIFY::repr() const
 		message_flags, pmessage_class, proptags.repr());
 }
 
-std::string PROPERTY_NAME::repr(unsigned int base) const
+std::string PROPERTY_NAME::repr(unsigned int base, bool symbolic_names) const
 {
-	char txt[64];
-	memcpy(txt, "GUID=", 5);
-	guid.to_str(&txt[5], std::size(txt) - 5, 36);
+	std::string txt;
+	if (symbolic_names)
+		txt = guid2name(guid);
+	if (txt.empty()) {
+		txt.resize(5+36);
+		memcpy(&txt[0], "GUID=", 5);
+		guid.to_str(&txt[5], std::size(txt) - 5, 36);
+	} else {
+		txt.insert(0, "GUID=");
+	}
 	if (kind == MNID_ID) {
 		if (base == 16)
-			snprintf(&txt[41], std::size(txt) - 41, ",LID=%xh", lid);
+			txt += fmt::format(",LID={:x}h", lid);
 		else if (base == 10)
-			snprintf(&txt[41], std::size(txt) - 41, ",LID=%u", lid);
+			txt += fmt::format(",LID={:}", lid);
+		else
+			txt += ",LID=!BASE!";
 	} else if (kind == MNID_STRING) {
-		memcpy(&txt[41], ",NAME=", 7);
-		return std::string(txt) + name;
+		txt += ",NAME=";
+		txt += name;
 	} else if (kind == KIND_NONE) {
-		memcpy(&txt[41], ",NONE", 6);
+		txt += ",NONE";
 	} else {
-		memcpy(&txt[41], ",?", 3);
+		txt += ",?";
 	}
 	return txt;
 }
@@ -948,21 +957,8 @@ void gi_print(unsigned int depth, const TAGGED_PROPVAL &tp,
 			tlog("*");
 		if (is_nameprop_id(PROP_ID(tp.proptag)) && get_propname != nullptr &&
 		    (xn = get_propname(PROP_ID(tp.proptag))) != nullptr) {
-			auto gtxt = guid2name(xn->guid);
-			if (gtxt.empty()) {
-				gtxt.resize(39);
-				xn->guid.to_str(gtxt.data(), gtxt.size());
-				gtxt.resize(strlen(gtxt.c_str()));
-			}
-#undef E
-			if (xn->kind == MNID_STRING)
-				tlog("GUID=%s,NAME=%s (%08xh):%s\n", gtxt.c_str(),
-					xn->name.c_str(), tp.proptag,
-					tp.value_repr(true).c_str());
-			else
-				tlog("GUID=%s,LID=%u (%08xh):%s\n", gtxt.c_str(),
-					xn->lid, tp.proptag,
-					tp.value_repr(true).c_str());
+			tlog("%s (%08xh):%s\n", xn->repr(16, true).c_str(), tp.proptag,
+				tp.value_repr(true).c_str());
 			return;
 		} else if (auto i = mapitags_namelookup(tp.proptag)) {
 			tlog("%s (%08xh):%s\n", i, tp.proptag, tp.value_repr(true).c_str());
