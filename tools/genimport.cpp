@@ -236,7 +236,7 @@ void gi_folder_map_write(const gi_folder_map_t &map)
 		throw YError("PG-1106: %s", strerror(errno));
 }
 
-namespace gromox{
+namespace gromox {
 
 int mt_reader::parse_name_map(std::string_view buf, gi_name_map_t &map)
 {
@@ -256,6 +256,31 @@ int mt_reader::parse_name_map(std::string_view buf, gi_name_map_t &map)
 			return -EIO;
 		}
 		map.insert_or_assign(proptag, std::move(propname));
+	}
+	return 0;
+}
+
+int mt_writer::write_namedprop(int fd, propid_t le_id, const property_name &name)
+{
+	EXT_PUSH ep;
+	if (!ep.init(nullptr, 0, EXT_FLAG_WCOUNT))
+		throw YError("ENOMEM");
+	auto proptag = PROP_TAG(PT_UNSPECIFIED, le_id);
+	if (ep.p_uint32(GXMT_NAMEDPROP) != pack_result::success ||
+	    ep.p_uint64(proptag) != pack_result::success ||
+	    ep.p_uint32(0) != pack_result::success ||
+	    ep.p_uint64(0) != pack_result::success ||
+	    ep.p_propname(name) != pack_result::success) {
+		errstr = "PG-1150";
+		return -ENOMEM;
+	}
+	uint64_t xsize = cpu_to_le64(ep.m_offset);
+	if (HXio_fullwrite(fd, &xsize, sizeof(xsize)) < 0) {
+		errstr = fmt::format("PG-1151: {}", strerror(errno));
+		return -EIO;
+	} else if (HXio_fullwrite(fd, ep.m_vdata, ep.m_offset) < 0) {
+		errstr = fmt::format("PG-1152: {}", strerror(errno));
+		return -EIO;
 	}
 	return 0;
 }

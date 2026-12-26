@@ -91,6 +91,12 @@ class GX_EXPORT mt_reader {
 	int parse_name_map(std::string_view, gi_name_map_t &);
 };
 
+class GX_EXPORT mt_writer {
+	public:
+	int write_namedprop(int fd, propid_t, const property_name &);
+	std::string errstr;
+};
+
 extern GX_EXPORT const char *strerror_eof(ssize_t);
 
 }

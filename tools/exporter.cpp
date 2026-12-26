@@ -238,28 +238,18 @@ static int emit_message_gxmt(const message_content &ctnt,
 		fprintf(stderr, "get_all_named_propids failed\n");
 		return -1;
 	}
+
+	mt_writer wr;
 	for (size_t i = 0; i < tags.size() && i < propnames.size(); ++i) {
 		const auto &p = propnames[i];
 		if (p.kind > MNID_STRING)
 			continue;
 		if (!static_namedprop_map.emplace_2(tags[i], p).second)
 			continue; /* alreay added previously */
-
-		EXT_PUSH ep;
-		if (!ep.init(nullptr, 0, EXT_FLAG_WCOUNT))
-			throw YError("ENOMEM");
 		auto proptag = PROP_TAG(PT_UNSPECIFIED, tags[i]);
-		if (ep.p_uint32(GXMT_NAMEDPROP) != pack_result::success ||
-		    ep.p_uint64(proptag) != pack_result::success ||
-		    ep.p_uint32(0) != pack_result::success ||
-		    ep.p_uint64(0) != pack_result::success ||
-		    ep.p_propname(p) != pack_result::success)
-			throw YError("PG-1143");
-		uint64_t xsize = cpu_to_le64(ep.m_offset);
-		if (HXio_fullwrite(STDOUT_FILENO, &xsize, sizeof(xsize)) < 0)
-			throw YError("PG-1144: %s", strerror(errno));
-		if (HXio_fullwrite(STDOUT_FILENO, ep.m_vdata, ep.m_offset) < 0)
-			throw YError("PG-1145: %s", strerror(errno));
+		auto ret = wr.write_namedprop(STDOUT_FILENO, tags[i], p);
+		if (ret < 0)
+			throw YError(std::move(wr.errstr));
 
 		/* Emit report */
 		if (!g_show_props)

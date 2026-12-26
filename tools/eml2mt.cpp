@@ -99,28 +99,17 @@ static void terse_help()
 
 static bool do_get_propids(std::span<const property_name> names, PROPID_ARRAY *ids) try
 {
+	mt_writer wr;
+
 	ids->resize(names.size());
 	for (size_t i = 0; i < names.size(); ++i) {
 		auto [le_id, added] = static_namedprop_map.emplace_2(0, names[i]);
 		(*ids)[i] = le_id;
 		if (!added)
 			continue;
-
-		EXT_PUSH ep;
-		if (!ep.init(nullptr, 0, EXT_FLAG_WCOUNT))
-			throw YError("ENOMEM");
-		auto proptag = PROP_TAG(PT_UNSPECIFIED, le_id);
-		if (ep.p_uint32(GXMT_NAMEDPROP) != pack_result::success ||
-		    ep.p_uint64(proptag) != pack_result::success ||
-		    ep.p_uint32(0) != pack_result::success ||
-		    ep.p_uint64(0) != pack_result::success ||
-		    ep.p_propname(names[i]) != pack_result::success)
-			throw YError("PG-1150");
-		uint64_t xsize = cpu_to_le64(ep.m_offset);
-		if (HXio_fullwrite(STDOUT_FILENO, &xsize, sizeof(xsize)) < 0)
-			throw YError("PG-1151: %s", strerror(errno));
-		if (HXio_fullwrite(STDOUT_FILENO, ep.m_vdata, ep.m_offset) < 0)
-			throw YError("PG-1152: %s", strerror(errno));
+		auto ret = wr.write_namedprop(STDOUT_FILENO, le_id, names[i]);
+		if (ret < 0)
+			throw YError(std::move(wr.errstr));
 	}
 	return true;
 } catch (const std::bad_alloc &) {
