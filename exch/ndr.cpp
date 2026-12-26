@@ -603,16 +603,11 @@ pack_result NDR_PUSH::p_str(const char *var, uint32_t required)
 	return pack_result::ok;
 }
 
-pack_result NDR_PUSH::p_guid(const GUID &v)
+pack_result NDR_PUSH::p_guid(const FLATUID &v)
 {
 	auto pndr = this;
-	auto r = &v;
 	TRY(pndr->align(4));
-	TRY(pndr->p_uint32(r->time_low));
-	TRY(pndr->p_uint16(r->time_mid));
-	TRY(pndr->p_uint16(r->time_hi_and_version));
-	TRY(pndr->p_bytes(r->clock_seq, 2));
-	TRY(pndr->p_bytes(r->node, 6));
+	TRY(p_bytes(&v, sizeof(v)));
 	return pndr->trailer_align(4);
 }
 
