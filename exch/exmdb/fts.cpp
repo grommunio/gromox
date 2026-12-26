@@ -1745,6 +1745,9 @@ static bool fts_mark(const char *dir, uint64_t mid, bool all) try
 	           SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, nullptr);
 	if (ret == SQLITE_OK) {
 		sqlite3_busy_handler(idx.get(), fts_mark_wait, &deadline);
+		/* Leave the checkpoint to the indexer. */
+		sqlite3_db_config(idx.get(), SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+			1, nullptr);
 		/* The mark has to be on disk before the store commits. */
 		ret = gx_sql_exec(idx.get(), "PRAGMA synchronous=FULL");
 		if (ret == SQLITE_OK)
