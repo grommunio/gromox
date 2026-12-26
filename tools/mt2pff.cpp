@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <libHX/endian.h>
 #include <libHX/io.h>
@@ -17,6 +18,7 @@
 
 using namespace gromox;
 using namespace gi_dump;
+using LLU = unsigned long long;
 
 struct libpff_error_del { STATIC_IN_CXX23 inline void operator()(libpff_error_t *x) CONST_BEFORE_CXX23 { libpff_error_free(&x); } };
 struct libpff_file_del { STATIC_IN_CXX23 inline void operator()(libpff_file_t *x) CONST_BEFORE_CXX23 { libpff_file_free(&x, nullptr); } };
@@ -25,6 +27,7 @@ struct libpff_witem_del { STATIC_IN_CXX23 inline void operator()(libpff_write_it
 using libpff_error_ptr = std::unique_ptr<libpff_error_t, libpff_error_del>;
 using libpff_file_ptr  = std::unique_ptr<libpff_file_t, libpff_file_del>;
 using libpff_witem_ptr = std::unique_ptr<libpff_write_item_t, libpff_witem_del>;
+using propididmap_t    = std::unordered_map<uint16_t, uint16_t>;
 
 namespace {
 
@@ -45,6 +48,8 @@ struct archive {
 
 }
 
+static propididmap_t g_thru_name_map;
+static bool g_np4096_warned;
 static unsigned int g_mlog_level = MLOG_DEFAULT_LEVEL;
 static std::string g_encryption;
 static constexpr struct HXoption g_options_table[] = {
@@ -114,6 +119,78 @@ int archive::close()
 	return 0;
 }
 
+/**
+ * Enter a named property of the stream into the name-to-id map of the PFF
+ * and remember the property id it has there.
+ */
+static int np_register(archive &file, proptag_t src_tag,
+    const PROPERTY_XNAME &propname)
+{
+	auto src_id = PROP_ID(src_tag);
+	if (!is_nameprop_id(src_id))
+		return 0;
+	FLATUID flatguid = propname.guid;
+	libpff_error_ptr err;
+	uint32_t pst_id = 0;
+	int ret;
+	if (propname.kind == MNID_ID) {
+		ret = libpff_file_add_named_property_by_number(file.rhandle(),
+		      flatguid.ab, sizeof(flatguid.ab),
+		      propname.lid, &pst_id, &unique_tie(err));
+	} else if (propname.kind != MNID_STRING) {
+		return 0;
+	} else if (propname.guid == PS_INTERNET_HEADERS) {
+		/* Outlook stores the names of this set in lower case */
+		std::string name = propname.name;
+		HX_strlower(name.data());
+		ret = libpff_file_add_named_property_by_utf8_name(file.rhandle(),
+		      flatguid.ab, sizeof(flatguid.ab),
+		      reinterpret_cast<const uint8_t *>(name.data()), name.size(),
+		      &pst_id, &unique_tie(err));
+	} else {
+		ret = libpff_file_add_named_property_by_utf8_name(file.rhandle(),
+		      flatguid.ab, sizeof(flatguid.ab),
+		      reinterpret_cast<const uint8_t *>(propname.name.c_str()), propname.name.size(),
+		      &pst_id, &unique_tie(err));
+	}
+	if (ret != 1 || pst_id < 0x8000 || pst_id > 0xFFFE) {
+		fprintf(stderr, "PW-1007");
+		return -1;
+	} else if (pst_id > 0x8FFF && !g_np4096_warned) {
+		/* MS-PST v9.2 §2.4.2.2 */
+		g_np4096_warned = true;
+		fprintf(stderr, "mt2pff: More than 4096 named properties are in use. "
+			"Some programs (which?) may not recognize this.\n");
+	}
+	g_thru_name_map.emplace(src_id, pst_id);
+	return 1;
+}
+
+/**
+ * Convert a named property frame. The nid of the frame is the property tag
+ * which the property has in the source store.
+ */
+static int do_namedprop(archive &file, proptag_t tag, property_name &&propname)
+{
+	if (PROP_ID(tag) > 0xFFFE) {
+		fprintf(stderr, "PW-1020: named property frame with implausible tag %xh\n", tag);
+		return 0;
+	}
+	auto ret = np_register(file, tag, propname);
+	if (ret < 0)
+		return ret;
+	if (!g_show_tree || !g_show_props)
+		return 0;
+	if (ret == 1)
+		fprintf(stderr, "Named property: %08xh → %s → %08xh\n",
+			static_cast<unsigned int>(tag), propname.repr(16, 1).c_str(),
+			PROP_TAG(PT_UNSPECIFIED, g_thru_name_map[PROP_ID(tag)]));
+	else if (ret == 0)
+		fprintf(stderr, "Named property: %08xh → %s → not mapped\n",
+			static_cast<unsigned int>(tag), propname.repr(16, 1).c_str());
+	return 0;
+}
+
 static int exm_packet(archive &file, std::string &&buf)
 {
 	EXT_PULL ep;
@@ -130,7 +207,7 @@ static int exm_packet(archive &file, std::string &&buf)
 		PROPERTY_NAME propname{};
 		if (ep.g_propname(&propname) != pack_result::success)
 			throw YError("PG-1138");
-		return 0;
+		return do_namedprop(file, obd.nid, std::move(propname));
 	}
 	obd.mapitype = static_cast<enum mapi_object_type>(type);
 	obd.parent.type = static_cast<enum mapi_object_type>(parent_type);
