@@ -47,7 +47,7 @@ using propididmap_t = std::unordered_map<uint16_t, uint16_t>;
 
 static const char *g_username, *g_anchor_folder_str;
 static gi_folder_map_t g_folder_map;
-static gi_name_map g_src_name_map;
+static gi_name_map_t g_src_name_map;
 static propididmap_t g_thru_name_map;
 static uint8_t g_splice;
 static uint64_t g_anchor_folder; /* GCV */

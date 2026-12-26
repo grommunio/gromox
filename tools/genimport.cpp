@@ -80,7 +80,7 @@ void gi_dump_folder_map(const gi_folder_map_t &map)
 		        tgt.create ? "create under" : "splice into", LLU{tgt.fid_to});
 }
 
-void gi_dump_name_map(const gi_name_map &map)
+void gi_dump_name_map(const gi_name_map_t &map)
 {
 	if (!g_show_props)
 		return;
@@ -132,7 +132,7 @@ void gi_folder_map_write(const gi_folder_map_t &map)
 		throw YError("PG-1106: %s", strerror(errno));
 }
 
-void gi_name_map_read(std::string_view buf, gi_name_map &map)
+void gi_name_map_read(std::string_view buf, gi_name_map_t &map)
 {
 	EXT_PULL ep;
 	ep.init(buf.data(), buf.size(), zalloc, EXT_FLAG_WCOUNT);
@@ -149,7 +149,7 @@ void gi_name_map_read(std::string_view buf, gi_name_map &map)
 	}
 }
 
-void gi_name_map_write(const gi_name_map &map)
+void gi_name_map_write(const gi_name_map_t &map)
 {
 	EXT_PUSH ep;
 	if (!ep.init(nullptr, 0, EXT_FLAG_WCOUNT))
@@ -157,7 +157,7 @@ void gi_name_map_write(const gi_name_map &map)
 	if (ep.p_uint64(map.size()) != pack_result::ok)
 		throw YError("PG-1110");
 	for (const auto &[proptag, xn] : map) {
-		static_assert(sizeof(gi_name_map::key_type) == sizeof(uint32_t),
+		static_assert(sizeof(gi_name_map_t::key_type) == sizeof(uint32_t),
 			"Something is fishy with the definition of gi_name_map");
 		if (ep.p_uint32(proptag) != pack_result::ok ||
 		    ep.p_propname(static_cast<PROPERTY_NAME>(xn)) != pack_result::ok)

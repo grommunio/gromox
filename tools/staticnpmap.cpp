@@ -9,6 +9,8 @@
 #include <gromox/genimport.hpp>
 #include <gromox/mapidefs.h>
 
+namespace gromox {
+
 struct namedprop_bimap {
 	public:
 	std::pair<gromox::propid_t, bool> emplace_2(gromox::propid_t, const PROPERTY_XNAME &);
@@ -16,12 +18,10 @@ struct namedprop_bimap {
 	gromox::propid_t emplace(gromox::propid_t a, const PROPERTY_XNAME &b) { return emplace_2(a, PROPERTY_XNAME(b)).first; }
 	gromox::propid_t emplace(gromox::propid_t a, PROPERTY_XNAME &&b) { return emplace_2(a, std::move(b)).first; }
 
-	gi_name_map fwd;
+	gromox::gi_name_map_t fwd;
 	std::unordered_map<std::string, gromox::propid_t> rev;
 	gromox::propid_t nextid = 0x8000;
 };
-
-static struct namedprop_bimap static_namedprop_map;
 
 std::pair<gromox::propid_t, bool>
 namedprop_bimap::emplace_2(gromox::propid_t desired_propid,
@@ -58,6 +58,10 @@ namedprop_bimap::emplace_2(gromox::propid_t desired_propid,
 	nextid = std::max(nextid, static_cast<gromox::propid_t>(desired_propid + 1));
 	return {desired_propid, true};
 }
+
+}
+
+static gromox::namedprop_bimap static_namedprop_map;
 
 static bool ee_get_propids(std::span<const property_name> names, PROPID_ARRAY *ids) __attribute__((unused));
 static bool ee_get_propids(std::span<const property_name> names, PROPID_ARRAY *ids) try
