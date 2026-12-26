@@ -18,6 +18,7 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#include <fmt/format.h>
 #include <libHX/endian.h>
 #include <libHX/io.h>
 #include <libHX/scope.hpp>
@@ -90,6 +91,37 @@ void gi_dump_name_map(const gi_name_map_t &map)
 		fprintf(stderr, "\t%08xh -> %s\n",
 			proptag, propname.repr(16, 1).c_str());
 }
+
+namespace gromox {
+
+const char *strerror_eof(ssize_t r)
+{
+	return r < 0 ? strerror(errno) : "Short read/EOF";
+}
+
+/**
+ * Read an atom (length prefix + data portion). Returns 0 on EOF, or >0 on success.
+ */
+int mt_reader::read_atom(int fd, std::string &buf)
+{
+	uint64_t xsize = 0;
+	auto ret = HXio_fullread(fd, &xsize, sizeof(xsize));
+	if (ret == 0) {
+		return 0;
+	} else if (ret < 0 || static_cast<size_t>(ret) != sizeof(xsize)) {
+		errstr = fmt::format("PG-1001: {}", strerror_eof(ret));
+		return -EIO;
+	}
+	buf.resize(le64_to_cpu(xsize));
+	ret = HXio_fullread(fd, buf.data(), buf.size());
+	if (ret < 0 || static_cast<size_t>(ret) != buf.size()) {
+		errstr = fmt::format("PG-1002: {}", strerror_eof(ret));
+		return -EIO;
+	}
+	return 1;
+}
+
+} /* namespace gromox */
 
 void gi_folder_map_read(std::string_view buf, gi_folder_map_t &map)
 {

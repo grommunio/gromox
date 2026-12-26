@@ -75,6 +75,15 @@ struct tgt_folder {
 
 using gi_folder_map_t = std::unordered_map<uint64_t, tgt_folder>;
 
+class GX_EXPORT mt_reader {
+	public:
+	int read_atom(int fd, std::string &);
+
+	std::string errstr;
+};
+
+extern GX_EXPORT const char *strerror_eof(ssize_t);
+
 }
 
 extern std::string g_dstuser, g_storedir_s;
