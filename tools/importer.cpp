@@ -90,58 +90,30 @@ static void filter_folder_map(gi_folder_map_t &fmap)
 			p.second.fid_to = eid_t(1, p.second.fid_to);
 }
 
-static void validate_magic(const char *magic)
+static int exm_read_base_maps(mt_reader &rdr)
 {
-	if (memcmp(magic, "GXMT", 4) != 0 || !HX_isdigit(magic[4]) ||
-	    !HX_isdigit(magic[5]) || !HX_isdigit(magic[6]) ||
-	    !HX_isdigit(magic[7]))
-		throw YError("PG-1127: Unrecognized input format. GXMT0005 file signature is missing.");
-	if (memcmp(&magic[4], "0005", 4) == 0)
-		return;
-	throw YError("PG-1127: Input is from an unsupported version. "
-		"Observed signature \"%.8s\", but only \"GXMT0005\" is understood.", magic);
-}
+	auto ern = rdr.read_base_maps(STDIN_FILENO);
+	if (ern == 0)
+		return EXIT_SUCCESS;
+	else if (ern < 0)
+		throw YError(std::move(rdr.errstr));
 
-static int exm_read_base_maps()
-{
-	errno = 0;
-	char magic[8];
-	auto ret = HXio_fullread(STDIN_FILENO, magic, std::size(magic));
-	if (ret == 0)
-		return 0;
-	if (ret < 0 || static_cast<size_t>(ret) != std::size(magic))
-		throw YError("PG-1126: %s", strerror_eof(ret));
-	validate_magic(magic);
-	ret = HXio_fullread(STDIN_FILENO, &g_splice, sizeof(g_splice));
-	if (ret < 0 || static_cast<size_t>(ret) != sizeof(g_splice))
-		throw YError("PG-1120: %s", strerror_eof(ret));
-	ret = HXio_fullread(STDIN_FILENO, &magic[0], 1);
-	if (ret < 0 || static_cast<size_t>(ret) != 1)
-		throw YError("PG-1124: %s", strerror_eof(ret));
-	if (g_splice && g_public_folder && magic[0] != 1)
+	g_splice = rdr.m_splice;
+	if (g_splice && g_public_folder && !rdr.m_public)
 		throw YError("PG-1125: Cannot satisfy splice request. The target is a public store, but input is from a private store."
 			" Remove the -s option from your kdb2mt/pff2mt command and retry.");
-	else if (g_splice && !g_public_folder && magic[0] != 0)
+	else if (g_splice && !g_public_folder && rdr.m_public)
 		throw YError("PG-1128: Cannot satisfy splice request. The target is a private store, but input is from a public store."
 			" Remove the -s option from your kdb2mt/pff2mt command and retry.");
 
-	std::string buf;
-	mt_reader rdr;
-	ret = rdr.read_atom(STDIN_FILENO, buf);
-	if (ret <= 0)
-		throw YError(ret == 0 ? std::move(rdr.errstr) : "Short read");
-	gi_folder_map_read(buf, g_folder_map);
-	gi_dump_folder_map(g_folder_map);
-	filter_folder_map(g_folder_map);
+	gi_dump_folder_map(rdr.m_folder_map);
+	filter_folder_map(rdr.m_folder_map);
 	if (g_show_props)
 		fprintf(stderr, "Folder map adjusted (for a %s store):\n", g_public_folder ? "public" : "private");
-	gi_dump_folder_map(g_folder_map);
-
-	ret = rdr.read_atom(STDIN_FILENO, buf);
-	if (ret <= 0)
-		throw YError(ret < 0 ? std::move(rdr.errstr) : "Short read");
-	gi_name_map_read(buf, g_src_name_map);
-	gi_dump_name_map(g_src_name_map);
+	gi_dump_folder_map(rdr.m_folder_map);
+	gi_dump_name_map(rdr.m_name_map);
+	g_folder_map = std::move(rdr.m_folder_map);
+	g_src_name_map = std::move(rdr.m_name_map);
 	return 1;
 }
 
@@ -693,10 +665,14 @@ int main(int argc, char **argv) try
 			return EXIT_FAILURE;
 		}
 	}
-	if (exm_read_base_maps() == 0)
-		return EXIT_SUCCESS;
-	int iret = EXIT_SUCCESS;
+
 	mt_reader rdr;
+	int iret = exm_read_base_maps(rdr);
+	if (iret < 0)
+		return EXIT_FAILURE;
+	else if (iret == 0)
+		return EXIT_SUCCESS;
+	iret = EXIT_SUCCESS;
 	while (true) {
 		std::string buf;
 		auto ret = rdr.read_atom(STDIN_FILENO, buf);

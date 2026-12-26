@@ -78,8 +78,17 @@ using gi_folder_map_t = std::unordered_map<uint64_t, tgt_folder>;
 class GX_EXPORT mt_reader {
 	public:
 	int read_atom(int fd, std::string &);
+	int read_base_maps(int fd);
 
+	bool m_splice = false, m_public = false;
+	gi_folder_map_t m_folder_map;
+	gi_name_map_t m_name_map;
 	std::string errstr;
+
+	protected:
+	int validate_magic(std::string_view);
+	int parse_folder_map(std::string_view, gi_folder_map_t &);
+	int parse_name_map(std::string_view, gi_name_map_t &);
 };
 
 extern GX_EXPORT const char *strerror_eof(ssize_t);

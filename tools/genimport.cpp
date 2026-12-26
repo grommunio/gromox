@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 #include <fmt/format.h>
+#include <libHX/ctype_helper.h>
 #include <libHX/endian.h>
 #include <libHX/io.h>
 #include <libHX/scope.hpp>
@@ -99,6 +100,21 @@ const char *strerror_eof(ssize_t r)
 	return r < 0 ? strerror(errno) : "Short read/EOF";
 }
 
+int mt_reader::validate_magic(std::string_view magic)
+{
+	if (magic.size() < 8 || memcmp(&magic[0], "GXMT", 4) != 0 ||
+	    !HX_isdigit(magic[4]) || !HX_isdigit(magic[5]) ||
+	    !HX_isdigit(magic[6]) || !HX_isdigit(magic[7])) {
+		errstr = "Unrecognized input format. GXMT0005 file signature is missing.";
+		return -EINVAL;
+	}
+	if (memcmp(&magic[4], "0005", 4) == 0)
+		return 0;
+	errstr = fmt::format("Input is from an unsupported version. "
+	         "Observed signature \"{}\", but only \"GXMT0005\" is understood.", magic);
+	return -EINVAL;
+}
+
 /**
  * Read an atom (length prefix + data portion). Returns 0 on EOF, or >0 on success.
  */
@@ -121,15 +137,17 @@ int mt_reader::read_atom(int fd, std::string &buf)
 	return 1;
 }
 
-} /* namespace gromox */
+static void *mt_zalloc(size_t x) { return calloc(1, x); }
 
-void gi_folder_map_read(std::string_view buf, gi_folder_map_t &map)
+int mt_reader::parse_folder_map(std::string_view buf, gi_folder_map_t &map)
 {
 	EXT_PULL ep;
-	ep.init(buf.data(), buf.size(), zalloc, EXT_FLAG_WCOUNT);
+	ep.init(buf.data(), buf.size(), mt_zalloc, EXT_FLAG_WCOUNT);
 	uint64_t max = 0;
-	if (ep.g_uint64(&max) != pack_result::ok)
-		throw YError("PG-1100");
+	if (ep.g_uint64(&max) != pack_result::ok) {
+		errstr = "PG-1100";
+		return -EIO;
+	}
 	for (size_t n = 0; n < max; ++n) {
 		uint64_t nid;
 		uint8_t create;
@@ -138,11 +156,73 @@ void gi_folder_map_read(std::string_view buf, gi_folder_map_t &map)
 		if (ep.g_uint64(&nid) != pack_result::ok ||
 		    ep.g_uint8(&create) != pack_result::ok ||
 		    ep.g_uint64(&fidto) != pack_result::ok ||
-		    ep.g_str(&unique_tie(name)) != pack_result::ok)
-			throw YError("PG-1101");
-		map.insert_or_assign(nid, tgt_folder{static_cast<bool>(create), fidto, name != nullptr ? name.get() : ""});
+		    ep.g_str(&unique_tie(name)) != pack_result::ok) {
+			errstr = "PG-1101";
+			return -EIO;
+		}
+		map.insert_or_assign(nid, tgt_folder{!!create, fidto, name != nullptr ? name.get() : ""});
 	}
+	return 0;
 }
+
+/**
+ * Read the header portion of a Gromox Mail Transfer stream.
+ * @fd: file descriptor to read from
+ *
+ * Consumes bytes from the fd.
+ * Returns <0 on problems (errstr will be set), 0 if EOF was reached before
+ * anything was read, or >0 on success.
+ */
+int mt_reader::read_base_maps(int fd) try
+{
+	std::string buf;
+	buf.resize(8);
+	auto ret = HXio_fullread(fd, buf.data(), buf.size());
+	if (ret == 0)
+		return 0;
+	if (ret < 0 || static_cast<size_t>(ret) != buf.size()) {
+		errstr = fmt::format("PG-1126: {}", strerror_eof(ret));
+		return -EINVAL;
+	}
+	auto err = validate_magic(buf);
+	if (err != 0)
+		return err;
+	ret = HXio_fullread(fd, &m_splice, 1);
+	if (ret < 0 || static_cast<size_t>(ret) != 1) {
+		errstr = fmt::format("PG-1120: {}", strerror_eof(ret));
+		return -EIO;
+	}
+	ret = HXio_fullread(fd, &m_public, 1);
+	if (ret < 0 || static_cast<size_t>(ret) != 1) {
+		errstr = fmt::format("PG-1124: {}", strerror_eof(ret));
+		return -EIO;
+	}
+
+	/* Folder mapping */
+	ret = read_atom(fd, buf);
+	if (ret == 0)
+		return -EIO;
+	else if (ret < 0)
+		return ret;
+	ret = parse_folder_map(buf, m_folder_map);
+	if (ret != 0)
+		return ret;
+
+	/* Named properties */
+	ret = read_atom(fd, buf);
+	if (ret == 0)
+		return -EIO;
+	else if (ret < 0)
+		return ret;
+	ret = parse_name_map(buf, m_name_map);
+	if (ret != 0)
+		return ret;
+	return 1;
+} catch (const std::bad_alloc &) {
+	return ENOMEM;
+}
+
+} /* namespace gromox */
 
 void gi_folder_map_write(const gi_folder_map_t &map)
 {
@@ -164,21 +244,30 @@ void gi_folder_map_write(const gi_folder_map_t &map)
 		throw YError("PG-1106: %s", strerror(errno));
 }
 
-void gi_name_map_read(std::string_view buf, gi_name_map_t &map)
+namespace gromox{
+
+int mt_reader::parse_name_map(std::string_view buf, gi_name_map_t &map)
 {
 	EXT_PULL ep;
-	ep.init(buf.data(), buf.size(), zalloc, EXT_FLAG_WCOUNT);
+	ep.init(buf.data(), buf.size(), mt_zalloc, EXT_FLAG_WCOUNT);
 	uint64_t max = 0;
-	if (ep.g_uint64(&max) != pack_result::ok)
-		throw YError("PG-1108");
+	if (ep.g_uint64(&max) != pack_result::ok) {
+		errstr = "PG-1108";
+		return -EIO;
+	}
 	for (size_t n = 0; n < max; ++n) {
 		proptag_t proptag;
 		PROPERTY_NAME propname{};
 		if (ep.g_uint32(&proptag) != pack_result::ok ||
-		    ep.g_propname(&propname) != pack_result::ok)
-			throw YError("PG-1109");
+		    ep.g_propname(&propname) != pack_result::ok) {
+			errstr = "PG-1109";
+			return -EIO;
+		}
 		map.insert_or_assign(proptag, std::move(propname));
 	}
+	return 0;
+}
+
 }
 
 void gi_name_map_write(const gi_name_map_t &map)
