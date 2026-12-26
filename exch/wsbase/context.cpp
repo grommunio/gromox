@@ -2058,6 +2058,43 @@ std::string context::getDir(const sFolderSpec &folder) const
 }
 
 /**
+ * @brief      Give events the change keys and the order Exchange uses
+ *
+ * Exchange puts a 4-byte counter into the ChangeKey of event ids (folders
+ * "AQAAAA==", new messages "CQAAAA=="), not the 22-byte key it serves
+ * elsewhere. Events come as Created, NewMail, Modified, then the rest.
+ */
+static void shape_events(std::list<sNotificationEvent> &events)
+{
+	static constexpr char folder_key[] = {1, 0, 0, 0}, message_key[] = {9, 0, 0, 0};
+	auto fix_folder = [](tFolderId &id) {
+		if (!id.ChangeKey.has_value())
+			id.ChangeKey = sBase64Binary(std::string(folder_key, std::size(folder_key)));
+	};
+	for (auto &ev : events)
+		std::visit([&](auto &e) {
+			using T = std::decay_t<decltype(e)>;
+			if constexpr (std::is_base_of_v<tBaseObjectChangedEvent, T> &&
+			    !std::is_same_v<T, aDeletedEvent>) {
+				if (auto fid = std::get_if<tFolderId>(&e.objectId))
+					fix_folder(*fid);
+				else if (auto iid = std::get_if<tItemId>(&e.objectId);
+				    iid != nullptr && !iid->ChangeKey.has_value())
+					iid->ChangeKey = sBase64Binary(std::string(message_key, std::size(message_key)));
+				fix_folder(e.ParentFolderId);
+			}
+		}, ev);
+	auto rank = [](const sNotificationEvent &e) {
+		return std::holds_alternative<aCreatedEvent>(e) ? 0 :
+		       std::holds_alternative<aNewMailEvent>(e) ? 1 :
+		       std::holds_alternative<tModifiedEvent>(e) ? 2 : 3;
+	};
+	events.sort([&](const sNotificationEvent &a, const sNotificationEvent &b) {
+		return rank(a) < rank(b);
+	});
+}
+
+/**
  * @brief      Get cached events from all subscriptions
  *
  * Loads up to 50 cached events as specified in
@@ -2093,6 +2130,7 @@ context::getEvents(const tSubscriptionId &subscriptionId) const
 	} else {
 		result.first.splice(result.first.end(), evt);
 	}
+	shape_events(result.first);
 	return result;
 }
 

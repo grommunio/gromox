@@ -340,7 +340,9 @@ void backend::event(const char* dir, BOOL, uint32_t ID, const DB_NOTIFY *notific
 			tag, mgr->username.c_str(), max_pending_events);
 		return;
 	}
-	sTimePoint now(clock::now());
+	/* Exchange stamps events to the second; no fractional part */
+	sTimePoint now(std::chrono::time_point_cast<clock::duration>(
+		std::chrono::floor<std::chrono::seconds>(clock::now())));
 	auto mkFid = [&](uint64_t fid) {
 		return tFolderId(mkFolderEntryId(mgr->mailboxInfo,
 		       eid_t(1, fid)).serialize());
