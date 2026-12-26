@@ -945,7 +945,7 @@ void gi_print(unsigned int depth, const TAGGED_PROPVAL &tp,
 	if (g_show_props >= 2) {
 		const PROPERTY_XNAME *xn;
 		if (is_nameprop_id(PROP_ID(tp.proptag)))
-			printf("*");
+			tlog("*");
 		if (is_nameprop_id(PROP_ID(tp.proptag)) && get_propname != nullptr &&
 		    (xn = get_propname(PROP_ID(tp.proptag))) != nullptr) {
 			auto gtxt = guid2name(xn->guid);
