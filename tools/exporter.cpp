@@ -264,14 +264,8 @@ static int emit_message_gxmt(const message_content &ctnt,
 		/* Emit report */
 		if (!g_show_props)
 			continue;
-		char g[40];
-		p.guid.to_str(g, std::size(g), 38);
-		if (p.kind == MNID_ID)
-			fprintf(stderr, "Recorded namedprop: %08xh -> {MNID_ID, %s, %xh}\n",
-				proptag, g, static_cast<unsigned int>(p.lid));
-		else if (p.kind == MNID_STRING)
-			fprintf(stderr, "Recorded namedprop: %08xh -> {MNID_STRING, %s, %s}\n",
-				proptag, g, p.name.c_str());
+		fprintf(stderr, "Recorded namedprop: %08xh -> %s\n",
+			proptag, p.repr().c_str());
 	}
 	EXT_PUSH ep;
 	if (!ep.init(nullptr, 0, EXT_FLAG_WCOUNT))
