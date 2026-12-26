@@ -2237,15 +2237,6 @@ pack_result EXT_PUSH::p_bin_ex(const BINARY &r)
 	return p_bytes(r);
 }
 
-pack_result EXT_PUSH::p_guid(const GUID &r)
-{
-	TRY(p_uint32(r.time_low));
-	TRY(p_uint16(r.time_mid));
-	TRY(p_uint16(r.time_hi_and_version));
-	TRY(p_bytes(r.clock_seq, 2));
-	return p_bytes(r.node, 6);
-}
-
 pack_result EXT_PUSH::p_str(const char *pstr)
 {
 	size_t len = strlen(pstr);
