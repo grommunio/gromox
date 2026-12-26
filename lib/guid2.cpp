@@ -296,20 +296,30 @@ GUID GUID::random_new()
 	return guid;
 }
 
+FLATUID FLATUID::random_new()
+{
+	return GUID::random_new();
+}
+
 static const char guidfmt32[] = "%08x%04x%04x%02x%02x%02x%02x%02x%02x%02x%02x";
 static const char guidfmt36[] = "%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x";
 static const char guidfmt38[] = "{%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}";
 
-/**
- * NOTE! GUID::to_str generates host32/36/38 forms, NOT flatlsb32 (cf.
- * glosssary.rst).
- */
 void GUID::to_str(char *buf, size_t z, unsigned int type) const
 {
 	auto fmt = type == 32 ? guidfmt32 : type == 38 ? guidfmt38 : guidfmt36;
 	snprintf(buf, z, fmt, time_low, time_mid, time_hi_and_version,
 	         clock_seq[0], clock_seq[1], node[0], node[1], node[2],
 	         node[3], node[4], node[5]);
+}
+
+/**
+ * NOTE! FLATUID::to_str generates host32/36/38 forms. For flatlsb32 (cf.
+ * glosssary.rst), just use bin2hex(some_flatuid).
+ */
+void FLATUID::to_str(char *buf, size_t z, unsigned int type) const
+{
+	static_cast<GUID>(*this).to_str(buf, z, type);
 }
 
 std::string GUID::repr(unsigned int type) const
@@ -319,9 +329,11 @@ std::string GUID::repr(unsigned int type) const
 	return txt;
 }
 
-/**
- * NOTE! GUID::from_str only supports host32/36/38 forms, not flatlsb32.
- */
+std::string FLATUID::repr(unsigned int type) const
+{
+	return static_cast<GUID>(*this).repr(type);
+}
+
 bool GUID::from_str(const char *s)
 {
 	auto z = strlen(s);
@@ -353,6 +365,20 @@ bool GUID::from_str(const char *s)
 }
 
 /**
+ * NOTE! FLATUID::from_str only supports host32/36/38 forms.
+ *
+ * Conversion from flatlsb32 (which nothing has needed so far) is:
+ * { o = hex2bin(i); if (o.size() == 16) memcpy(a_flatuid.ab, o.data(), 16); }
+ */
+bool FLATUID::from_str(const char *s)
+{
+	GUID g;
+	bool ok = g.from_str(s);
+	*this = g;
+	return ok;
+}
+
+/**
  * Compare, from offset 4, 12 bytes.
  */
 int GUID::compare_4_12(const GUID &o) const
@@ -363,4 +389,9 @@ int GUID::compare_4_12(const GUID &o) const
 		return time_hi_and_version > o.time_hi_and_version ? 1 : -1;
 	auto r = memcmp(clock_seq, o.clock_seq, std::size(clock_seq));
 	return r != 0 ? r : memcmp(node, o.node, std::size(node));
+}
+
+int FLATUID::compare_4_12(const FLATUID &o) const
+{
+	return memcmp(&ab[4], &o.ab[4], 12);
 }

@@ -990,6 +990,11 @@ struct GX_EXPORT freebusy_event {
 struct GUID;
 struct GX_EXPORT FLATUID {
 	operator GUID() const;
+	std::string repr(unsigned int type = 36) const;
+	void to_str(char *, size_t, unsigned int type = 36) const;
+	bool from_str(const char *);
+	int compare_4_12(const FLATUID &) const;
+	static FLATUID random_new();
 
 	uint8_t ab[16]{};
 	/*
