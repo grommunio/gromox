@@ -1074,7 +1074,7 @@ BOOL exmdb_server::set_message_properties(const char *dir,
 			return p.proptag == PidTagChangeNumber ||
 			       fts_affects_text(p.proptag);
 		});
-	if (fts_dirty && !fts_mark_dirty(dir, mid_val))
+	if (fts_dirty && !fts_mark_dirty(*pdb, dir, mid_val))
 		return false;
 	if (!cu_set_properties(MAPI_MESSAGE, mid_val, cpid,
 	    pdb->psqlite, pproperties, pproblems))
@@ -1117,7 +1117,7 @@ BOOL exmdb_server::remove_message_properties(const char *dir, cpid_t cpid,
 	if (!sql_transact)
 		return false;
 	if (std::any_of(pproptags.begin(), pproptags.end(), fts_affects_text) &&
-	    !fts_mark_dirty(dir, mid_val))
+	    !fts_mark_dirty(*pdb, dir, mid_val))
 		return false;
 	if (!cu_remove_properties(MAPI_MESSAGE, mid_val,
 	    pdb->psqlite, pproptags))
@@ -2276,7 +2276,7 @@ static bool message_write_message(bool b_internal, const db_conn &db,
 	 * indexer may be past it already.
 	 */
 	if (!b_embedded && b_cn &&
-	    !fts_mark_dirty(exmdb_server::get_dir(), *pmessage_id))
+	    !fts_mark_dirty(db, exmdb_server::get_dir(), *pmessage_id))
 		return false;
 	if (!cu_set_properties(MAPI_MESSAGE, *pmessage_id, cpid,
 	    psqlite, &pmsgctnt->proplist, &tmp_problems))

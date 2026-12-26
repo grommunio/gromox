@@ -1057,7 +1057,7 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
     db_conn &db, const std::optional<fts_candidates> &fts_cand,
     const gromox::atomic_bool &cancel) try
 {
-	char sql_string[128];
+	char sql_string[160];
 	auto sql_transact = gx_sql_begin(db.psqlite, txn_mode::read); // ends before writes take place
 	if (!sql_transact)
 		return false;
@@ -1069,12 +1069,13 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 	if (pstmt.step() != SQLITE_ROW)
 		return TRUE;
 	if (sqlite3_column_int64(pstmt, 0) == 0)
-		snprintf(sql_string, std::size(sql_string), "SELECT message_id FROM"
+		snprintf(sql_string, std::size(sql_string), "SELECT message_id, is_associated FROM"
 		          " messages WHERE parent_fid=%llu",
 		          static_cast<unsigned long long>(scope_fid));
 	else
-		snprintf(sql_string, std::size(sql_string), "SELECT message_id FROM"
-		          " search_result WHERE folder_id=%llu",
+		snprintf(sql_string, std::size(sql_string), "SELECT m.message_id, m.is_associated"
+		          " FROM search_result AS sr JOIN messages AS m"
+		          " ON m.message_id=sr.message_id WHERE sr.folder_id=%llu",
 		          static_cast<unsigned long long>(scope_fid));
 	pstmt.finalize();
 	pstmt = db.prep(sql_string);
@@ -1084,7 +1085,9 @@ static bool db_engine_search_folder(const char *dir, cpid_t cpid,
 	std::vector<uint64_t> pmessage_ids;
 	while (pstmt.step() == SQLITE_ROW) {
 		uint64_t mid = pstmt.col_int64(0);
-		if (fts_cand.has_value() && !fts_cand->contains(mid))
+		/* Associated messages are not in the index. */
+		if (fts_cand.has_value() && !fts_cand->contains(mid) &&
+		    pstmt.col_int64(1) == 0)
 			continue;
 		pmessage_ids.emplace_back(mid);
 	}
