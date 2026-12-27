@@ -1910,12 +1910,12 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 		stm_select.reset();
 		stm_select.bind_int64(1, folder_id);
 
-		bool b_new = false;
 		if (stm_select.step() != SQLITE_ROW) {
 			stm_insert.reset();
 			stm_insert.bind_int64(1, folder_id);
 			stm_insert.bind_int64(2, parent_fid);
-			stm_insert.bind_int64(3, commit_max);
+			/* Not up to date before its contents are complete */
+			stm_insert.bind_int64(3, 0);
 			stm_insert.bind_text(4, encoded_name);
 			/* Only INBOX gets to be subscribed by default */
 			stm_insert.bind_int64(5, folder_id == PRIVATE_FID_INBOX ? 0 : 1);
@@ -1927,7 +1927,6 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 				/* step() will already log */
 				return false;
 			}
-			b_new = true;
 		} else {
 			if (stm_select.col_uint64(1) != parent_fid) {
 				auto qstr = fmt::format("UPDATE folders SET "
@@ -1952,12 +1951,10 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 		stm_select.reset();
 		if (!me_sync_contents(pidb, folder_id, &pidb_transact))
 			return false;
-		if (!b_new) {
-			auto qstr = fmt::format("UPDATE folders SET commit_max={}"
-			        " WHERE folder_id={}", commit_max, folder_id);
-			if (gx_sql_exec(pidb->psqlite, qstr.c_str()) != SQLITE_OK)
-				return false;
-		}
+		auto qstr = fmt::format("UPDATE folders SET commit_max={}"
+		        " WHERE folder_id={}", commit_max, folder_id);
+		if (gx_sql_exec(pidb->psqlite, qstr.c_str()) != SQLITE_OK)
+			return false;
 	}
 	if (g_midb_stop)
 		return true;
