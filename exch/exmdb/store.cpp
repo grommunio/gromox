@@ -484,7 +484,7 @@ static BOOL table_check_address_in_contact_folder(
 BOOL exmdb_server::check_contact_address(const char *dir,
 	const char *paddress, BOOL *pb_found)
 {
-	char sql_string[198];
+	char sql_string[256];
 	PROPID_ARRAY propids;
 	
 	auto pdb = db_engine_get_db(dir);
@@ -514,7 +514,8 @@ BOOL exmdb_server::check_contact_address(const char *dir,
 	snprintf(sql_string, sizeof(sql_string), "SELECT m.message_id "
 	         "FROM messages AS m JOIN message_properties AS mp ON "
 	         "m.message_id=mp.message_id WHERE m.parent_fid=? AND "
-	         "mp.proptag IN (%u,%u,%u) AND mp.propval=? LIMIT 1",
+	         "mp.proptag IN (%u,%u,%u) AND mp.propval=? COLLATE NOCASE "
+	         "LIMIT 1",
 	         proptags[0], proptags[1], proptags[2]);
 	auto pstmt2 = pdb->prep(sql_string);
 	if (pstmt2 == nullptr)
