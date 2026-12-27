@@ -8179,7 +8179,7 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 	else
 		shape.write(NtBusyStatus, TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(olBusy)});
 	if (item.IsResponseRequested)
-		shape.write(TAGGED_PROPVAL{PR_RESPONSE_REQUESTED, construct<uint32_t>(item.IsResponseRequested.value())});
+		shape.write(TAGGED_PROPVAL{PR_RESPONSE_REQUESTED, construct<uint8_t>(item.IsResponseRequested.value())});
 	if (item.AllowNewTimeProposal)
 		shape.write(NtAppointmentNotAllowPropose, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint8_t>(!item.AllowNewTimeProposal.value())});
 	if (item.Location)
