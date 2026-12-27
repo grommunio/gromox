@@ -8519,7 +8519,7 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 	shape.write(TAGGED_PROPVAL{PR_END_DATE, end});
 	if (!shape.writes(NtAppointmentDuration))
 		shape.write(NtAppointmentDuration, TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(
-			*end > *start ? (*end - *start) / 600000000 : 0)});
+			*end > *start ? (*end - *start) / RTIME_FACTOR : 0)});
 
 	shape.write(NtReminderSet, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint8_t>(
 		item.ReminderIsSet && item.ReminderIsSet.value() ? 1 : 0)});
@@ -9515,7 +9515,7 @@ void context::updateReminder(const std::string &dir, uint64_t mid, sShape &shape
 		auto diff = static_cast<int64_t>(*oldDelta) -
 		            *static_cast<const int32_t *>(newDelta->pvalue);
 		shape.write(NtReminderSignalTime, TAGGED_PROPVAL{PT_SYSTIME,
-			construct<uint64_t>(*signal + diff * 600000000)});
+			construct<mapitime_t>(*signal + diff * RTIME_FACTOR)});
 		return;
 	}
 	auto cls = props.get<const char>(PR_MESSAGE_CLASS);
@@ -9531,7 +9531,7 @@ void context::updateReminder(const std::string &dir, uint64_t mid, sShape &shape
 		shape.write(NtReminderTime, TAGGED_PROPVAL{PT_SYSTIME, construct<uint64_t>(*due)});
 	uint64_t signal = *due;
 	if (appt && delta != nullptr)
-		signal -= static_cast<int64_t>(*delta) * 600000000;
+		signal -= static_cast<mapitime_t>(*delta) * RTIME_FACTOR;
 	shape.write(NtReminderSignalTime, TAGGED_PROPVAL{PT_SYSTIME, construct<uint64_t>(signal)});
 }
 

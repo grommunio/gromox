@@ -2816,15 +2816,14 @@ void tCalendarItem::setDatetimeFields(sShape& shape)
 
 	/* Only rewrite what the client set, not a deleted field */
 	/* Minutes to NT ticks in 64 bits: 32 are full after 214 seconds */
-	static constexpr int64_t ticks_per_minute = 600000000;
 	if (startTime.has_value()) {
-		auto start = context::construct<uint64_t>(*startTime + startOffset * ticks_per_minute);
+		auto start = context::construct<mapitime_t>(*startTime + startOffset * RTIME_FACTOR);
 		shape.write(NtCommonStart, TAGGED_PROPVAL{PT_SYSTIME, start});
 		shape.write(NtAppointmentStartWhole, TAGGED_PROPVAL{PT_SYSTIME, start});
 		shape.write(TAGGED_PROPVAL{PR_START_DATE, start});
 	}
 	if (endTime.has_value()) {
-		auto end = context::construct<uint64_t>(*endTime + endOffset * ticks_per_minute);
+		auto end = context::construct<mapitime_t>(*endTime + endOffset * RTIME_FACTOR);
 		shape.write(NtCommonEnd, TAGGED_PROPVAL{PT_SYSTIME, end});
 		shape.write(NtAppointmentEndWhole, TAGGED_PROPVAL{PT_SYSTIME, end});
 		shape.write(TAGGED_PROPVAL{PR_END_DATE, end});
