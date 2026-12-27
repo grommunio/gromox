@@ -2509,7 +2509,6 @@ mUpdateInboxRulesResponse execute(mUpdateInboxRulesRequest &&request, const cont
 		for (const auto &row : rows)
 			if (std::none_of(list.begin(), list.end(), [&](const rule_slot &s) { return s.old == &row; }))
 				mkrow(ROW_REMOVE, {{PR_RULE_ID, deconst(&row.id)}});
-		static constexpr uint32_t zero = 0;
 		for (size_t i = 0; i < list.size(); ++i) {
 			auto &s = list[i];
 			auto seq = &seqs[i];
@@ -2532,7 +2531,7 @@ mUpdateInboxRulesResponse execute(mUpdateInboxRulesRequest &&request, const cont
 				continue;
 			}
 			pv.emplace_back(PR_RULE_PROVIDER, deconst("RuleOrganizer"));
-			pv.emplace_back(PR_RULE_LEVEL, deconst(&zero));
+			pv.emplace_back(PR_RULE_LEVEL, deconst(&uint_value_zero));
 			pv.emplace_back(PR_RULE_PROVIDER_DATA, provider_data());
 			mkrow(ROW_ADD, std::move(pv));
 		}
