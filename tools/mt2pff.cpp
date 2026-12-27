@@ -41,15 +41,18 @@ struct archive {
 	int open(const char *);
 	int close();
 	libpff_file_t *rhandle() { return m_handle.get(); }
+	void discover_static_nids();
 
 	libpff_file_ptr m_handle;
 	std::string errstr;
+	uint32_t m_root_nid = 0, m_ipm_nid = 0, m_finder_nid = 0, m_trash_nid = 0;
 };
 
 }
 
 static propididmap_t g_thru_name_map;
 static bool g_np4096_warned;
+static gi_folder_map_t g_folder_map;
 static unsigned int g_mlog_level = MLOG_DEFAULT_LEVEL;
 static std::string g_encryption;
 static constexpr struct HXoption g_options_table[] = {
@@ -117,6 +120,30 @@ int archive::close()
 		return -1;
 	}
 	return 0;
+}
+
+void archive::discover_static_nids()
+{
+	auto file = rhandle();
+	struct {
+		int api_id;
+		uint32_t *nid;
+	} predefined[] = {
+		{LIBPFF_WRITE_FOLDER_TYPE_ROOT, &m_root_nid},
+		{LIBPFF_WRITE_FOLDER_TYPE_IPM_SUBTREE, &m_ipm_nid},
+		{LIBPFF_WRITE_FOLDER_TYPE_SEARCH_ROOT, &m_finder_nid},
+		{LIBPFF_WRITE_FOLDER_TYPE_DELETED_ITEMS, &m_trash_nid},
+	};
+	libpff_error_ptr err;
+	libpff_witem_ptr item;
+	for (const auto &[api_id, nid_ptr] : predefined) {
+		if (libpff_file_get_write_folder(file, api_id,
+		    &~unique_tie(item), &~unique_tie(err)) < 1)
+			throw YError(pff_error("PW-1066", err));
+		if (libpff_write_item_get_identifier(item.get(), nid_ptr,
+		    &~unique_tie(err)) < 1)
+			throw YError(pff_error("PW-1067", err));
+	}
 }
 
 /**
@@ -277,6 +304,7 @@ int main(int argc, char **argv) try
 		fprintf(stderr, "open %s: %s\n", out_filename, le_file.errstr.c_str());
 		return EXIT_FAILURE;
 	}
+	le_file.discover_static_nids();
 	auto cl_pst = HX::make_scope_exit([&]() {
 		if (le_file.close() < 0)
 			fprintf(stderr, "close %s: %s\n", out_filename, le_file.errstr.c_str());
@@ -288,6 +316,8 @@ int main(int argc, char **argv) try
 		return EXIT_FAILURE;
 	else if (iret == 0)
 		return EXIT_SUCCESS;
+	g_folder_map = std::move(rdr.m_folder_map);
+	g_folder_map.emplace(MAILBOX_FID_UNANCHORED, tgt_folder{false, le_file.m_ipm_nid, ""});
 	iret = EXIT_SUCCESS;
 	while (true) {
 		std::string buf;
