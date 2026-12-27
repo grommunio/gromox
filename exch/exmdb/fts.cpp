@@ -678,6 +678,7 @@ static bool fts_store_guid(const db_conn &db, std::string &guid,
  *
  * Returns the candidates, or nullopt if the index cannot narrow @res down.
  * Messages that the index does not cover yet are among the candidates.
+ * Associated messages are not indexed and never among them.
  *
  * A content table load calls this under the base lock, which it took before
  * its read transaction. Every change of a message is committed under that
@@ -772,7 +773,8 @@ std::optional<fts_candidates> fts_narrow(const db_conn &db, const char *dir,
 	auto known = gx_sql_prep(idx.get(), "SELECT 1 FROM docs WHERE mid=? AND cn=?");
 	if (known == nullptr)
 		return failed(sqlite3_errcode(idx.get()));
-	stm = db.prep("SELECT message_id, change_number FROM messages WHERE change_number>?");
+	stm = db.prep("SELECT message_id, change_number FROM messages "
+	      "WHERE change_number>? AND is_associated=0");
 	if (stm == nullptr)
 		return std::nullopt;
 	stm.bind_int64(1, watermark);
@@ -1253,7 +1255,8 @@ static bool fts_index_new(fts_job &j, uint64_t &watermark)
 			 */
 			auto stm = j.db->prep("SELECT message_id, change_number, parent_fid "
 			           "FROM messages WHERE change_number>? AND "
-			           "change_number<=? ORDER BY change_number LIMIT ?");
+			           "change_number<=? AND is_associated=0 "
+			           "ORDER BY change_number LIMIT ?");
 			if (stm == nullptr)
 				return false;
 			stm.bind_int64(1, watermark);
@@ -1281,7 +1284,9 @@ static bool fts_index_new(fts_job &j, uint64_t &watermark)
 		if (batch_max == watermark)
 			/* No message is above the watermark. */
 			batch_max = j.last_cn;
-		if (!fts_write(j, docs, {}, DOC_DIRTY | DOC_READING, batch_max))
+		/* A stored watermark that is too low merely costs a query. */
+		if ((!docs.empty() || watermark == 0) &&
+		    !fts_write(j, docs, {}, DOC_DIRTY | DOC_READING, batch_max))
 			return false;
 		watermark = batch_max;
 	}
@@ -1343,7 +1348,8 @@ static bool fts_index_dirty(fts_job &j)
 		std::vector<uint64_t> gone;
 		{
 			auto xact = gx_sql_begin(j.db->psqlite, txn_mode::read);
-			auto msg = j.db->prep("SELECT change_number, parent_fid FROM messages WHERE message_id=?");
+			auto msg = j.db->prep("SELECT change_number, parent_fid, "
+			           "is_associated FROM messages WHERE message_id=?");
 			if (!xact || msg == nullptr)
 				return false;
 			for (auto mid : mids) {
@@ -1353,7 +1359,8 @@ static bool fts_index_dirty(fts_job &j)
 				if (ret != SQLITE_ROW && ret != SQLITE_DONE)
 					return false;
 				if (ret == SQLITE_DONE ||
-				    sqlite3_column_type(msg, 1) == SQLITE_NULL) {
+				    sqlite3_column_type(msg, 1) == SQLITE_NULL ||
+				    msg.col_int64(2) != 0) {
 					gone.push_back(mid);
 					continue;
 				}
@@ -1391,7 +1398,7 @@ static bool fts_index_sweep(fts_job &j)
 		return fts_fail(j);
 	auto n_docs = stm.col_int64(0), sum_docs = stm.col_int64(1);
 	stm = j.db->prep("SELECT COUNT(*), SUM(message_id&4294967295) "
-	      "FROM messages WHERE parent_fid IS NOT NULL");
+	      "FROM messages WHERE parent_fid IS NOT NULL AND is_associated=0");
 	if (stm == nullptr || stm.step() != SQLITE_ROW)
 		return false;
 	auto n_msgs = stm.col_int64(0), sum_msgs = stm.col_int64(1);
@@ -1407,7 +1414,7 @@ static bool fts_index_sweep(fts_job &j)
 			return false;
 		std::unordered_map<uint64_t, uint64_t> live;
 		stm = j.db->prep("SELECT message_id, change_number "
-		      "FROM messages WHERE parent_fid IS NOT NULL");
+		      "FROM messages WHERE parent_fid IS NOT NULL AND is_associated=0");
 		if (stm == nullptr)
 			return false;
 		int ret;
@@ -1738,6 +1745,9 @@ static bool fts_mark(const char *dir, uint64_t mid, bool all) try
 	           SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, nullptr);
 	if (ret == SQLITE_OK) {
 		sqlite3_busy_handler(idx.get(), fts_mark_wait, &deadline);
+		/* Leave the checkpoint to the indexer. */
+		sqlite3_db_config(idx.get(), SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+			1, nullptr);
 		/* The mark has to be on disk before the store commits. */
 		ret = gx_sql_exec(idx.get(), "PRAGMA synchronous=FULL");
 		if (ret == SQLITE_OK)
@@ -1793,9 +1803,9 @@ static bool fts_mark(const char *dir, uint64_t mid, bool all) try
  * changed the message yet, or it has and will not commit before this
  * returns. It must not commit if the result is false.
  */
-bool fts_mark_dirty(const char *dir, uint64_t mid)
+bool fts_mark_dirty(const db_conn &db, const char *dir, uint64_t mid)
 {
-	return fts_mark(dir, mid, false);
+	return cu_msg_is_fai(db, mid) || fts_mark(dir, mid, false);
 }
 
 /**
