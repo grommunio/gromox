@@ -1971,7 +1971,6 @@ static bool oxcical_parse_atx_value(const ical_line &piline,
 	BINARY tmp_bin;
 	uint8_t tmp_byte;
 	uint32_t tmp_int32;
-	uint64_t tmp_int64;
 	char tmp_buff[1024];
 	ATTACHMENT_LIST *pattachments;
 	ATTACHMENT_CONTENT *pattachment;
@@ -2027,9 +2026,9 @@ static bool oxcical_parse_atx_value(const ical_line &piline,
 	tmp_byte = 0;
 	if (pattachment->proplist.set(PR_ATTACHMENT_CONTACTPHOTO, &tmp_byte) != ecSuccess)
 		return false;
-	tmp_int64 = 0x0CB34557A3DD4000;
-	if (pattachment->proplist.set(PR_EXCEPTION_STARTTIME, &tmp_int64) != ecSuccess ||
-	    pattachment->proplist.set(PR_EXCEPTION_ENDTIME, &tmp_int64) != ecSuccess ||
+	mapitime_t tm4501 = NTTIME_4501;
+	if (pattachment->proplist.set(PR_EXCEPTION_STARTTIME, &tm4501) != ecSuccess ||
+	    pattachment->proplist.set(PR_EXCEPTION_ENDTIME, &tm4501) != ecSuccess ||
 	    pattachment->proplist.set(PR_RENDERING_POSITION, &indet_rendering_pos) != ecSuccess)
 		return false;
 	return true;
@@ -2039,7 +2038,6 @@ static bool oxcical_parse_atx_binary(const ical_line &piline,
     int count, MESSAGE_CONTENT *pmsg) try
 {
 	uint8_t tmp_byte;
-	uint64_t tmp_int64;
 	char tmp_buff[1024];
 	ATTACHMENT_LIST *pattachments;
 	ATTACHMENT_CONTENT *pattachment;
@@ -2104,9 +2102,9 @@ static bool oxcical_parse_atx_binary(const ical_line &piline,
 	tmp_byte = 0;
 	if (pattachment->proplist.set(PR_ATTACHMENT_CONTACTPHOTO, &tmp_byte) != ecSuccess)
 		return false;
-	tmp_int64 = 0x0CB34557A3DD4000;
-	if (pattachment->proplist.set(PR_EXCEPTION_STARTTIME, &tmp_int64) != ecSuccess ||
-	    pattachment->proplist.set(PR_EXCEPTION_ENDTIME, &tmp_int64) != ecSuccess)
+	mapitime_t nt4501 = NTTIME_4501;
+	if (pattachment->proplist.set(PR_EXCEPTION_STARTTIME, &nt4501) != ecSuccess ||
+	    pattachment->proplist.set(PR_EXCEPTION_ENDTIME, &nt4501) != ecSuccess)
 		return false;
 	if (pattachment->proplist.set(PR_RENDERING_POSITION, &indet_rendering_pos) != ecSuccess)
 		return false;

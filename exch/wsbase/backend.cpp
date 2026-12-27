@@ -192,11 +192,15 @@ backend::~backend()
 
 /**
  * Starts the cache scanner and register the exmdb notification
- * function of the caller. Call once, after the tunables are set.
+ * functions of the caller, unless @event_proc is nullptr. Call once, after the
+ * tunables are set.
  */
 void backend::start(void *event_proc, void *rearm_proc)
 {
 	cache.run(cache_interval);
+	/* A front end without subscriptions passes nullptr. */
+	if (event_proc == nullptr)
+		return;
 	exmdb.register_proc(event_proc);
 	rearm_thread = std::thread([this]() {
 		pthread_setname_np(pthread_self(), "ews/rearm");

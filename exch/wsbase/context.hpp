@@ -31,12 +31,15 @@ struct GX_EXPORT identity {
  * Request settings of a context
  * @defer_send: SendItem leaves a message with a later send time to the store
  * @exception_attendees: An exception of a series has attendees of its own
+ * @live_only: validate() takes a soft-deleted message as absent
+ * @body_text: A new HTML body is also stored as text
  */
 struct GX_EXPORT context_opts {
 	std::string culture; ///< Language for server text, empty for the language of the user
 	std::optional<Structures::sRecurrenceFrame> recurrence_frame; ///< Time zone of recurrences the caller passes
 	std::optional<Structures::tSerializableTimeZone> tz_context; ///< Time zone the caller asks for
 	bool defer_send = false, exception_attendees = false;
+	bool live_only = false, body_text = false;
 };
 
 /**
@@ -48,6 +51,8 @@ struct GX_EXPORT context_opts {
  * @m_tz_context:  Time zone the request asks for
  * @m_defer_send:  Whether SendItem may defer
  * @m_exception_attendees: Whether exceptions have attendees of their own
+ * @m_live_only:   Whether validate refuses soft-deleted messages
+ * @m_body_text:   Whether a new HTML body is also stored as text
  */
 class GX_EXPORT context {
 	public:
@@ -58,6 +63,9 @@ class GX_EXPORT context {
 	Structures::sItem create(const std::string&, const Structures::sFolderSpec&, const MESSAGE_CONTENT&, bool = false) const;
 	std::optional<uint64_t> createCalendarItemFromMeetingRequest(const Structures::tItemId&, uint32_t, const std::string * = nullptr, uint32_t * = nullptr) const;
 	uint32_t occurrenceSequence(const std::string &, uint64_t, uint32_t, proptag_t) const;
+	static uint32_t busyForResponse(uint32_t, const uint32_t *, const uint32_t *, const uint32_t *);
+	uint32_t busyForResponse(const std::string &, const TPROPVAL_ARRAY &, uint32_t) const;
+	uint32_t busyForResponse(const std::string &, uint64_t, uint32_t) const;
 	std::optional<uint64_t> acceptOccurrence(const Structures::sFolderSpec &, const std::string &, const TPROPVAL_ARRAY &, uint32_t, uint32_t) const;
 	std::optional<std::string> delegatePrincipal(const TPROPVAL_ARRAY &, const std::string &) const;
 	void checkPrincipalCalendar(const std::string &) const;
@@ -66,6 +74,7 @@ class GX_EXPORT context {
 	std::string essdn_to_username(const std::string&) const;
 	std::string exportContent(const std::string&, const MESSAGE_CONTENT&, const std::string&) const;
 	std::optional<uint64_t> findMeetingObject(const Structures::tItemId &, const std::string * = nullptr) const;
+	std::optional<std::pair<uint64_t, uint32_t>> findMeetingInstance(const Structures::tItemId &) const;
 	std::string get_maildir(const Structures::tMailbox&) const;
 	std::string get_maildir(const std::string&) const;
 	uint32_t getAccountId(const std::string&, bool) const;
@@ -130,7 +139,7 @@ class GX_EXPORT context {
 	void loadSpecial(const std::string&, uint64_t, uint64_t, Structures::tMeetingRequestMessage &, uint64_t) const;
 	void loadSpecial(const std::string&, uint64_t, uint64_t, Structures::tCalendarItem&, uint64_t) const;
 	binary_ptr mkPCL(const XID &, PCL = {}) const;
-	uint64_t moveCopyFolder(const std::string&, const Structures::sFolderSpec&, uint64_t, uint32_t, bool) const;
+	uint64_t moveCopyFolder(const std::string &, const Structures::sFolderSpec &, uint64_t, uint32_t, bool, const char *newName = nullptr) const;
 	uint64_t moveCopyItem(const std::string&, const Structures::sMessageEntryId&, uint64_t, bool) const;
 	void normalize(Structures::tEmailAddressType&) const;
 	void notifyReadReceipt(const std::string&, uint64_t) const;
@@ -154,10 +163,14 @@ class GX_EXPORT context {
 	std::vector<TAGGED_PROPVAL> submitIdentity(const std::string &dir, const TPROPVAL_ARRAY &, std::vector<proptag_t> &) const;
 	void stampSubmitIdentity(const std::string &dir, MESSAGE_CONTENT &) const;
 	static const char *submitMessageId(const TPROPVAL_ARRAY &);
-	void sendMeetingCancellation(const std::string&, const Structures::sMessageEntryId&, const Structures::sFolderSpec&, bool, std::optional<uint32_t> = std::nullopt) const;
+	void sendMeetingCancellation(const std::string &, const Structures::sMessageEntryId &, const Structures::sFolderSpec &, bool, std::optional<uint32_t> = std::nullopt, const std::string * = nullptr) const;
 	void sendOccurrenceUpdate(const std::string &, const Structures::sMessageEntryId &, const Structures::sFolderSpec &, bool, uint32_t) const;
 	void suppressReadReceipt(const Structures::tItemId&) const;
-	void cancelCalendarItem(const Structures::tItemId&, bool) const;
+	void cancelCalendarItem(const Structures::tItemId &, bool, const std::string * = nullptr) const;
+	bool forwardMeeting(const Structures::tItemId &, const std::vector<Structures::tEmailAddressType> &, const std::string &, bool) const;
+	static void commentBody(TPROPVAL_ARRAY &, const std::string &);
+	std::vector<std::optional<bool>> delegateStates(const std::string &, const std::vector<std::string> &) const;
+	void setDelegate(const std::string &, const std::string &, std::optional<bool>) const;
 	void cancelRemovedAttendees(const std::string&, const Structures::sFolderSpec&, uint64_t, const TARRAY_SET&, bool) const;
 	void sendMeetingUpdate(const std::string&, const Structures::sFolderSpec&, uint64_t, const TARRAY_SET *, bool, uint32_t, bool) const;
 	static void setUnsendable(TPROPVAL_ARRAY &, proptag_t, const std::vector<TPROPVAL_ARRAY *> &);
@@ -182,10 +195,12 @@ class GX_EXPORT context {
 	bool setItemProps(const std::string &, const char *, uint64_t, const TPROPVAL_ARRAY &) const;
 	void stampInstance(const std::string &, uint64_t, uint32_t) const;
 	void updateReminder(const std::string &, uint64_t, Structures::sShape &) const;
+	mapitime_t seriesSignalTime(const std::string &, uint64_t, const Structures::sShape &, const mapitime_t *, int32_t, const mapitime_t *, int32_t, mapitime_t, time_t) const;
 	void validate(const std::string&, const Structures::sMessageEntryId&) const;
 	bool writeDelegatePermissions(const std::string&, const std::string&, const Structures::tDelegatePermissions&) const;
 	void writeDelegateFlags(const std::string &, const std::string &, std::optional<bool>, bool) const;
 	void writePermissions(const std::string&, uint64_t, const std::vector<PERMISSION_DATA>&) const;
+	void writePermission(const std::string &, uint64_t, const PERMISSION_DATA &) const;
 
 	inline detail::ContextKey context_id() const { return m_ctx_id; }
 	inline const identity &auth_info() const { return m_auth_info; }
@@ -291,6 +306,7 @@ class GX_EXPORT context {
 	std::string m_culture; ///< Language the request asks for, or empty
 	std::optional<Structures::tSerializableTimeZone> m_tz_context;
 	bool m_defer_send = false, m_exception_attendees = false;
+	bool m_live_only = false, m_body_text = false;
 	mutable std::unordered_map<std::string, bool> m_seesPrivateItems; ///< Whether the user sees private items, per store
 };
 

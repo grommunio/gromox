@@ -105,9 +105,10 @@ class GX_EXPORT mb_error : public DispatchError {
 	ERR(NameResolutionNoResults) ///< Name resolution failed / no results
 	ERR(NoFreeBusyAccess) ///< Caller has no free/busy rights on the mailbox
 	ERR(NotEnoughMemory) ///< Out of memory
+	ERR(OccurrenceCrossingBoundary) ///< Occurrence meets or passes another
 	ERR(OutlookRuleBlobExists) ///< Outlook rule blob present and not to be removed
 	ERR(RulesOverQuota) ///< Rule limit of the folder reached
-	ERR(SchemaValidation) ///< XML value is does not confirm to schema
+	ERR(SchemaValidation) ///< Request value does not conform to the schema
 	ERR(SendAsDenied) ///< Caller may not send as or on behalf of the claimed sender
 	ERR(ServerBusy) ///< Server declined to process the request (e.g. batch exceeds a configured limit)
 	ERR(SubscriptionAccessDenied) ///< Trying to access subscription from another user
@@ -720,12 +721,21 @@ E(3649, "failed to list the folders to search");
 E(3650, "MaxPreviewLength must not be negative");
 inline std::string E3651(const char *m) { return fmt::format("E-3651: invalid query string: {}", m); }
 E(3652, "failed to mark the contact as having a picture");
+E(3653, "failed to read the delete state of the item");
+E(3654, "the item was deleted");
 E(3655, "the exception of the series was not found");
 E(3656, "failed to write the attendees of an exception");
 E(3657, "out of memory writing the attendees of an exception");
+E(3658, "failed to read the delegates of the mailbox");
+E(3659, "failed to write the delegates of the mailbox");
+E(3660, "out of memory forwarding a meeting");
+E(3661, "failed to save the forwarded meeting");
 E(3680, "failed to reset the next occurrence of a recurring task");
 E(3681, "failed to write the next occurrence of a recurring task");
 E(3682, "failed to mark the completed occurrence of a recurring task");
+E(3695, "the occurrence would cross or overlap the one beside it");
+E(3696, "a folder with this name exists");
+E(3697, "failed to look up the folder name");
 
 #undef E
 }

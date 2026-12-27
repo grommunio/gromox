@@ -865,7 +865,8 @@ context::context(detail::ContextKey id, const identity &who, const backend &b,
 	m_culture(std::move(opts.culture)),
 	m_tz_context(std::move(opts.tz_context)),
 	m_defer_send(opts.defer_send),
-	m_exception_attendees(opts.exception_attendees)
+	m_exception_attendees(opts.exception_attendees),
+	m_live_only(opts.live_only), m_body_text(opts.body_text)
 {}
 
 /**
@@ -1359,6 +1360,81 @@ uint32_t context::occurrenceSequence(const std::string &dir, uint64_t mid,
 	return seq;
 }
 
+static bool bfr_known(const uint32_t *v)
+{
+	return v != nullptr && *v <= olWorkingElsewhere;
+}
+
+/**
+ * Compute the busy status of a meeting that the attendee has answered
+ *
+ * @resp:     Response type
+ * @intended: PidLidIntendedBusyStatus, if any
+ * @current:  PidLidBusyStatus, if any
+ * @answered: PidLidResponseStatus so far, if any
+ *
+ * An accepted meeting is shown as the organizer intended it (MS-OXOCAL
+ * v22.1 §2.2.1.2 and §3.1.4.8.1), so that a meeting sent as free stays
+ * free. Without PidLidIntendedBusyStatus, the value of the copy counts,
+ * unless it is the tentative of an unanswered request or the free of an
+ * earlier decline. Returns the value for PidLidBusyStatus.
+ */
+uint32_t context::busyForResponse(uint32_t resp, const uint32_t *intended,
+    const uint32_t *current, const uint32_t *answered)
+{
+	if (resp != respAccepted && resp != respTentative)
+		return olFree;
+	uint32_t want = olBusy;
+	if (bfr_known(intended))
+		want = *intended;
+	else if (bfr_known(current) && *current != olTentative &&
+	    (answered == nullptr || *answered != respDeclined))
+		want = *current;
+	if (resp == respTentative)
+		return want == olFree ? olFree : olTentative;
+	return want;
+}
+
+/**
+ * Compute the busy status of an answered meeting, from its properties
+ *
+ * @dir:   Store whose named IDs @props has
+ * @props: Properties of the request or of the calendar copy
+ * @resp:  Response type
+ */
+uint32_t context::busyForResponse(const std::string &dir,
+    const TPROPVAL_ARRAY &props, uint32_t resp) const
+{
+	auto val = [&](const property_name &name) {
+		auto id = getNamedPropId(dir, name);
+		return id != 0 ? props.get<const uint32_t>(PROP_TAG(PT_LONG, id)) : nullptr;
+	};
+	return busyForResponse(resp, val(NtIntendedBusyStatus),
+	       val(NtBusyStatus), val(NtResponseStatus));
+}
+
+/**
+ * Compute the busy status of an answered meeting, from the stored message
+ *
+ * @dir:  Store directory
+ * @mid:  Request or calendar copy
+ * @resp: Response type
+ */
+uint32_t context::busyForResponse(const std::string &dir, uint64_t mid,
+    uint32_t resp) const
+{
+	std::vector<proptag_t> tags;
+	for (const auto &name : {NtIntendedBusyStatus, NtBusyStatus,
+	     NtResponseStatus}) {
+		auto id = getNamedPropId(dir, name);
+		if (id != 0)
+			tags.emplace_back(PROP_TAG(PT_LONG, id));
+	}
+	if (tags.empty())
+		return busyForResponse(resp, nullptr, nullptr, nullptr);
+	return busyForResponse(dir, getItemProps(dir, mid, tags), resp);
+}
+
 /**
  * @brief      Answer a request for one occurrence in the series
  *
@@ -1417,8 +1493,7 @@ std::optional<uint64_t> context::acceptOccurrence(const sFolderSpec &cal,
 	copy(loc, loc);
 	auto reply = tag(NtAppointmentReplyName, PT_UNICODE);
 	copy(reply, reply);
-	uint32_t busy = response == respAccepted ? olBusy :
-	                response == respTentative ? olTentative : olFree;
+	uint32_t busy = busyForResponse(calDir, req, response);
 	vals.emplace_back(tag(NtBusyStatus, PT_LONG), construct<uint32_t>(busy));
 	vals.emplace_back(tag(NtResponseStatus, PT_LONG), construct<uint32_t>(response));
 	vals.emplace_back(tag(NtAppointmentReplyTime, PT_SYSTIME),
@@ -1524,8 +1599,7 @@ std::optional<uint64_t> context::createCalendarItemFromMeetingRequest(const tIte
 	auto pidState = getNamedPropId(calendarDir, NtAppointmentStateFlags, true);
 	auto pidBusy  = getNamedPropId(calendarDir, NtBusyStatus, true);
 	uint32_t stateFlags = asfMeeting | asfReceived;
-	uint32_t busyValue  = response == respAccepted ? olBusy :
-	                      response == respTentative ? olTentative : olFree;
+	uint32_t busyValue  = busyForResponse(calendarDir, props, response);
 	if (props.set(PROP_TAG(PT_LONG, pidResp), construct<uint32_t>(response)) != ecSuccess ||
 	    props.set(PROP_TAG(PT_LONG, pidState), construct<uint32_t>(stateFlags)) != ecSuccess ||
 	    props.set(PROP_TAG(PT_LONG, pidBusy), construct<uint32_t>(busyValue)) != ecSuccess)
@@ -1618,6 +1692,7 @@ std::optional<uint64_t> context::findMeetingObject(const tItemId &refId,
 	auto cgoidTag = PROP_TAG(PT_BINARY, getNamedPropId(dir, NtCleanGlobalObjectId, true));
 	const proptag_t tags[] = {goidTag, cgoidTag};
 	TPROPVAL_ARRAY goids = getItemProps(dir, requestId.messageId(), tags);
+
 	/* An occurrence matches the series master through the clean goid */
 	if (goid_is_instance(goids.get<const BINARY>(goidTag)))
 		return std::nullopt;
@@ -1627,9 +1702,11 @@ std::optional<uint64_t> context::findMeetingObject(const tItemId &refId,
 		content.proplist = goids;
 		return findExistingByGoid(folder, dir, content);
 	}
+
 	/* The named property IDs differ between the two stores */
 	folder.location = sFolderSpec::PRIVATE;
 	folder.target   = *owner;
+
 	std::string calDir = getDir(folder);
 	auto calTag = [&](const PROPERTY_NAME &name) {
 		return PROP_TAG(PT_BINARY, getNamedPropId(calDir, name, true));
@@ -1640,9 +1717,58 @@ std::optional<uint64_t> context::findMeetingObject(const tItemId &refId,
 		vals[count++] = {calTag(NtGlobalObjectId), v};
 	if (auto v = goids.get<BINARY>(cgoidTag); v != nullptr)
 		vals[count++] = {calTag(NtCleanGlobalObjectId), v};
-	MESSAGE_CONTENT content{};
+
+	message_content content{};
 	content.proplist = {count, vals};
 	return findExistingByGoid(folder, calDir, content);
+}
+
+/**
+ * Find the Meeting object of a meeting message for one occurrence
+ *
+ * @refId: Meeting message
+ *
+ * The series is matched through the clean GlobalObjectId. An attendee
+ * who was invited to the occurrence alone has a single item instead.
+ * Returns the message ID in the calendar of the message's mailbox and the
+ * date of the occurrence in that series, 0 for a single item. Returns
+ * nothing if the message is not about one occurrence, or if the
+ * occurrence is not in the calendar.
+ */
+std::optional<std::pair<uint64_t, uint32_t>>
+context::findMeetingInstance(const tItemId &refId) const
+{
+	assertIdType(refId.type, tItemId::ID_ITEM);
+	sMessageEntryId requestId(refId.Id.data(), refId.Id.size());
+	sFolderSpec folder = resolveFolder(requestId);
+	std::string dir = getDir(folder);
+	auto goidTag  = PROP_TAG(PT_BINARY, getNamedPropId(dir, NtGlobalObjectId, true));
+	auto cgoidTag = PROP_TAG(PT_BINARY, getNamedPropId(dir, NtCleanGlobalObjectId, true));
+	const proptag_t tags[] = {goidTag, cgoidTag};
+	TPROPVAL_ARRAY goids = getItemProps(dir, requestId.messageId(), tags);
+	auto goid  = goids.get<BINARY>(goidTag);
+	auto cgoid = goids.get<BINARY>(cgoidTag);
+	auto basedate = goid_basedate(goid);
+	if (basedate == 0)
+		return std::nullopt;
+	folder.folderId = eid_t(1, PRIVATE_FID_CALENDAR);
+	MESSAGE_CONTENT match{};
+	/* The GlobalObjectId of a series has no date */
+	TAGGED_PROPVAL key = {goidTag, cgoid};
+	match.proplist = {1, &key};
+	auto series = cgoid != nullptr && cgoid->cb > 0 ?
+	              findExistingByGoid(folder, dir, match) : std::nullopt;
+	if (series) try {
+		checkOccurrence(dir, *series, basedate);
+		return std::pair(*series, basedate);
+	} catch (const mb_error &) {
+		/* No series, or the occurrence was deleted from it */
+	}
+	key.pvalue = goid;
+	auto single = findExistingByGoid(folder, dir, match);
+	if (!single)
+		return std::nullopt;
+	return std::pair(*single, uint32_t(0));
 }
 
 /**
@@ -2457,6 +2583,7 @@ void context::loadSpecial(const std::string &dir, uint64_t fid, uint64_t mid,
 			PR_ATTACH_CONTENT_ID, PR_ATTACH_LONG_FILENAME,
 			PR_ATTACH_FLAGS, PR_ATTACH_SIZE,
 			PR_ATTACHMENT_HIDDEN, PR_ATTACHMENT_CONTACTPHOTO,
+			PR_CREATION_TIME,
 		};
 		auto mInst = m_be.loadCurrentMessageInstance(dir, fid, mid);
 		std::vector<uint32_t> nums;
@@ -5889,12 +6016,13 @@ binary_ptr context::mkPCL(const XID &xid, PCL pcl) const
  * @param      newParent   Id of the target folder
  * @param      accountId   Account ID of the executing user
  * @param      copy        Whether to copy the folder (instead of moving)
+ * @param      newName     Name at the target, nullptr to keep the name
  *
  * @return     ID of the new folder if copied
  */
 uint64_t context::moveCopyFolder(const std::string &dir,
     const sFolderSpec &folder, uint64_t newParent, uint32_t accountId,
-    bool copy) const
+    bool copy, const char *newName) const
 {
 	static constexpr proptag_t tagIds[] = {PidTagParentFolderId, PR_DISPLAY_NAME};
 	TPROPVAL_ARRAY props;
@@ -5905,6 +6033,8 @@ uint64_t context::moveCopyFolder(const std::string &dir,
 	auto folderName = props.get<const char>(PR_DISPLAY_NAME);
 	if (!parentFid || !folderName)
 		throw DispatchError(E3160);
+	if (newName != nullptr)
+		folderName = newName;
 	sFolderSpec parentFolder = folder;
 	parentFolder.folderId = *parentFid;
 	if (!(permissions(dir, folder.folderId) & frightsDeleteAny) ||
@@ -7035,7 +7165,7 @@ static bool stamp_exceptions(MESSAGE_CONTENT &msg,
 void context::sendMeetingCancellation(const std::string &dir,
     const sMessageEntryId &meid,
     const sFolderSpec &parent, bool saveCopy,
-    std::optional<uint32_t> basedate) const
+    std::optional<uint32_t> basedate, const std::string *comment) const
 {
 	auto &exmdb = m_be.exmdb;
 	const char *username = effectiveUser(parent);
@@ -7043,6 +7173,12 @@ void context::sendMeetingCancellation(const std::string &dir,
 	if (!exmdb.read_message(dir.c_str(), username, CP_ACP, meid.messageId(),
 	    &cancelcontent) || cancelcontent == nullptr)
 		throw mb_error::ItemNotFound(E3389);
+	auto own = basedate && m_exception_attendees ?
+	           exceptionRcpts(dir, *cancelcontent, *basedate) : nullptr;
+	if (own != nullptr)
+		cancelcontent->children.prcpts = deconst(own);
+	if (comment != nullptr && comment->empty())
+		comment = nullptr;
 	auto cls = cancelcontent->proplist.get<const char>(PR_MESSAGE_CLASS);
 	if (cls == nullptr ||
 	    class_match_prefix(cls, "IPM.Appointment") != 0 ||
@@ -7053,9 +7189,18 @@ void context::sendMeetingCancellation(const std::string &dir,
 		throw mb_error::AccessDenied(E3604);
 	/* Callers delete the item afterwards, so check before that */
 	validate_sendas_perms(storeOwner(dir));
+	/* The body of the cancellation when it has a comment */
+	message_content_ptr said;
+	if (comment != nullptr) {
+		said.reset(cancelcontent->dup());
+		if (!said)
+			throw mb_error::NotEnoughMemory(E3407);
+		commentBody(said->proplist, *comment);
+	}
 	if (basedate) {
-		sendInstance(dir, parent, meid.messageId(), *cancelcontent,
-			*basedate, "IPM.Schedule.Meeting.Canceled", saveCopy);
+		sendInstance(dir, parent, meid.messageId(),
+			said ? *said : *cancelcontent, *basedate,
+			"IPM.Schedule.Meeting.Canceled", saveCopy);
 		return;
 	}
 	/* The caller sends, the stored PR_SENDER may name someone else */
@@ -7096,9 +7241,14 @@ void context::sendMeetingCancellation(const std::string &dir,
 		std::string norm, full;
 		auto subj = cancel_subject(cancelcontent->proplist, culture(), norm, full);
 		sprops.insert(sprops.end(), subj.begin(), subj.end());
+		auto stale = staleKeys;
+		if (said) {
+			sprops.emplace_back(PR_BODY, said->proplist.getval(PR_BODY));
+			stale.insert(stale.end(), {PR_HTML, PR_RTF_COMPRESSED});
+		}
 		const TPROPVAL_ARRAY sproplist{static_cast<uint16_t>(sprops.size()), sprops.data()};
 		if (!exmdb.remove_message_properties(dir.c_str(), CP_ACP,
-		    newMid, staleKeys) ||
+		    newMid, stale) ||
 		    !setItemProps(dir, sentuser, newMid, sproplist))
 			throw mb_error::ItemSave(E3092);
 		MESSAGE_CONTENT *sentcontent = nullptr;
@@ -7111,7 +7261,7 @@ void context::sendMeetingCancellation(const std::string &dir,
 			throw mb_error::NotEnoughMemory(E3407);
 		send(dir, meid.messageId(), *outcontent);
 	} else {
-		message_content_ptr dupcontent(cancelcontent->dup());
+		message_content_ptr dupcontent((said ? said.get() : cancelcontent)->dup());
 		if (!dupcontent)
 			throw mb_error::NotEnoughMemory(E3407);
 		auto &props = dupcontent->proplist;
@@ -7568,6 +7718,11 @@ void context::sendOccurrenceUpdate(const std::string &dir,
 	if (!m_be.exmdb.read_message(dir.c_str(), effectiveUser(parent),
 	    CP_ACP, meid.messageId(), &content) || content == nullptr)
 		throw mb_error::ItemNotFound(E3537);
+	/* read_message hands out its own structure, the rows are copied */
+	auto own = m_exception_attendees ?
+	           exceptionRcpts(dir, *content, basedate) : nullptr;
+	if (own != nullptr)
+		content->children.prcpts = deconst(own);
 	auto cls = content->proplist.get<const char>(PR_MESSAGE_CLASS);
 	if (cls == nullptr ||
 	    class_match_prefix(cls, "IPM.Appointment") != 0 ||
@@ -7662,7 +7817,20 @@ bool context::sendMeetingResponse(const tItemId &responseRef,
 		else if (content->proplist.set(tag, str) != ecSuccess)
 			throw mb_error::NotEnoughMemory(E3288);
 	}
-	auto now = context::construct<uint64_t>(rop_util_current_nttime());
+
+	/* What the attendee wrote goes out in place of the invitation text */
+	static constexpr proptag_t bodyTags[] = {PR_BODY, PR_HTML,
+		PR_INTERNET_CPID, PR_RTF_COMPRESSED, PR_RTF_IN_SYNC};
+	if (respItem.proplist.has(PR_BODY) || respItem.proplist.has(PR_HTML))
+		for (auto tag : bodyTags) {
+			auto val = respItem.proplist.getval(tag);
+			if (val == nullptr)
+				content->proplist.erase(tag);
+			else if (content->proplist.set(tag, val) != ecSuccess)
+				throw mb_error::NotEnoughMemory(E3288);
+		}
+
+	auto now = context::construct<mapitime_t>(rop_util_current_nttime());
 	content->proplist.set(PR_CLIENT_SUBMIT_TIME, now);
 	content->proplist.set(PR_MESSAGE_DELIVERY_TIME, now);
 	/*
@@ -7690,7 +7858,6 @@ bool context::sendMeetingResponse(const tItemId &responseRef,
 	content->proplist.set(PR_SENT_REPRESENTING_ADDRTYPE, deconst("SMTP"));
 	content->proplist.erase(PR_SENT_REPRESENTING_ENTRYID);
 	content->proplist.erase(PR_SENT_REPRESENTING_SEARCH_KEY);
-
 	std::string respName, attName;
 	if (mysql_adaptor_get_user_displayname(respUser, respName) &&
 	    !respName.empty())
@@ -7833,12 +8000,166 @@ bool context::isOrganizer(const std::string &dir, uint64_t mid) const
 }
 
 /**
+ * Put a comment above the body of a meeting message
+ *
+ * @props:   Properties of the message, owned by the caller
+ * @comment: Text of the sender
+ *
+ * The text form is written and the other forms are dropped, so that
+ * every reader shows the comment.
+ */
+void context::commentBody(TPROPVAL_ARRAY &props, const std::string &comment)
+{
+	if (comment.empty())
+		return;
+	std::string text = comment, conv;
+	auto plain = props.get<const char>(PR_BODY);
+	auto html = props.get<const BINARY>(PR_HTML);
+	if (plain == nullptr && html != nullptr && html->pc != nullptr) {
+		auto cpid = props.get<const uint32_t>(PR_INTERNET_CPID);
+		if (html_to_plain(*html, cpid != nullptr ?
+		    static_cast<cpid_t>(*cpid) : CP_UTF8, conv) >= 0)
+			plain = conv.c_str();
+	}
+	if (plain != nullptr && *plain != '\0') {
+		text += "\r\n\r\n";
+		text += plain;
+	}
+	for (auto tag : {PR_HTML, PR_RTF_COMPRESSED, PR_RTF_IN_SYNC})
+		props.erase(tag);
+	if (props.set(PR_BODY, text.c_str()) != ecSuccess)
+		throw mb_error::NotEnoughMemory(E3407);
+}
+
+/**
+ * Forward a meeting as a meeting request
+ *
+ * @refId:    Meeting or occurrence to forward
+ * @to:       People to send the request to
+ * @comment:  Text above the body, may be empty
+ * @saveCopy: Whether to keep a copy in Sent Items
+ *
+ * Only the organizer's copy can go out as a request: the mail takes its
+ * author and the organizer of the meeting from the same properties. The
+ * meeting itself is not changed, the new people are no attendees until
+ * the organizer adds them. Returns false if the item is no meeting that
+ * the mailbox organizes.
+ */
+bool context::forwardMeeting(const tItemId &refId,
+    const std::vector<tEmailAddressType> &to, const std::string &comment,
+    bool saveCopy) const
+{
+	if (refId.type != tItemId::ID_OCCURRENCE)
+		assertIdType(refId.type, tItemId::ID_ITEM);
+	sMessageEntryId meid(refId.Id.data(), refId.Id.size());
+	sFolderSpec parent = resolveFolder(meid);
+	std::string dir = getDir(parent);
+	validate(dir, meid);
+	auto rights = permissions(dir, parent.folderId);
+	if (!(rights & (frightsOwner | frightsReadAny)))
+		throw mb_error::AccessDenied(E3515);
+	assertCanReadPrivate(dir, parent, rights, meid.messageId());
+
+	auto &exmdb = m_be.exmdb;
+	message_content *cur = nullptr;
+	if (!exmdb.read_message(dir.c_str(), effectiveUser(parent), CP_ACP,
+	    meid.messageId(), &cur) || cur == nullptr)
+		throw mb_error::ItemNotFound(E3516);
+
+	const property_name pn[] = {NtAppointmentStateFlags,
+	                           NtAppointmentSequence, NtOwnerCriticalChange};
+	auto ids = getNamedPropIds(dir, pn, true);
+	if (ids.size() != std::size(pn))
+		throw mb_error::ItemSave(E3541);
+
+	auto cls = cur->proplist.get<const char>(PR_MESSAGE_CLASS);
+	auto state = cur->proplist.get<const uint32_t>(PROP_TAG(PT_LONG, ids[0]));
+	if (cls == nullptr || class_match_prefix(cls, "IPM.Appointment") != 0 ||
+	    state == nullptr || !(*state & asfMeeting) || *state & asfReceived)
+		return false;
+
+	validate_sendas_perms(storeOwner(dir));
+	message_content_ptr req(cur->dup());
+	if (!req)
+		throw mb_error::NotEnoughMemory(E3660);
+	if (refId.type == tItemId::ID_OCCURRENCE) {
+		auto basedate = sOccurrenceId(refId.Id.data(), refId.Id.size()).basedate;
+		checkOccurrence(dir, meid.messageId(), basedate);
+		toInstance(dir, basedate, *req);
+	}
+	auto rcpts = tarray_set_init();
+	if (rcpts == nullptr)
+		throw mb_error::NotEnoughMemory(E3660);
+	req->set_rcpts_internal(rcpts);
+
+	static constexpr uint32_t sendable = recipSendable;
+	for (auto addr : to) {
+		normalize(addr);
+		auto row = rcpts->emplace();
+		addr.mkRecipient(row, MAPI_TO);
+		if (row->set(PR_RECIPIENT_FLAGS, &sendable) != ecSuccess)
+			throw mb_error::NotEnoughMemory(E3660);
+	}
+	auto &props = req->proplist;
+	auto topic = props.get<const char>(PR_NORMALIZED_SUBJECT);
+	if (topic == nullptr)
+		topic = props.get<const char>(PR_SUBJECT);
+
+	std::string norm = znul(topic), full = "FW: " + norm;
+	auto now = rop_util_current_nttime();
+	if (props.set(PR_MESSAGE_CLASS, "IPM.Schedule.Meeting.Request") != ecSuccess ||
+	    props.set(PR_RESPONSE_REQUESTED, &byte_value_one) != ecSuccess ||
+	    props.set(PR_CLIENT_SUBMIT_TIME, &now) != ecSuccess ||
+	    props.set(PR_MESSAGE_DELIVERY_TIME, &now) != ecSuccess ||
+	    props.set(PR_SUBJECT_PREFIX, "FW: ") != ecSuccess ||
+	    props.set(PR_NORMALIZED_SUBJECT, norm.c_str()) != ecSuccess ||
+	    props.set(PR_SUBJECT, full.c_str()) != ecSuccess)
+		throw mb_error::NotEnoughMemory(E3660);
+	commentBody(props, comment);
+
+	/* The owner organizes and the caller sends */
+	auto ident = meetingIdentity(dir);
+	for (const auto &prop : ident)
+		if (props.set(prop) != ecSuccess)
+			throw mb_error::NotEnoughMemory(E3660);
+	props.erase(PR_SENDER_SEARCH_KEY);
+	props.erase(PR_SENT_REPRESENTING_SEARCH_KEY);
+
+	/* Every VEVENT of the REQUEST needs these props. (RFC 5546 §3.2.2) */
+	for (auto tag : {PROP_TAG(PT_LONG, ids[1]), PROP_TAG(PT_SYSTIME, ids[2])}) {
+		auto v = props.getval(tag);
+		if (v != nullptr)
+			ident.emplace_back(tag, deconst(v));
+	}
+	if (!stamp_exceptions(*req, ident, true))
+		throw mb_error::NotEnoughMemory(E3660);
+	send(dir, meid.messageId(), *req);
+	if (!saveCopy)
+		return true;
+	static constexpr proptag_t rmProps[] = {
+		PidTagMid, PidTagChangeNumber, PR_CHANGE_KEY,
+		PR_PREDECESSOR_CHANGE_LIST, PR_ENTRYID, PR_SOURCE_KEY,
+	};
+	for (auto tag : rmProps)
+		props.erase(tag);
+	auto sentitems = resolveFolder(tDistinguishedFolderId(Enum::sentitems));
+	uint64_t newMid = 0, newCn = 0;
+	ec_error_t err = ecSuccess;
+	if (!exmdb.write_message(dir.c_str(), CP_ACP, sentitems.folderId,
+	    req.get(), {}, &newMid, &newCn, &err) || err != ecSuccess)
+		throw mb_error::ItemSave(E3661);
+	return true;
+}
+
+/**
  * @brief      Cancel a meeting and remove it from the organizer's calendar
  *
  * @param      refId     Calendar item or occurrence to cancel
  * @param      saveCopy  Whether to keep a copy in Sent Items
+ * @param      comment   Text above the body of the cancellation, if any
  */
-void context::cancelCalendarItem(const tItemId &refId, bool saveCopy) const
+void context::cancelCalendarItem(const tItemId &refId, bool saveCopy,
+    const std::string *comment) const
 {
 	if (refId.type != tItemId::ID_OCCURRENCE)
 		assertIdType(refId.type, tItemId::ID_ITEM);
@@ -7858,11 +8179,12 @@ void context::cancelCalendarItem(const tItemId &refId, bool saveCopy) const
 		auto basedate = sOccurrenceId(refId.Id.data(),
 		                refId.Id.size()).basedate;
 		checkOccurrence(dir, meid.messageId(), basedate);
-		sendMeetingCancellation(dir, meid, parent, saveCopy, basedate);
+		sendMeetingCancellation(dir, meid, parent, saveCopy, basedate,
+			comment);
 		deleteOccurrence(dir, parent.folderId, meid.messageId(), basedate);
 		return;
 	}
-	sendMeetingCancellation(dir, meid, parent, saveCopy);
+	sendMeetingCancellation(dir, meid, parent, saveCopy, std::nullopt, comment);
 
 	sFolderSpec deleted = resolveFolder(tDistinguishedFolderId(Enum::deleteditems));
 	uint64_t new_mid = 0;
@@ -7946,16 +8268,17 @@ void context::writeFlag(const tFlagType &flag, sShape &shape,
 	auto u32 = [&](proptag_t tag, uint32_t v) {
 		shape.write(TAGGED_PROPVAL{tag, construct<uint32_t>(v)});
 	};
+	/* n1 has the local day, n2 its instant if the flag has one */
 	auto date = [&](const PROPERTY_NAME &n1, const PROPERTY_NAME &n2,
-	            const std::optional<time_point> &tp) {
+	            const std::optional<time_point> &tp,
+	            const std::optional<time_point> &utc) {
 		if (!tp) {
 			rm(n1);
 			rm(n2);
 			return;
 		}
-		auto nt = construct<uint64_t>(toNT(*tp));
-		put(n1, PT_SYSTIME, nt);
-		put(n2, PT_SYSTIME, nt);
+		put(n1, PT_SYSTIME, construct<mapitime_t>(toNT(*tp)));
+		put(n2, PT_SYSTIME, construct<mapitime_t>(toNT(utc ? *utc : *tp)));
 	};
 	if (flag.FlagStatus == Enum::NotFlagged) {
 		shape.remove(PR_FLAG_STATUS);
@@ -7982,8 +8305,8 @@ void context::writeFlag(const tFlagType &flag, sShape &shape,
 		put(NtTaskStatus, PT_LONG, construct<uint32_t>(tsvNotStarted));
 		put(NtPercentComplete, PT_DOUBLE, construct<double>(0));
 		put(NtTaskComplete, PT_BOOLEAN, construct<uint8_t>(0));
-		date(NtTaskStartDate, NtCommonStart, flag.StartDate);
-		date(NtTaskDueDate, NtCommonEnd, flag.DueDate);
+		date(NtTaskStartDate, NtCommonStart, flag.StartDate, flag.CommonStart);
+		date(NtTaskDueDate, NtCommonEnd, flag.DueDate, flag.CommonEnd);
 		shape.remove(PR_FLAG_COMPLETE_TIME);
 		rm(NtTaskDateCompleted);
 		return;
@@ -8519,7 +8842,7 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 	shape.write(TAGGED_PROPVAL{PR_END_DATE, end});
 	if (!shape.writes(NtAppointmentDuration))
 		shape.write(NtAppointmentDuration, TAGGED_PROPVAL{PT_LONG, construct<uint32_t>(
-			*end > *start ? (*end - *start) / 600000000 : 0)});
+			*end > *start ? (*end - *start) / RTIME_FACTOR : 0)});
 
 	shape.write(NtReminderSet, TAGGED_PROPVAL{PT_BOOLEAN, construct<uint8_t>(
 		item.ReminderIsSet && item.ReminderIsSet.value() ? 1 : 0)});
@@ -8869,6 +9192,8 @@ void context::toContent(const std::string &dir, tItem &item, sShape &shape,
 				throw InputError(E3256);
 			auto html = construct<BINARY>(BINARY{static_cast<uint32_t>(bodylen), {deconst(body)}});
 			shape.write(TAGGED_PROPVAL{PR_HTML, html});
+			if (m_body_text)
+				putBodyText({body, bodylen}, shape);
 		}
 		shape.write(TAGGED_PROPVAL{PR_INTERNET_CPID, construct<uint32_t>(CP_UTF8)});
 	}
@@ -9187,13 +9512,77 @@ static std::string smart_body(const tBody &nb, const MESSAGE_CONTENT &ref,
 }
 
 /**
+ * Copy the inline images a quoted HTML body refers to
+ *
+ * @ref:     Referenced message
+ * @html:    Body of the response, UTF-8
+ * @content: Content of the response
+ *
+ * The quote keeps the cid: references of the referenced message, so the
+ * response needs those attachments. Regular files stay behind, and so
+ * does everything when the request brought attachments of its own.
+ */
+static void smart_inline(const message_content &ref, const std::string &html,
+    message_content &content)
+{
+	auto atts = ref.children.pattachments;
+	if (atts == nullptr || atts->count == 0 ||
+	    (content.children.pattachments != nullptr &&
+	    content.children.pattachments->count > 0))
+		return;
+	attachment_list *list = nullptr;
+	auto cleanup = HX::make_scope_exit([&] {
+		if (list != nullptr)
+			attachment_list_free(list);
+	});
+	for (const auto &at : *atts) {
+		auto cid = at.proplist.get<const char>(PR_ATTACH_CONTENT_ID);
+		if (cid == nullptr)
+			cid = at.proplist.get<const char>(PR_ATTACH_CONTENT_ID_A);
+
+		auto hidden = at.proplist.get<const uint8_t>(PR_ATTACHMENT_HIDDEN);
+		auto flags = at.proplist.get<const uint32_t>(PR_ATTACH_FLAGS);
+		if (cid == nullptr || *cid == '\0' || at.pembedded != nullptr ||
+		    !((hidden != nullptr && *hidden != 0) ||
+		    (flags != nullptr && *flags & ATT_MHTML_REF)))
+			continue;
+
+		/* The reference ends where the attribute or the URL does */
+		auto ref_url = std::string("cid:") + cid;
+		bool used = false;
+		for (auto pos = html.find(ref_url); !used && pos != html.npos;
+		     pos = html.find(ref_url, pos + 1)) {
+			auto next = pos + ref_url.size();
+			used = next >= html.size() ||
+			       strchr("\"'>) \t\r\n", html[next]) != nullptr;
+		}
+		if (!used)
+			continue;
+		if (list == nullptr && (list = attachment_list_init()) == nullptr)
+			throw mb_error::NotEnoughMemory(E3518);
+		auto dup = at.dup();
+		if (dup == nullptr)
+			throw mb_error::NotEnoughMemory(E3518);
+		if (!list->append_internal(dup)) {
+			attachment_content_free(dup);
+			throw mb_error::NotEnoughMemory(E3518);
+		}
+	}
+	if (list == nullptr)
+		return;
+	content.set_attachments_internal(list);
+	list = nullptr;
+}
+
+/**
  * @brief      Complete a reply or forward from the item it refers to
  *
  * Exchange addresses a reply to the Reply-To or the sender of the
  * referenced item, and a reply to all additionally to its To and Cc
  * recipients, leaving out the mailbox owner. Recipients given in the
  * request are added to those. NewBodyContent is put above the quoted
- * referenced message, and a forward carries its attachments.
+ * referenced message, and a forward carries its attachments. A reply
+ * carries the inline images that the quoted HTML refers to.
  *
  * @param      refId    Item replied to or forwarded
  * @param      type     Kind of response
@@ -9233,6 +9622,21 @@ void context::smartResponse(const tItemId &refId, smart_type type,
 		shape.write(TAGGED_PROPVAL{PR_CONVERSATION_TOPIC,
 			cpystr(ct != nullptr ? ct : topic)});
 	}
+	/*
+	 * A child of the index keeps the response in the conversation of
+	 * the referenced item: the store takes the conversation id from the
+	 * index, and the Thread-Index of the mail is made from it.
+	 */
+	std::string cvidx;
+	if (!shape.writes(PR_CONVERSATION_INDEX) &&
+	    cvidx_child(props.get<const BINARY>(PR_CONVERSATION_INDEX),
+	    rop_util_current_nttime(), cvidx)) {
+		auto data = alloc<char>(cvidx.size());
+		memcpy(data, cvidx.data(), cvidx.size());
+		shape.write(TAGGED_PROPVAL{PR_CONVERSATION_INDEX,
+			construct<BINARY>(BINARY{
+			static_cast<uint32_t>(cvidx.size()), {data}})});
+	}
 	if (newBody && !shape.writes(PR_BODY) && !shape.writes(PR_HTML)) {
 		auto body = smart_body(*newBody, *ref, culture());
 		if (newBody->BodyType == Enum::HTML) {
@@ -9240,6 +9644,10 @@ void context::smartResponse(const tItemId &refId, smart_type type,
 				throw InputError(E3256);
 			shape.write(TAGGED_PROPVAL{PR_HTML, construct<BINARY>(BINARY{
 				static_cast<uint32_t>(body.size()), {cpystr(body)}})});
+			if (m_body_text)
+				putBodyText(body, shape);
+			if (type != smart_type::forward)
+				smart_inline(*ref, body, *content);
 		} else {
 			shape.write(TAGGED_PROPVAL{PR_BODY, cpystr(body)});
 		}
@@ -9466,6 +9874,88 @@ template<typename T> static const T *currentValue(const sShape &shape,
 }
 
 /**
+ * Find the signal time of a series whose pattern is being written
+ *
+ * @dir:       Store directory
+ * @mid:       Message ID of the series
+ * @shape:     Shape with the pending writes
+ * @start:     New start of the series (UTC)
+ * @delta:     New reminder lead time in minutes
+ * @oldStart:  Stored start of the series (UTC), if any
+ * @oldDelta:  Stored reminder lead time in minutes
+ * @oldSignal: Stored signal time
+ * @now:       Current time
+ *
+ * The instances that lie ahead and are dismissed already stay so, by
+ * their place. Those that the stored signal has merely left behind in
+ * the past count for nothing: a series that is moved ahead signals at
+ * its first instance again. Returns the signal time of the next
+ * instance, 4501-01-01 if there is none, 0 if that is unknown.
+ */
+mapitime_t context::seriesSignalTime(const std::string &dir, uint64_t mid,
+    const sShape &shape, const mapitime_t *start, int32_t delta,
+    const mapitime_t *oldStart, int32_t oldDelta, mapitime_t oldSignal,
+    time_t now) const
+{
+	static constexpr size_t walk_cap = 65536;
+	auto recur = shape.writes(NtAppointmentRecur);
+	if (recur == nullptr)
+		return 0;
+	const proptag_t tags[] = {shape.tag(NtAppointmentRecur), PROP_TAG(PT_BINARY,
+		getNamedPropId(dir, NtAppointmentTimeZoneDefinitionRecur, true))};
+	auto props = getItemProps(dir, mid, tags);
+	auto oldtz = props.get<const BINARY>(tags[1]);
+	auto newtz = shape.writes(NtAppointmentTimeZoneDefinitionRecur);
+	sOccurrenceSeries was, s;
+	was.parse(props.get<const BINARY>(tags[0]), oldStart, oldtz);
+	s.parse(static_cast<const BINARY *>(recur->pvalue), start,
+		newtz != nullptr ? static_cast<const BINARY *>(newtz->pvalue) : oldtz);
+	if (!s.aprValid)
+		return 0;
+	/* The start need not be on the first day of the pattern */
+	for (auto p : {&was, &s})
+		if (p->tzOffset < std::chrono::hours(-14) ||
+		    p->tzOffset > std::chrono::hours(14))
+			p->tzOffset = {};
+	size_t visited = 0, held = 0;
+	if (was.aprValid)
+		walkOccurrenceDates(was.apr, [&](uint32_t date) {
+			if (++visited > walk_cap)
+				return true;
+			auto t = clock::to_time_t(was.occurrenceTimes(date).start);
+			if (t < now)
+				return false;
+			if (rop_util_unix_to_nttime(t - static_cast<time_t>(oldDelta) * 60) >=
+			    oldSignal)
+				return true;
+			++held;
+			return false;
+		});
+	if (visited > walk_cap)
+		return 0;
+	visited = 0;
+	std::optional<time_t> next;
+	walkOccurrenceDates(s.apr, [&](uint32_t date) {
+		if (++visited > walk_cap)
+			return true;
+		auto t = clock::to_time_t(s.occurrenceTimes(date).start);
+		if (t < now)
+			return false;
+		if (held > 0) {
+			--held;
+			return false;
+		}
+		next = t;
+		return true;
+	});
+	if (visited > walk_cap)
+		return 0;
+	if (!next)
+		return NTTIME_4501;
+	return rop_util_unix_to_nttime(*next - static_cast<time_t>(delta) * 60);
+}
+
+/**
  * @brief      Recompute the reminder signal time after an item change
  *
  * For appointments the reminder is due at the start time, otherwise at
@@ -9501,22 +9991,43 @@ void context::updateReminder(const std::string &dir, uint64_t mid, sShape &shape
 	if (tagRecur != 0 && recur != nullptr && *recur) {
 		/*
 		 * A series signals at the next instance, or at 4501-01-01
-		 * once no instance is left, see MS-OXORMDR v16 §3.1.4.6.2.
-		 * Keep it on that instance when only the delta changes.
+		 * once no instance is left (see MS-OXORMDR v16 §3.1.4.6.2).
+		 * Keep it on that instance when the delta changes.
 		 */
-		static constexpr uint64_t noMoreSignals = 0x0CB34557A3DD4000;
 		auto newDelta = shape.writes(NtReminderDelta);
 		auto oldDelta = props.get<const int32_t>(tagDelta);
-		auto signal = props.get<const uint64_t>(tagSignal);
-		if (newDelta == nullptr || oldDelta == nullptr ||
-		    signal == nullptr || *signal >= noMoreSignals ||
-		    shape.writes(NtCommonStart) ||
-		    shape.writes(NtReminderSignalTime))
+		auto newStart = shape.writes(NtCommonStart);
+		auto oldStart = props.get<const mapitime_t>(tagStart);
+		auto signal = props.get<const mapitime_t>(tagSignal);
+		if (signal == nullptr || shape.writes(NtReminderSignalTime))
 			return;
-		auto diff = static_cast<int64_t>(*oldDelta) -
-		            *static_cast<const int32_t *>(newDelta->pvalue);
+		if (newStart != nullptr && shape.writes(NtAppointmentRecur)) {
+			/*
+			 * The pattern moved or is a new one. The stored signal
+			 * is that of some later instance, so the distance of
+			 * the two starts says nothing about the new one.
+			 */
+			int32_t was = oldDelta != nullptr ? *oldDelta : 0;
+			auto next = seriesSignalTime(dir, mid, shape,
+			            static_cast<const uint64_t *>(newStart->pvalue),
+			            newDelta != nullptr ? *static_cast<const int32_t *>(
+			            newDelta->pvalue) : was, oldStart, was, *signal,
+			            time(nullptr));
+			if (next != 0 && next != *signal)
+				shape.write(NtReminderSignalTime, TAGGED_PROPVAL{
+					PT_SYSTIME, construct<uint64_t>(next)});
+			return;
+		}
+		if (*signal >= NTTIME_4501)
+			return;
+		int64_t diff = 0;
+		if (newDelta != nullptr && oldDelta != nullptr)
+			diff = (static_cast<mapitime_t>(*oldDelta) -
+			       *static_cast<const int32_t *>(newDelta->pvalue)) * RTIME_FACTOR;
+		if (diff == 0 || (diff < 0 && *signal < static_cast<mapitime_t>(-diff)))
+			return;
 		shape.write(NtReminderSignalTime, TAGGED_PROPVAL{PT_SYSTIME,
-			construct<uint64_t>(*signal + diff * 600000000)});
+			construct<mapitime_t>(*signal + diff)});
 		return;
 	}
 	auto cls = props.get<const char>(PR_MESSAGE_CLASS);
@@ -9532,7 +10043,7 @@ void context::updateReminder(const std::string &dir, uint64_t mid, sShape &shape
 		shape.write(NtReminderTime, TAGGED_PROPVAL{PT_SYSTIME, construct<uint64_t>(*due)});
 	uint64_t signal = *due;
 	if (appt && delta != nullptr)
-		signal -= static_cast<int64_t>(*delta) * 600000000;
+		signal -= static_cast<mapitime_t>(*delta) * RTIME_FACTOR;
 	shape.write(NtReminderSignalTime, TAGGED_PROPVAL{PT_SYSTIME, construct<uint64_t>(signal)});
 }
 
@@ -9899,6 +10410,78 @@ void context::writeDelegateFlags(const std::string &dir,
 }
 
 /**
+ * Check whether users are delegates of a mailbox
+ *
+ * @dir:   Store of the delegator
+ * @users: Users to look up
+ *
+ * Returns one value per user, nothing for no delegate, else whether the
+ * delegate sees private items.
+ */
+std::vector<std::optional<bool>> context::delegateStates(const std::string &dir,
+    const std::vector<std::string> &users) const
+{
+	std::vector<std::optional<bool>> out(users.size());
+	static constexpr proptag_t fbTag[] = {PR_FREEBUSY_ENTRYIDS};
+	auto inboxProps = getFolderProps(dir, eid_t(1, PRIVATE_FID_INBOX), fbTag);
+	auto fbEids = inboxProps.get<const BINARY_ARRAY>(PR_FREEBUSY_ENTRYIDS);
+	std::optional<uint64_t> refMid;
+	if (fbEids != nullptr && fbEids->count > 1 && fbEids->pbin[1].cb > 0) try {
+		refMid = sMessageEntryId(fbEids->pbin[1].pv, fbEids->pbin[1].cb).messageId();
+	} catch (const mb_error &) {
+	}
+	auto mid = findDelegateMessage(dir, refMid);
+	if (!mid)
+		return out;
+	static constexpr std::array<proptag_t, 3> tags = {PR_SCHDINFO_DELEGATE_ENTRYIDS,
+		PR_SCHDINFO_DELEGATE_NAMES, PR_DELEGATE_FLAGS};
+	auto list = readDelegateList(getItemProps(dir, *mid, tags));
+	auto org = m_be.x500_org_name.c_str();
+	for (size_t i = 0; i < users.size(); ++i)
+		for (size_t k = 0; k < list.eids.size(); ++k) {
+			if (!delegate_eid_is(list.eids[k], org, users[i].c_str()))
+				continue;
+			out[i] = (list.flags[k] & DF_SHOWPRIVATE) != 0;
+			break;
+		}
+	return out;
+}
+
+/**
+ * Make a user a delegate (or no longer a delegate) of a mailbox
+ *
+ * @dir:         Store of the delegator
+ * @username:    Delegate
+ * @viewPrivate: Whether the delegate sees private items,
+ *               nothing to remove the delegate
+ *
+ * A delegate is listed in the LocalFreebusy message and may send on
+ * behalf of the mailbox. Folder rights are given separately.
+ */
+void context::setDelegate(const std::string &dir, const std::string &username,
+    std::optional<bool> viewPrivate) const
+{
+	std::vector<std::string> list;
+	if (!m_be.exmdb.read_delegates(dir.c_str(), 0, &list))
+		throw mb_error::InternalServerError(E3658);
+	auto it = std::find_if(list.begin(), list.end(), [&](const std::string &d) {
+	          	return strcasecmp(d.c_str(), username.c_str()) == 0;
+	          });
+	writeDelegateFlags(dir, username, viewPrivate, !viewPrivate);
+	if (viewPrivate.has_value() == (it != list.end()))
+		return;
+	if (viewPrivate)
+		list.emplace_back(username);
+	else
+		list.erase(it);
+	if (!m_be.exmdb.write_delegates(dir.c_str(), 0, list))
+		throw mb_error::InternalServerError(E3659);
+	mlog(LV_INFO, "[%s] %s %s delegate %s of mailbox %s", m_be.tag,
+		znul(m_actor), viewPrivate ? "added" : "removed",
+		username.c_str(), dir.c_str());
+}
+
+/**
  * @brief      Write permissions
  *
  * @param      dir     Store to write to
@@ -9920,6 +10503,24 @@ void context::writePermissions(const std::string &dir, uint64_t fid,
 }
 
 /**
+ * Change one row of the permission table of a folder
+ *
+ * @dir: Store to write to
+ * @fid: Folder Id to set the permission on
+ * @row: ROW_ADD with the address of the member, ROW_MODIFY
+ *       or ROW_REMOVE with PR_MEMBER_ID
+ *
+ * A single call to the store: no other row is written, and a failure
+ * leaves the table as it was.
+ */
+void context::writePermission(const std::string &dir, uint64_t fid,
+    const PERMISSION_DATA &row) const
+{
+	if (!m_be.exmdb.update_folder_permission(dir.c_str(), fid, false, 1, &row))
+		throw mb_error::FolderSave(E3287);
+}
+
+/**
  * @brief      Validate consistency of message entry id
  *
  * @param      meid          Message entry id to validate
@@ -9938,6 +10539,14 @@ void context::validate(const std::string &dir, const sMessageEntryId &meid) cons
 		throw mb_error::ItemNotFound(E3187);
 	if (*parentFid != meid.folderId())
 		throw mb_error::InvalidId(E3188);
+	if (!m_live_only)
+		return;
+	/* The store keeps a soft-deleted message and still reads it */
+	BOOL gone = false;
+	if (!m_be.exmdb.is_msg_deleted(dir.c_str(), meid.messageId(), &gone))
+		throw DispatchError(E3653);
+	if (gone)
+		throw mb_error::ItemNotFound(E3654);
 }
 
 /**

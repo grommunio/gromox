@@ -458,6 +458,7 @@ class GX_EXPORT sShape {
 	sShape &add(proptag_t, uint8_t = 0);
 	sShape &add(const PROPERTY_NAME &, proptype_t, uint8_t = 0);
 	void add(const tFolderChange &);
+	void add(const tItemChange &);
 
 	void write(const TAGGED_PROPVAL&);
 	void write(const PROPERTY_NAME&, const TAGGED_PROPVAL&);
@@ -484,6 +485,8 @@ class GX_EXPORT sShape {
 
 	void restrict(uint32_t, std::span<const gromox::propid_t>, bool);
 	bool allReadable() const;
+	/** Check whether properties of the current item were withheld */
+	bool redacted() const { return access != Access::full; }
 	Query queryable(proptag_t) const;
 	void applySeriesAccess();
 	uint64_t specials() const;
@@ -1229,6 +1232,14 @@ struct GX_EXPORT tFlagType : public NS_Types {
 	std::optional<time_point> StartDate;
 	std::optional<time_point> DueDate;
 	std::optional<time_point> CompleteDate;
+	/*
+	 * These two are not on the wire. MS-OXOFLAG has the dates twice. The
+	 * members above are the day in the local time of the user,
+	 * PidLidTaskStartDate and PidLidTaskDueDate. These two are its UTC
+	 * instant, PidLidCommonStart and PidLidCommonEnd. A flag to write
+	 * without these stores the values above in both places.
+	 */
+	std::optional<time_point> CommonStart, CommonEnd;
 
 	void serialize(tinyxml2::XMLElement *) const;
 };
@@ -2148,6 +2159,7 @@ struct GX_EXPORT tItem : public NS_Types {
 	explicit tItem(const sShape&);
 	explicit tItem(const tinyxml2::XMLElement *);
 
+	bool Redacted = false; ///< Reader got only a part, internal
 	std::optional<sBase64Binary> MimeContent; ///< exmdb::read_message
 	std::optional<tItemId> ItemId; ///< PR_ENTRYID+PR_CHANGEKEY
 	std::optional<tFolderId> ParentFolderId; ///< PR_PARENT_ENTRYID
@@ -2903,18 +2915,32 @@ struct GX_EXPORT tMeetingRequestMessage :
 };
 
 /**
+ * Appointment members of a meeting response or cancellation
+ *
+ * These are read from the same properties as those of a meeting request. They
+ * are for callers of the typed model and are not serialized.
+ */
+struct GX_EXPORT sMeetingReplyCommon {
+	void update(const sShape &);
+
+	std::optional<sTimePoint> Start, End;
+	std::optional<std::string> Location;
+	std::optional<bool> IsAllDayEvent;
+	std::optional<Enum::CalendarItemTypeType> CalendarItemType;
+};
+
+/**
  * Types.xsd:5142
  */
-struct GX_EXPORT tMeetingResponseMessage : public tMeetingMessage {
+struct GX_EXPORT tMeetingResponseMessage : public tMeetingMessage, public sMeetingReplyCommon {
 	static constexpr char NAME[] = "MeetingResponse";
 
 	using tMeetingMessage::tMeetingMessage;
 
-	// <xs:element name="Start" type="xs:dateTime" minOccurs="0" />
-	// <xs:element name="End" type="xs:dateTime" minOccurs="0" />
-	// <xs:element name="Location" type="xs:string" minOccurs="0" />
+	tMeetingResponseMessage() = default;
+	explicit tMeetingResponseMessage(const sShape &);
+
 	// <xs:element name="Recurrence" type="t:RecurrenceType" minOccurs="0" />
-	// <xs:element name="CalendarItemType" type="xs:string" minOccurs="0" />
 	// <xs:element name="ProposedStart" type="xs:dateTime" minOccurs="0" />
 	// <xs:element name="ProposedEnd" type="xs:dateTime" minOccurs="0" />
 	// <xs:element name="EnhancedLocation" type="t:EnhancedLocationType" minOccurs="0" />
@@ -2923,16 +2949,15 @@ struct GX_EXPORT tMeetingResponseMessage : public tMeetingMessage {
 /**
  * Types.xsd:5159
  */
-struct GX_EXPORT tMeetingCancellationMessage : public tMeetingMessage {
+struct GX_EXPORT tMeetingCancellationMessage : public tMeetingMessage, public sMeetingReplyCommon {
 	static constexpr char NAME[] = "MeetingCancellation";
 
 	using tMeetingMessage::tMeetingMessage;
 
-	// <xs:element name="Start" type="xs:dateTime" minOccurs="0" />
-	// <xs:element name="End" type="xs:dateTime" minOccurs="0" />
-	// <xs:element name="Location" type="xs:string" minOccurs="0" />
+	tMeetingCancellationMessage() = default;
+	explicit tMeetingCancellationMessage(const sShape &);
+
 	// <xs:element name="Recurrence" type="t:RecurrenceType" minOccurs="0" />
-	// <xs:element name="CalendarItemType" type="xs:string" minOccurs="0" />
 	// <xs:element name="EnhancedLocation" type="t:EnhancedLocationType" minOccurs="0" />
 	// <xs:element name="DoNotForwardMeeting" type="xs:boolean" minOccurs="0"/>
 };
@@ -3007,6 +3032,8 @@ struct GX_EXPORT tCancelCalendarItem : public tMessage {
 	void serialize(tinyxml2::XMLElement *) const;
 
 	std::optional<tItemId> ReferenceItemId;
+	/* Text above the body of the cancellation. No part of the XML form. */
+	std::optional<std::string> Comment;
 };
 
 /**
@@ -3204,6 +3231,8 @@ struct GX_EXPORT tFreeBusyViewOptions {
 	tDuration TimeWindow;
 	std::optional<int32_t> MergedFreeBusyIntervalInMinutes;
 	std::optional<Enum::FreeBusyViewType> RequestedView;
+	/* Not on the wire: MergedFreeBusy has 4 for working elsewhere */
+	bool elsewhere_digit = false;
 };
 
 /**
@@ -3251,6 +3280,7 @@ struct GX_EXPORT tFolderChange {
  * Types.xsd:6409
  */
 struct GX_EXPORT tMailboxData {
+	tMailboxData() = default;
 	tMailboxData(const tinyxml2::XMLElement *);
 
 	tMailbox Email;

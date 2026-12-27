@@ -912,11 +912,9 @@ static int t_time()
 	assert(rop_util_unix_to_nttime(rop_util_nttime_to_unix2(0) - std::chrono::hours(24)) == 0);
 	assert(rop_util_unix_to_nttime(mapitime_point::max()) == INT64_MAX);
 
-	/* 4501-01-01, MS-OXORMDR v16 §3.1.4.6.2 */
-	static constexpr uint64_t nt4501 = 0x0CB34557A3DD4000;
-	tp = rop_util_nttime_to_unix2(nt4501);
+	tp = rop_util_nttime_to_unix2(NTTIME_4501);
 	assert(tp.time_since_epoch() == std::chrono::seconds(79870665600));
-	assert(rop_util_unix_to_nttime(tp) == nt4501);
+	assert(rop_util_unix_to_nttime(tp) == NTTIME_4501);
 	return EXIT_SUCCESS;
 }
 
