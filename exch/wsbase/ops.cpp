@@ -2596,6 +2596,13 @@ mGetUserAvailabilityResponse execute(mGetUserAvailabilityRequest &&request, cons
 	                           *request.FreeBusyViewOptions :
 	                           default_view_options;
 
+	const auto window_length = TimeWindow.EndTime - TimeWindow.StartTime;
+	if (window_length <= decltype(window_length)::zero())
+		throw mb_error::InvalidTimeInterval(E3653);
+	/* MS-OXWAVLS v17 §3.1.4.1.3.13: 62 days. Merged views keep E3615. */
+	if (!view_options.merged() && window_length > std::chrono::hours(24 * 62))
+		throw mb_error::TimeIntervalTooBig(E3654);
+
 	const tSerializableTimeZone& timezone = *request.TimeZone;
 	const auto windowStart = timezone.remove(TimeWindow.StartTime);
 	const auto windowEnd = timezone.remove(TimeWindow.EndTime);

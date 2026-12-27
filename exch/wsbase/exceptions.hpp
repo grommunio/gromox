@@ -93,6 +93,7 @@ class GX_EXPORT mb_error : public DispatchError {
 	ERR(InvalidSubscription) ///< Subscription expired
 	ERR(InvalidSubscriptionRequest) ///< Inconsistent subscription request
 	ERR(InvalidSyncStateData) ///< Transmitted SyncState is invalid
+	ERR(InvalidTimeInterval) ///< Time window EndTime must be after StartTime
 	ERR(IrresolvableConflict) ///< UpdateItem change key is not current
 	ERR(ItemCorrupt) ///< Item could not be loaded properly
 	ERR(ItemNotFound) ///< Requested message object does not exist
@@ -718,6 +719,8 @@ E(3647, "insufficient access rights to search the folder");
 E(3648, "Id is malformed");
 E(3649, "failed to list the folders to search");
 E(3650, "MaxPreviewLength must not be negative");
+E(3653, "free/busy time window must end after it starts");
+E(3654, "free/busy time window is longer than 62 days");
 inline std::string E3651(const char *m) { return fmt::format("E-3651: invalid query string: {}", m); }
 
 #undef E
