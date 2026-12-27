@@ -15,6 +15,7 @@
 #include <libHX/io.h>
 #include <libHX/option.h>
 #include <libHX/scope.hpp>
+#include <libHX/string.h>
 #include <gromox/ext_buffer.hpp>
 #include <gromox/genimport.hpp>
 #include <gromox/mapitags.hpp>
@@ -113,10 +114,13 @@ void edb_folder::operator<<(edb_folder &&o)
 
 static YError az_error(const char *prefix, const ese_error_ptr &err)
 {
-	char buf[160];
-	buf[0] = '\0';
-	libesedb_error_sprint(err.get(), buf, std::size(buf));
-	return YError(std::string(prefix) + ": " + buf);
+	std::string buf;
+	buf.resize(160*4);
+	if (err != nullptr)
+		libesedb_error_backtrace_sprint(err.get(), buf.data(), buf.size());
+	HX_chomp(buf.data());
+	buf.resize(strlen(buf.data()));
+	return YError(std::string(prefix) + ": " + std::move(buf));
 }
 
 static colmap_t get_column_map(libesedb_table_t *tbl)

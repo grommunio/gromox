@@ -160,10 +160,13 @@ static int do_item(unsigned int, const parent_desc &, libpff_item_t *);
 
 static YError az_error(const char *prefix, const libpff_error_ptr &err)
 {
-	char buf[160];
-	buf[0] = '\0';
-	libpff_error_sprint(err.get(), buf, std::size(buf));
-	return YError(std::string(prefix) + ": " + buf);
+	std::string buf;
+	buf.resize(160*4);
+	if (err != nullptr)
+		libpff_error_backtrace_sprint(err.get(), buf.data(), buf.size());
+	HX_chomp(buf.data());
+	buf.resize(strlen(buf.data()));
+	return YError(prefix + ": "s + std::move(buf));
 }
 
 static const char *az_nid_type_to_str(uint8_t t)
@@ -1237,11 +1240,14 @@ static errno_t do_file(const char *filename) try
 	if (libpff_file_open(file.get(), filename, LIBPFF_OPEN_READ,
 	    &~unique_tie(err)) < 1) {
 		auto se = errno;
-		char buf[160];
-		buf[0] = '\0';
-		libpff_error_sprint(err.get(), buf, std::size(buf));
-		if (*buf != '\0')
-			fprintf(stderr, "pff: %s\n", buf);
+		std::string buf;
+		buf.resize(160*4);
+		if (err != nullptr)
+			libpff_error_backtrace_sprint(err.get(), buf.data(), buf.size());
+		HX_chomp(buf.data());
+		buf.resize(strlen(buf.data()));
+		if (buf.size() > 0)
+			fprintf(stderr, "pff: %s\n", buf.c_str());
 		if (se != 0)
 			fprintf(stderr, "pff: Could not open \"%s\": %s\n", filename, strerror(se));
 		else
