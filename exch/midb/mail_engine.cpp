@@ -1804,7 +1804,27 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 	mlog(LV_NOTICE, "Running sync_mailbox for %s", dir);
 	auto cl_err = HX::make_scope_exit([&]() {
 		mlog(LV_NOTICE, "sync_mailbox aborted for %s", dir);
+		/* Without a subscription, the scan thread evicts the store */
+		if (pidb->sub_id != 0)
+			exmdb_client->unsubscribe_notification(dir, pidb->sub_id);
+		pidb->sub_id = 0;
 	});
+	/*
+	 * Subscribe before looking at the contents, or a change made between
+	 * the two is missed. midb_notif_handler waits for giant_lock, i.e.
+	 * for the end of the sync, and then finds the change made already.
+	 *
+	 * Subscribe first, then drop the old id. Ids are scoped to the store.
+	 * An equal id means the peer restarted and reissued it just now.
+	 */
+	auto old_sub = pidb->sub_id;
+	if (!exmdb_client->subscribe_notification(dir,
+	    fnevObjectCreated | fnevObjectDeleted | fnevObjectModified |
+	    fnevObjectMoved | fnevObjectCopied, TRUE,
+	    0, 0, &pidb->sub_id))
+		pidb->sub_id = 0;
+	if (old_sub != 0 && old_sub != pidb->sub_id)
+		exmdb_client->unsubscribe_notification(dir, old_sub);
 	unsigned int table_id = 0, row_count = 0;
 	if (!exmdb_client->load_hierarchy_table(dir,
 	    eid_t(1, PRIVATE_FID_IPMSUBTREE),
@@ -1998,18 +2018,6 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 	}
 	}
 	cl_err.release();
-	/*
-	 * Subscribe first, then drop the old id. Ids are scoped to the store.
-	 * An equal id means the peer restarted and reissued it just now.
-	 */
-	auto old_sub = pidb->sub_id;
-	if (!exmdb_client->subscribe_notification(dir,
-	    fnevObjectCreated | fnevObjectDeleted | fnevObjectModified |
-	    fnevObjectMoved | fnevObjectCopied, TRUE,
-	    0, 0, &pidb->sub_id))
-		pidb->sub_id = 0;
-	if (old_sub != 0 && old_sub != pidb->sub_id)
-		exmdb_client->unsubscribe_notification(dir, old_sub);
 	pidb->load_time = time(nullptr);
 	mlog(LV_NOTICE, "Ended sync_mailbox for %s", dir);
 	return TRUE;
@@ -4324,6 +4332,13 @@ static void notif_msg_added(IDB_ITEM *pidb,
     uint64_t folder_id, uint64_t message_id) try
 {
 	auto dir = cu_get_maildir();
+	{
+		/* Added by a sync that ran while the notification waited */
+		auto stm = gx_sql_prep(pidb->psqlite, fmt::format("SELECT 1 FROM "
+		           "messages WHERE message_id={}", message_id).c_str());
+		if (stm == nullptr || stm.step() == SQLITE_ROW)
+			return;
+	}
 	proptag_t kw_tag = 0;
 	std::vector<proptag_t> tmp_proptags =
 		{PR_MESSAGE_DELIVERY_TIME, PR_LAST_MODIFICATION_TIME,
@@ -4738,7 +4753,15 @@ void midb_notif_handler(const char *dir,
 		return;
 	cu_set_maildir(dir);
 	auto pidb = me_peek_idb(dir);
-	if (pidb == nullptr || pidb->sub_id != notify_id)
+	if (pidb == nullptr) {
+		/*
+		 * Busy for DB_LOCK_TIMEOUT, e.g. with its first sync: do not
+		 * lose the change. No effect on a store that is not loaded.
+		 */
+		midb_notif_rearm(dir);
+		return;
+	}
+	if (pidb->sub_id != notify_id)
 		return;
 	uint64_t parent_id = 0, folder_id = 0, message_id = 0;
 	auto n = pdb_notify;
