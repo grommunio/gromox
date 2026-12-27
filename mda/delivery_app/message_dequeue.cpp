@@ -252,15 +252,17 @@ static void message_dequeue_retrieve_to_message(MESSAGE *pmessage,
 	pmessage->envelope_rcpt = pmessage->envelope_from + strlen(pmessage->envelope_from) + 1;
 }
 
-static inline void cond_add(std::atomic<size_t> &a, size_t b, size_t c)
+/* Add @b to @a if the sum stays within @c or @a is 0. */
+static inline bool cond_add(std::atomic<size_t> &a, size_t b, size_t c)
 {
 	size_t exp = a.load(std::memory_order_relaxed);
-	while (exp + b <= c) {
+	while (exp == 0 || exp + b <= c) {
 		if (a.compare_exchange_weak(exp, exp + b,
 		    std::memory_order_relaxed, std::memory_order_relaxed))
-			return;
+			return true;
 		/* On compare_exchange_weak failure, 'expected' is updated */
 	}
+	return false;
 }
 
 /*
@@ -272,16 +274,17 @@ static inline void cond_add(std::atomic<size_t> &a, size_t b, size_t c)
  */
 static MESSAGE *message_dequeue_get_from_free(int message_option, size_t size)
 {
-	/* at a certain time, number of mess message node is limited */
-	if (message_option == MESSAGE_MESS)
-		cond_add(g_current_mem, size, g_max_memory);
-
 	MESSAGE *pmessage = nullptr;
 	{
+		std::lock_guard fr_hold(g_free_mutex);
 		if (g_free_list.empty()) {
 			mlog(LV_DEBUG, "error in %s", __PRETTY_FUNCTION__);
 			return NULL;
 		}
+		/* a message larger than the limit is loaded on its own */
+		if (message_option == MESSAGE_MESS &&
+		    !cond_add(g_current_mem, size, g_max_memory))
+			return nullptr;
 		pmessage = g_free_list.front();
 		g_free_list.erase(g_free_list.begin());
 	}
@@ -384,16 +387,16 @@ static void message_dequeue_load_from_mess(int mess) try
 		message_dequeue_put_to_free(pmessage);
 		return;
 	}
+	try {
+		/* must precede message_dequeue_put_to_used */
+		std::lock_guard h(g_hash_mutex);
+		g_mess_hash.emplace(mess, pmessage);
+	} catch (const std::bad_alloc &) {
+		message_dequeue_put_to_free(pmessage);
+		return;
+	}
 	message_dequeue_retrieve_to_message(pmessage, std::move(ptr));
 	message_dequeue_put_to_used(pmessage);
-
-	std::unique_lock h(g_hash_mutex);
-	if (g_mess_hash.size() >= 2 * g_message_units + 1)
-		mlog(LV_ERR, "E-2043: Too many messages loaded (%zu;"
-		        " derived from delivery.cfg:dequeue_maximum_mem)\n",
-		        2 * g_message_units);
-	else
-		g_mess_hash.emplace(mess, pmessage);
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "E-1940: ENOMEM");
 	return;
@@ -425,8 +428,11 @@ static void *mdq_thrwork(void *arg)
 			continue;
 		}
 		usleep(SLEEP_INTERVAL);
-		if (g_free_list.size() != g_message_units)
-			continue;
+		{
+			std::lock_guard fr_hold(g_free_mutex);
+			if (g_free_list.size() != g_message_units)
+				continue;
+		}
 		/* clean up mess */
 		seekdir(dirp, 0);
 		while ((direntp = readdir(dirp)) != NULL) {
