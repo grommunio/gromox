@@ -9501,15 +9501,14 @@ void context::updateReminder(const std::string &dir, uint64_t mid, sShape &shape
 	if (tagRecur != 0 && recur != nullptr && *recur) {
 		/*
 		 * A series signals at the next instance, or at 4501-01-01
-		 * once no instance is left, see MS-OXORMDR v16 §3.1.4.6.2.
+		 * once no instance is left (see MS-OXORMDR v16 §3.1.4.6.2).
 		 * Keep it on that instance when only the delta changes.
 		 */
-		static constexpr uint64_t noMoreSignals = 0x0CB34557A3DD4000;
 		auto newDelta = shape.writes(NtReminderDelta);
 		auto oldDelta = props.get<const int32_t>(tagDelta);
-		auto signal = props.get<const uint64_t>(tagSignal);
+		auto signal = props.get<const mapitime_t>(tagSignal);
 		if (newDelta == nullptr || oldDelta == nullptr ||
-		    signal == nullptr || *signal >= noMoreSignals ||
+		    signal == nullptr || *signal >= NTTIME_4501 ||
 		    shape.writes(NtCommonStart) ||
 		    shape.writes(NtReminderSignalTime))
 			return;

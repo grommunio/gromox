@@ -33,6 +33,9 @@ using mapitime_t = uint64_t;
 /* The number of seconds between 1601-01-01 and the Unix epoch of 1970-01-01 */
 #define TIME_FIXUP_CONSTANT_INT 11644473600LL
 
+/* 4501-01-01, MS-OXORMDR v16 §3.1.4.6.2 */
+#define NTTIME_4501 static_cast<mapitime_t>(0xCB34557A3DD4000LL)
+
 }
 
 #define PROP_ID(x) static_cast<gromox::propid_t>((x) >> 16)
