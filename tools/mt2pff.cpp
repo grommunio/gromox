@@ -46,6 +46,7 @@ struct archive {
 	libpff_file_t *rhandle() { return m_handle.get(); }
 	void discover_static_nids();
 	libpff_witem_ptr get_folder_by_nid(uint32_t);
+	libpff_witem_ptr create_folder(uint32_t parent, uint32_t source_id, const TPROPVAL_ARRAY &, bool o_excl, uint32_t *new_fld_id);
 
 	libpff_file_ptr m_handle;
 	std::string errstr;
@@ -628,6 +629,37 @@ static void exm_adjust_propids(message_content &mc)
 }
 
 /**
+ * Create a folder with a display name beneath another folder of the archive.
+ *
+ * @parent_nid: Parent id in the PFF to create the new object under
+ * @source_nid: The folder id equivalent in the GXMT source
+ * @new_fld_id: Return value for the new folder's PFF node id
+ */
+libpff_witem_ptr archive::create_folder(uint32_t parent_id, uint32_t source_id,
+    const TPROPVAL_ARRAY &props, bool o_excl, uint32_t *new_fld_id)
+{
+	libpff_witem_ptr fld;
+	auto parent = get_folder_by_nid(parent_id);
+	libpff_error_ptr err;
+	if (libpff_write_folder_add_sub_folder(parent.get(),
+	    &unique_tie(fld), &unique_tie(err)) != 1)
+		throw YError(pff_error("PW-1012", err));
+	if (libpff_write_item_get_identifier(fld.get(), new_fld_id,
+	    &unique_tie(err)) != 1)
+		throw YError(pff_error("PW-1011", err));
+
+	auto dispname = props.get<const char>(PR_DISPLAY_NAME);
+	auto u16name = iconvtext(dispname != nullptr ? std::string_view(dispname) :
+	               "Folder " + std::to_string(source_id),
+	               "UTF-8", "UTF-16LE");
+	if (libpff_write_item_set_entry_value(fld.get(), PROP_ID(PR_DISPLAY_NAME),
+	    PT_UNICODE, reinterpret_cast<const uint8_t *>(u16name.data()),
+	    u16name.size(), &~unique_tie(err)) != 1)
+		throw YError(pff_error("PW-1013", err));
+	return fld;
+}
+
+/**
  * Enter a named property of the stream into the name-to-id map of the PFF
  * and remember the property id it has there.
  */
@@ -699,6 +731,72 @@ static int do_namedprop(archive &file, proptag_t tag, property_name &&propname)
 	return 0;
 }
 
+/**
+ * Convert a folder frame. What becomes of the folder depends on its role in
+ * the mailbox it comes from:
+ *
+ * - The root folder, the top of the IPM subtree, the search root and the
+ *   folder for deleted items are the folders of the same kind which every
+ *   PST has.
+ * - Search folders are left out with all they contain. So are hidden folders
+ *   and the folders outside of the IPM subtree, unless --with-hidden is
+ *   given.
+ * - Any other folder is created beneath the folder that its parent in the
+ *   stream has become, or beneath the top of the IPM subtree if there is no
+ *   such folder.
+ */
+static int do_folder(archive &file, const ob_desc &obd,
+    const TPROPVAL_ARRAY &props)
+{
+	if (g_show_tree) {
+		fprintf(stderr, "mt2pff: Folder %llxh (parent=%llxh)\n",
+			LLU{obd.nid}, LLU{obd.parent.folder_id});
+		if (g_show_props)
+			gi_print(0, props, ee_get_propname);
+	}
+
+	auto current_it = g_folder_map.find(obd.nid);
+	auto parent_it  = g_folder_map.find(obd.parent.folder_id);
+
+	/* The three cases are modeled like importer.cpp. (See comments over there.) */
+	if (current_it != g_folder_map.end() && current_it->second.create) {
+		auto fid_to = current_it->second.fid_to;
+		if (fid_to == MAILBOX_FID_UNANCHORED)
+			fid_to = file.m_ipm_nid;
+		uint32_t new_nid = 0;
+		auto fld = file.create_folder(fid_to, obd.nid, props, 0, &new_nid);
+		if (fld == nullptr) {
+			fprintf(stderr, "exm: folder for input object %llxh could not be created\n", LLU{obd.nid});
+			return -1;
+		}
+		if (new_nid != 0) {
+			if (g_show_tree)
+				fprintf(stderr, "Updated mapping {%llxh -> %llxh}\n", LLU{obd.nid}, LLU{new_nid});
+			current_it->second.create = false;
+			current_it->second.fid_to = new_nid;
+		}
+		return 0;
+	} else if (current_it != g_folder_map.end() && !current_it->second.create) {
+		return 0;
+	} else if (parent_it != g_folder_map.end()) {
+		uint32_t new_nid = 0;
+		auto fld = file.create_folder(parent_it->second.fid_to, obd.nid, props, 0, &new_nid);
+		if (fld == nullptr) {
+			fprintf(stderr, "exm: folder for input object %llxh could not be created\n", LLU{obd.nid});
+			return -1;
+		}
+		if (new_nid != 0) {
+			if (g_show_tree)
+				fprintf(stderr, "exm: Learned new folder {%llxh -> %llxh}\n",
+					LLU{obd.nid}, LLU{new_nid});
+			g_folder_map.try_emplace(obd.nid, tgt_folder{false, new_nid});
+		}
+		return 0;
+	}
+	fprintf(stderr, "pff: No known placement method for FID %llxh, skipping.\n", LLU{obd.nid});
+	return 0;
+}
+
 static int do_message(archive &file, const ob_desc &obd, message_content &ctnt)
 {
 	if (g_show_tree)
@@ -761,7 +859,7 @@ static int exm_packet(archive &file, std::string &&buf)
 			if (ep.g_permission_data(&d) != pack_result::ok)
 				throw YError("PG-1129");
 		}
-		return 0;
+		return do_folder(file, obd, props);
 	} else if (obd.mapitype == MAPI_MESSAGE) {
 		message_content ctnt{};
 		auto cl_0 = HX::make_scope_exit([&]() { message_content_free_internal(&ctnt); });
