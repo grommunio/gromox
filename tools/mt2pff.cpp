@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 grommunio GmbH
 // This file is part of Gromox.
+#include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -10,11 +11,13 @@
 #include <libHX/endian.h>
 #include <libHX/io.h>
 #include <libHX/option.h>
+#include <libHX/scope.hpp>
 #include <libHX/string.h>
 #include <libpff.h>
 #include <gromox/genimport.hpp>
 #include <gromox/tie.hpp>
 #include <gromox/util.hpp>
+#include "staticnpmap.cpp"
 
 using namespace gromox;
 using namespace gi_dump;
@@ -42,6 +45,7 @@ struct archive {
 	int close();
 	libpff_file_t *rhandle() { return m_handle.get(); }
 	void discover_static_nids();
+	libpff_witem_ptr get_folder_by_nid(uint32_t);
 
 	libpff_file_ptr m_handle;
 	std::string errstr;
@@ -79,6 +83,22 @@ static std::string pff_error(libpff_error_ptr &err)
 static std::string pff_error(const char *prefix, libpff_error_ptr &err)
 {
 	return std::string(prefix) + ": " + pff_error(err);
+}
+
+static inline proptype_t base_type(proptype_t type)
+{
+	/* A multivalue instance is a single value (as in EXT_PULL::g_propval?) */
+	return (type & MVI_FLAG) == MVI_FLAG ? type & ~MVI_FLAG : type;
+}
+
+static inline bool is_string_type(proptype_t t)
+{
+	return t == PT_UNICODE || t == PT_STRING8;
+}
+
+static inline bool is_binary_type(proptype_t t)
+{
+	return t == PT_BINARY || t == PT_OBJECT;
 }
 
 int archive::open(const char *filename)
@@ -144,6 +164,22 @@ void archive::discover_static_nids()
 		    &~unique_tie(err)) < 1)
 			throw YError(pff_error("PW-1067", err));
 	}
+}
+
+/**
+ * Return a write handle for a folder that already exists in the archive.
+ */
+libpff_witem_ptr archive::get_folder_by_nid(uint32_t nid)
+{
+	libpff_witem_ptr fld;
+	libpff_error_ptr err;
+	if (libpff_file_get_write_folder_by_identifier(rhandle(), nid,
+	    &unique_tie(fld), &unique_tie(err)) != 1) {
+		fprintf(stderr, "libpff_file_get_write_folder_by_identifier(%u): %s\n",
+			nid, pff_error(err).c_str());
+		return nullptr;
+	}
+	return fld;
 }
 
 /**
@@ -218,6 +254,32 @@ static int do_namedprop(archive &file, proptag_t tag, property_name &&propname)
 	return 0;
 }
 
+static int do_message(archive &file, const ob_desc &obd, message_content &ctnt)
+{
+	if (g_show_tree)
+		fprintf(stderr, "exm: Message %llxh (parent=%llxh)\n",
+			LLU{obd.nid}, LLU{obd.parent.folder_id});
+	if (g_show_tree && g_show_props)
+		gi_print(0, ctnt, ee_get_propname);
+
+	auto folder_it = g_folder_map.find(obd.parent.folder_id);
+	if (folder_it == g_folder_map.end()) {
+		fprintf(stderr, "PF-1123: unknown parent folder %llxh\n",
+		        LLU{obd.parent.folder_id});
+		return 0;
+	}
+
+	auto fld = file.get_folder_by_nid(folder_it->second.fid_to);
+	if (fld == nullptr)
+		return -1;
+	libpff_error_ptr err;
+	libpff_witem_ptr msg;
+	if (libpff_write_folder_add_message(fld.get(), &unique_tie(msg),
+	    &unique_tie(err)) != 1)
+		throw YError(pff_error("PW-1052", err));
+	return 0;
+}
+
 static int exm_packet(archive &file, std::string &&buf)
 {
 	EXT_PULL ep;
@@ -269,7 +331,7 @@ static int exm_packet(archive &file, std::string &&buf)
 		ep = {};
 		buf.clear();
 		buf.shrink_to_fit();
-		return 0;
+		return do_message(file, obd, ctnt);
 	}
 	throw YError("PG-1117: unknown obd.mapitype %u", static_cast<unsigned int>(obd.mapitype));
 }
@@ -334,6 +396,6 @@ int main(int argc, char **argv) try
 	}
 	return iret;
 } catch (const std::exception &e) {
-	fprintf(stderr, "gromox-import: Exception: %s\n", e.what());
+	fprintf(stderr, "gromox-mt2pff: Exception: %s\n", e.what());
 	return EXIT_FAILURE;
 }
