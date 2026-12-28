@@ -1551,8 +1551,8 @@ static bool me_sync_checkpoint(sqlite3 *db, xtransaction &xact, const char *dir)
 static constexpr int64_t sync_incomplete = -1;
 
 /**
- * @complete:	set to false if a message could not be added or updated, or
- * 		if midb is stopping
+ * @complete:	set to false if the list of messages is not whole, if a
+ * 		message could not be added or updated, or if midb is stopping
  */
 static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
     xtransaction *xact = nullptr, bool *complete = nullptr) try
@@ -1574,6 +1574,8 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 	};
 	if (!me_add_kw_proptag(pidb, dir, proptags, kw_tag))
 		return false;
+	/* Without the whole list, nothing may be deleted from the index */
+	bool whole_list = false;
 	{
 		uint32_t table_id = 0, row_count = 0;
 		if (!exmdb_client->load_content_table(dir, CP_ACP,
@@ -1584,6 +1586,8 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 		if (!exmdb_client->query_table(dir, nullptr, CP_ACP, table_id,
 		    proptags, 0, row_count, &rows))
 			return false;
+		/* An unknown table (e.g. exmdb restarted) gives no rows and no error */
+		whole_list = rows.count == row_count;
 	}
 
 	snprintf(sql_string, std::size(sql_string), "SELECT uidnext FROM"
@@ -1600,15 +1604,19 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 	syncmessage_list syncmessagelist;
 	for (size_t i = 0; i < rows.count; ++i) {
 		auto lnum = rows.pparray[i]->get<const eid_t>(PidTagMid);
-		if (lnum == nullptr)
+		if (lnum == nullptr) {
+			whole_list = false;
 			continue;
+		}
 		auto message_id = lnum->gcv();
 		/*
 		 * See description of flag mapping in functions me_psflg, me_pgflg
 		 */
 		auto flags = rows.pparray[i]->get<uint32_t>(PR_MESSAGE_FLAGS);
-		if (flags == nullptr)
+		if (flags == nullptr) {
+			whole_list = false;
 			continue;
+		}
 		*flags &= ~(MSGFLAG_HASATTACH | MSGFLAG_FROMME | MSGFLAG_ASSOCIATED |
 		          MSGFLAG_RN_PENDING | MSGFLAG_NRN_PENDING);
 		auto mod_time = rows.pparray[i]->get<uint64_t>(PR_LAST_MODIFICATION_TIME);
@@ -1632,7 +1640,7 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 	}
 
 	size_t totalmsgs = syncmessagelist.size(), procmsgs = 0;
-	bool all_synced = true;
+	bool all_synced = whole_list;
 	if (complete != nullptr)
 		*complete = false;
 	auto stm_select_msg = gx_sql_prep(pidb->psqlite, "SELECT message_id,"
@@ -1731,7 +1739,7 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 		return FALSE;
 
 	std::vector<uint64_t> temp_list;
-	while (pstmt.step() == SQLITE_ROW) {
+	while (whole_list && pstmt.step() == SQLITE_ROW) {
 		uint64_t message_id = sqlite3_column_int64(pstmt, 0);
 		if (syncmessagelist.find(message_id) == syncmessagelist.cend())
 			temp_list.emplace_back(message_id);
@@ -1860,6 +1868,12 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 		return FALSE;
 	}
 	exmdb_client->unload_table(dir, table_id);
+	if (rows.count != row_count) {
+		/* Folders missing from the list would be deleted from the index */
+		mlog(LV_WARN, "sync_mailbox %s: got %u of %u folders",
+			dir, static_cast<unsigned int>(rows.count), row_count);
+		return false;
+	}
 
 	/*
 	 * Step 1: Avoid making too many exmdb requests and just take a
@@ -2236,7 +2250,9 @@ static IDB_REF me_get_idb(const char *path, bool force_resync = false)
 		cov_retake(hhold);
 		return {};
 	}
-	if (b_load || force_resync) {
+	/* No subscription: the last sync failed and the index may be incomplete */
+	if (b_load || force_resync ||
+	    (pidb->sub_id == 0 && pidb->psqlite != nullptr)) {
 		if (!me_sync_mailbox(pidb, force_resync)) {
 			pidb->giant_lock.unlock();
 			hhold.lock();
@@ -4366,8 +4382,14 @@ static void notif_msg_added(IDB_ITEM *pidb,
 		/* Added by a sync that ran while the notification waited */
 		auto stm = gx_sql_prep(pidb->psqlite, fmt::format("SELECT 1 FROM "
 		           "messages WHERE message_id={}", message_id).c_str());
-		if (stm == nullptr || stm.step() == SQLITE_ROW)
+		auto ret = stm != nullptr ? stm.step() : SQLITE_ERROR;
+		if (ret == SQLITE_ROW)
 			return;
+		if (ret != SQLITE_DONE) {
+			/* Unknown: have the store synced again */
+			midb_notif_rearm(dir);
+			return;
+		}
 	}
 	proptag_t kw_tag = 0;
 	std::vector<proptag_t> tmp_proptags =
