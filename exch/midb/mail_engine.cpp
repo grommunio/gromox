@@ -1457,8 +1457,10 @@ static bool me_insert_message(xstmt &stm_insert, uint32_t *puidnext,
 	stm_insert.bind_int64(10, size);
 	stm_insert.bind_int64(11, e.recv_time);
 	stm_insert.bind_text(12, e.keywords);
-	if (stm_insert.step() != SQLITE_DONE)
+	if (stm_insert.step() != SQLITE_DONE) {
 		mlog(LV_ERR, "E-2075: sqlite_step not finished");
+		return false;
+	}
 	auto qstr = "UPDATE messages SET flagged=" + std::to_string(e.flagged);
 	if (e.answered)
 		qstr += ", replied=1";
@@ -1542,8 +1544,18 @@ static bool me_sync_checkpoint(sqlite3 *db, xtransaction &xact, const char *dir)
 	return true;
 }
 
+/*
+ * folders.commit_max of a folder whose contents are not complete. No commit
+ * time is negative; 0 is what a folder without PR_LOCAL_COMMIT_TIME_MAX has.
+ */
+static constexpr int64_t sync_incomplete = -1;
+
+/**
+ * @complete:	set to false if a message could not be added or updated, or
+ * 		if midb is stopping
+ */
 static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
-    xtransaction *xact = nullptr) try
+    xtransaction *xact = nullptr, bool *complete = nullptr) try
 {
 	TARRAY_SET rows;
 	uint32_t uidnext;
@@ -1620,6 +1632,9 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 	}
 
 	size_t totalmsgs = syncmessagelist.size(), procmsgs = 0;
+	bool all_synced = true;
+	if (complete != nullptr)
+		*complete = false;
 	auto stm_select_msg = gx_sql_prep(pidb->psqlite, "SELECT message_id,"
 	                      " mid_string, mod_time, unsent, read, keywords"
 	                      " FROM messages WHERE message_id=?");
@@ -1644,7 +1659,8 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 		if (stm_select_msg.step() != SQLITE_ROW) {
 			if (!me_insert_message(stm_insert_msg, &uidnext,
 			    message_id, pidb->psqlite, entry))
-				/* ignore (retry will be attempted another time) */;
+				/* retried by the next sync */
+				all_synced = false;
 		} else {
 			auto old_mtime  = stm_select_msg.col_int64(2);
 			bool old_unsent = stm_select_msg.col_int64(3);
@@ -1652,7 +1668,7 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 			if (!me_sync_message(pidb, stm_insert_msg, stm_upd_msg,
 			    &uidnext, message_id, entry, old_mtime, old_unsent,
 			    old_read, stm_select_msg.col_text(5)))
-				/* ignore (retry later) */;
+				all_synced = false;
 		}
 		if (++procmsgs % 512 == 0)
 			mlog(LV_NOTICE, "sync_contents %s fld %llu progress: %zu/%zu",
@@ -1744,6 +1760,8 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 	        "WHERE folder_id=%llu", FIELD_NONE, LLU{folder_id});
 	if (gx_sql_exec(pidb->psqlite, sql_string) != SQLITE_OK)
 		return false;
+	if (complete != nullptr)
+		*complete = all_synced;
 	return TRUE;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "E-1208: ENOMEM");
@@ -1935,7 +1953,7 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 			stm_insert.bind_int64(1, folder_id);
 			stm_insert.bind_int64(2, parent_fid);
 			/* Not up to date before its contents are complete */
-			stm_insert.bind_int64(3, 0);
+			stm_insert.bind_int64(3, sync_incomplete);
 			stm_insert.bind_text(4, encoded_name);
 			/* Only INBOX gets to be subscribed by default */
 			stm_insert.bind_int64(5, folder_id == PRIVATE_FID_INBOX ? 0 : 1);
@@ -1966,11 +1984,23 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 			}
 			if (stm_select.col_uint64(2) == commit_max && !force_resync)
 				continue;	
+			/* A forced resync can be interrupted as well */
+			auto qstr = fmt::format("UPDATE folders SET commit_max={}"
+			            " WHERE folder_id={}", sync_incomplete, folder_id);
+			if (gx_sql_exec(pidb->psqlite, qstr.c_str()) != SQLITE_OK)
+				return false;
 		}
 		/* Cleanup so me_sync_contents can end the transaction */
 		stm_select.reset();
-		if (!me_sync_contents(pidb, folder_id, &pidb_transact))
+		bool complete = false;
+		if (!me_sync_contents(pidb, folder_id, &pidb_transact, &complete))
 			return false;
+		if (!complete) {
+			if (!g_midb_stop)
+				mlog(LV_WARN, "sync_mailbox %s fld %llu is incomplete, "
+				        "the next sync reads it again", dir, LLU{folder_id});
+			continue;
+		}
 		auto qstr = fmt::format("UPDATE folders SET commit_max={}"
 		        " WHERE folder_id={}", commit_max, folder_id);
 		if (gx_sql_exec(pidb->psqlite, qstr.c_str()) != SQLITE_OK)
