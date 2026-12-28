@@ -8,6 +8,7 @@
 #include <ctime>
 #include <string>
 #include <vector>
+#include <fmt/format.h>
 #include <libHX/string.h>
 #include <gromox/database.h>
 #include <gromox/exmdb_common_util.hpp>
@@ -482,9 +483,8 @@ static BOOL table_check_address_in_contact_folder(
 }
 
 BOOL exmdb_server::check_contact_address(const char *dir,
-	const char *paddress, BOOL *pb_found)
+    const char *paddress, BOOL *pb_found) try
 {
-	char sql_string[198];
 	PROPID_ARRAY propids;
 	
 	auto pdb = db_engine_get_db(dir);
@@ -511,14 +511,18 @@ BOOL exmdb_server::check_contact_address(const char *dir,
 	              " FROM folders WHERE parent_id=?");
 	if (pstmt1 == nullptr)
 		return FALSE;
-	snprintf(sql_string, sizeof(sql_string), "SELECT m.message_id "
+	auto sql_string = fmt::format("SELECT m.message_id "
 	         "FROM messages AS m JOIN message_properties AS mp ON "
 	         "m.message_id=mp.message_id WHERE m.parent_fid=? AND "
-	         "mp.proptag IN (%u,%u,%u) AND mp.propval=? LIMIT 1",
+	         "mp.proptag IN ({},{},{}) AND mp.propval=? COLLATE NOCASE "
+	         "LIMIT 1",
 	         proptags[0], proptags[1], proptags[2]);
 	auto pstmt2 = pdb->prep(sql_string);
 	if (pstmt2 == nullptr)
 		return FALSE;
 	return table_check_address_in_contact_folder(pstmt1, pstmt2,
 	       PRIVATE_FID_CONTACTS, paddress, pb_found);
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __PRETTY_FUNCTION__);
+	return false;
 }
