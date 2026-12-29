@@ -52,12 +52,40 @@ struct archive {
 	uint32_t m_root_nid = 0, m_ipm_nid = 0, m_finder_nid = 0, m_trash_nid = 0;
 };
 
+/**
+ * A value in the form the write side libpff needs it.
+ */
+class wpff_value {
+	public:
+	wpff_value(const TAGGED_PROPVAL &);
+	std::string m_single;
+	std::vector<std::string> m_multi;
+	std::vector<const uint8_t *> m_ptr;
+	std::vector<size_t> m_len;
+
+	protected:
+	static std::string ser_single(proptype_t, const void *);
+	static std::vector<std::string> ser_multi(proptag_t, const void *);
+};
+
+enum class obj_kind {
+	folder, message, attachment, recipient, embedded,
+};
+
+struct open_obj {
+	libpff_write_item_t *item = nullptr;
+	obj_kind kind = obj_kind::message;
+	bool claims_embedded = false;
+	std::vector<const TAGGED_PROPVAL *> small_props;
+};
+
 }
 
 static propididmap_t g_thru_name_map;
 static bool g_np4096_warned;
 static gi_folder_map_t g_folder_map;
 static unsigned int g_mlog_level = MLOG_DEFAULT_LEVEL;
+static unsigned int g_stream_min_threshold = 1U << 16;
 static std::string g_encryption;
 static constexpr struct HXoption g_options_table[] = {
 	{nullptr, 'o', HXTYPE_STRING, {}, {}, {}, 0, "Name of the PST file to create", "FILE"},
@@ -99,6 +127,256 @@ static inline bool is_string_type(proptype_t t)
 static inline bool is_binary_type(proptype_t t)
 {
 	return t == PT_BINARY || t == PT_OBJECT;
+}
+
+std::string wpff_value::ser_single(proptype_t type, const void *value)
+{
+	std::string out;
+	switch (type) {
+	case PT_SHORT:
+		out.resize(sizeof(uint16_t));
+		cpu_to_le16p(&out[0], *static_cast<const uint16_t *>(value));
+		break;
+	case PT_LONG:
+		out.resize(sizeof(uint32_t));
+		cpu_to_le32p(&out[0], *static_cast<const uint32_t *>(value));
+		break;
+	case PT_FLOAT: {
+		out.resize(sizeof(float));
+		cpu_to_le32p(&out[0], *static_cast<const float *>(value));
+		break;
+	}
+	case PT_DOUBLE:
+	case PT_APPTIME:
+		out.resize(sizeof(double));
+		cpu_to_le32p(&out[0], *static_cast<const double *>(value));
+		break;
+	case PT_CURRENCY:
+	case PT_I8:
+	case PT_SYSTIME:
+		out.resize(sizeof(uint64_t));
+		cpu_to_le32p(&out[0], *static_cast<const uint64_t *>(value));
+		break;
+	case PT_BOOLEAN:
+		out.resize(sizeof(uint8_t));
+		cpu_to_le32p(&out[0], !!*static_cast<const uint8_t *>(value));
+		break;
+	case PT_CLSID: {
+		FLATUID f = *static_cast<const GUID *>(value);
+		out = std::string_view(reinterpret_cast<const char *>(f.ab), sizeof(f.ab));
+		break;
+	}
+	case PT_UNICODE:
+	case PT_STRING8:
+		out = iconvtext(static_cast<const char *>(value), "UTF-8", "UTF-16LE");
+		break;
+	case PT_BINARY:
+	case PT_OBJECT:
+		out = static_cast<std::string_view>(*static_cast<const BINARY *>(value));
+		break;
+	}
+	return out;
+}
+
+std::vector<std::string> wpff_value::ser_multi(proptag_t tag, const void *value)
+{
+	std::vector<std::string> out;
+	auto ntyp = tag & ~MV_FLAG;
+	switch (PROP_TYPE(tag)) {
+	case PT_MV_SHORT: {
+		auto &a = *static_cast<const SHORT_ARRAY *>(value);
+		for (size_t i = 0; i < a.size(); ++i)
+			out.emplace_back(ser_single(ntyp, &a.ps[i]));
+		return out;
+	}
+	case PT_MV_LONG: {
+		auto &a = *static_cast<const LONG_ARRAY *>(value);
+		for (size_t i = 0; i < a.size(); ++i)
+			out.emplace_back(ser_single(ntyp, &a.pl[i]));
+		return out;
+	}
+	case PT_MV_FLOAT: {
+		auto &a = *static_cast<const FLOAT_ARRAY *>(value);
+		for (size_t i = 0; i < a.size(); ++i)
+			out.emplace_back(ser_single(ntyp, &a.mval[i]));
+		return out;
+	}
+	case PT_MV_DOUBLE:
+	case PT_MV_APPTIME: {
+		auto &a = *static_cast<const DOUBLE_ARRAY *>(value);
+		for (size_t i = 0; i < a.size(); ++i)
+			out.emplace_back(ser_single(ntyp, &a.mval[i]));
+		return out;
+	}
+	case PT_MV_CURRENCY:
+	case PT_MV_I8:
+	case PT_MV_SYSTIME: {
+		auto &a = *static_cast<const LONGLONG_ARRAY *>(value);
+		for (size_t i = 0; i < a.size(); ++i)
+			out.emplace_back(ser_single(ntyp, &a.pll[i]));
+		return out;
+	}
+	case PT_MV_CLSID: {
+		auto &a = *static_cast<const GUID_ARRAY *>(value);
+		for (size_t i = 0; i < a.size(); ++i)
+			out.emplace_back(ser_single(ntyp, &a.pguid[i]));
+		return out;
+	}
+	case PT_MV_UNICODE:
+	case PT_MV_STRING8: {
+		auto &a = *static_cast<const STRING_ARRAY *>(value);
+		for (size_t i = 0; i < a.size(); ++i)
+			out.emplace_back(ser_single(ntyp, a.ppstr[i]));
+		return out;
+	}
+	case PT_MV_BINARY: {
+		auto &a = *static_cast<const BINARY_ARRAY *>(value);
+		for (size_t i = 0; i < a.size(); ++i)
+			out.emplace_back(ser_single(ntyp, &a.pbin[i]));
+		return out;
+	}
+	default:
+		return out;
+	}
+}
+
+/**
+ * Encode a value of the base type @type from its Gromox in-memory form.
+ * Returns false if the type cannot be stored in a PST.
+ */
+wpff_value::wpff_value(const TAGGED_PROPVAL &pv)
+{
+	if (!(PROP_TYPE(pv.proptag) & MV_FLAG)) {
+		m_single = ser_single(pv.proptag, pv.pvalue);
+		return;
+	}
+	m_multi = ser_multi(pv.proptag, pv.pvalue);
+	for (auto &e : m_multi) {
+		m_ptr.emplace_back(reinterpret_cast<const uint8_t *>(e.c_str()));
+		m_len.emplace_back(e.size());
+	}
+	assert(m_multi.size() == m_ptr.size());
+	assert(m_ptr.size() == m_len.size());
+}
+
+/**
+ * Return the streaming size and whether streaming is even allowed.
+ */
+static uint32_t pff_streaming_size(const TAGGED_PROPVAL &pv)
+{
+	size_t z = 0;
+	auto btyp = base_type(PROP_TYPE(pv.proptag));
+	if (is_string_type(btyp))
+		z = strlen(static_cast<const char *>(pv.pvalue));
+	else if (is_binary_type(btyp))
+		z = static_cast<const BINARY *>(pv.pvalue)->cb;
+	return z;
+}
+
+static std::pair<bool, uint32_t>
+pff_should_stream(const TAGGED_PROPVAL &pv)
+{
+	auto force_strm = PROP_TYPE(pv.proptag) == PT_OBJECT;
+	auto z = pff_streaming_size(pv);
+	return {z >= g_stream_min_threshold || force_strm, z};
+}
+
+static int pff_stream_write(libpff_item_t *item, std::string_view sv)
+{
+	libpff_error_ptr err;
+	while (sv.size() > 0) {
+		auto ret = libpff_write_item_write_entry_value_buffer(item,
+		           reinterpret_cast<const uint8_t *>(sv.data()),
+		           sv.size(), &unique_tie(err));
+		if (ret <= 0) {
+			fprintf(stderr, "libpff_write_item_write_entry_value_buffer: %s\n",
+				pff_error(err).c_str());
+			return -1;
+		}
+		sv.remove_prefix(ret);
+	}
+	return 0;
+}
+
+static int pff_set_prop(libpff_write_item_t *item, const TAGGED_PROPVAL &pv)
+{
+	wpff_value wp(pv);
+	libpff_error_ptr err;
+	int ret;
+
+	if (PROP_TYPE(pv.proptag) & MV_FLAG) {
+		ret = libpff_write_item_set_entry_multi_value(item,
+		      PROP_ID(pv.proptag), PROP_TYPE(pv.proptag),
+		      wp.m_ptr.data(), wp.m_len.data(), wp.m_multi.size(),
+		      &unique_tie(err));
+	} else {
+		ret = libpff_write_item_set_entry_value(item,
+		      PROP_ID(pv.proptag), PROP_TYPE(pv.proptag),
+		      reinterpret_cast<const uint8_t *>(wp.m_single.data()),
+		      wp.m_single.size(), &unique_tie(err));
+	}
+	if (ret > 0) /* value accepted */
+		return 0;
+	if (ret == 0) /* library takes care of it */
+		return 0;
+	fprintf(stderr, "%s: %s\n", __func__, pff_error(err).c_str());
+	return -1;
+}
+
+/**
+ * Write a value of the object on top through the stream calls of libpff. A
+ * binary value is passed on as the decoded message has it.
+ */
+static int pff_set_prop_streamed(libpff_write_item_t *item,
+    const TAGGED_PROPVAL &pv)
+{
+	if (item == nullptr)
+		return 0;
+	auto btyp = base_type(PROP_TYPE(pv.proptag));
+	if (btyp == PT_STRING8)
+		/* Everything in Gromox (and thus GXMT) is UTF-8 */
+		btyp = PT_UNICODE;
+	libpff_error_ptr err;
+	auto ret = libpff_write_item_open_entry_value_stream(item,
+	           PROP_ID(pv.proptag), btyp, &unique_tie(err));
+	if (ret == 0) {
+		fprintf(stderr, "dropped prop %xh\n", pv.proptag);
+		return 0;
+	} else if (ret < 0) {
+		fprintf(stderr, "libpff_write_item_open_entry_value_stream failed: %s\n",
+			pff_error(err).c_str());
+		return -1;
+	}
+
+	int wrret = 0;
+	if (is_string_type(btyp))
+		wrret = pff_stream_write(item, iconvtext(static_cast<const char *>(pv.pvalue), "UTF-8", "UTF-16LE"));
+	else if (is_binary_type(btyp))
+		wrret = pff_stream_write(item, *static_cast<const BINARY *>(pv.pvalue));
+
+	if (libpff_write_item_close_entry_value_stream(item, &~unique_tie(err)) != 1) {
+		fprintf(stderr, "pff: %s\n", pff_error(err).c_str());
+		if (wrret < 0)
+			return wrret;
+		return -1;
+	}
+	return wrret;
+}
+
+/**
+ * Write the property list of the object on top. Large values are written
+ * when the walk gets to them, the others at the end of the list.
+ */
+static int pff_set_props(libpff_write_item_t *item, const TPROPVAL_ARRAY &props)
+{
+	for (const auto &pv : props) {
+		auto ret = pff_should_stream(pv).first > 0 ?
+		           pff_set_prop_streamed(item, pv) :
+		           pff_set_prop(item, pv);
+		if (ret != 0)
+			return ret;
+	}
+	return 0;
 }
 
 int archive::open(const char *filename)
@@ -277,7 +555,7 @@ static int do_message(archive &file, const ob_desc &obd, message_content &ctnt)
 	if (libpff_write_folder_add_message(fld.get(), &unique_tie(msg),
 	    &unique_tie(err)) != 1)
 		throw YError(pff_error("PW-1052", err));
-	return 0;
+	return pff_set_props(msg.get(), ctnt.proplist);
 }
 
 static int exm_packet(archive &file, std::string &&buf)
