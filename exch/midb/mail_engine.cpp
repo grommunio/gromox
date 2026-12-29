@@ -2513,7 +2513,8 @@ static int me_menum(std::span<char *> argv, int sockd) try
 	auto pidb = me_get_idb(argv[1]);
 	if (pidb == nullptr)
 		return MIDB_E_HASHTABLE_FULL;
-	auto pstmt = gx_sql_prep(pidb->psqlite, "SELECT folder_id, name FROM folders");
+	auto pstmt = gx_sql_prep(pidb->psqlite, "SELECT folder_id, name FROM folders"
+	             " WHERE name IS NOT NULL"); /* not yet named by a sync */
 	if (pstmt == nullptr)
 		return MIDB_E_SQLPREP;
 	size_t count = 0;
@@ -3220,7 +3221,8 @@ static int me_psubl(std::span<char *> argv, int sockd) try
 	auto pidb = me_get_idb(argv[1]);
 	if (pidb == nullptr)
 		return MIDB_E_HASHTABLE_FULL;
-	auto pstmt = gx_sql_prep(pidb->psqlite, "SELECT folder_id, name FROM folders WHERE unsub=0");
+	auto pstmt = gx_sql_prep(pidb->psqlite, "SELECT folder_id, name FROM folders"
+	             " WHERE unsub=0 AND name IS NOT NULL");
 	if (pstmt == nullptr)
 		return MIDB_E_HASHTABLE_FULL;
 	size_t count = 0;
