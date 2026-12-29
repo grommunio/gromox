@@ -460,6 +460,50 @@ libpff_witem_ptr archive::get_folder_by_nid(uint32_t nid)
 	return fld;
 }
 
+static void exm_adjust_staticprops(TPROPVAL_ARRAY &props)
+{
+	/* Placeholder for other static edits (e.g. PR_MESSAGE_FLAGS/PR_READ handling) */
+}
+
+static void exm_adjust_namedprops(TPROPVAL_ARRAY &props)
+{
+	for (size_t i = 0; i < props.count; ++i) {
+		auto old_tag = props.ppropval[i].proptag;
+		if (!is_nameprop_id(PROP_ID(old_tag)))
+			continue;
+		auto thru_iter = g_thru_name_map.find(PROP_ID(old_tag));
+		if (thru_iter == g_thru_name_map.end()) {
+			fprintf(stderr, "No namedpropinfo for %xh, ignoring property\n", old_tag);
+			props.ppropval[i].proptag = 0;
+			continue;
+		}
+		props.ppropval[i].proptag = PROP_TAG(PROP_TYPE(old_tag), thru_iter->second);
+	}
+}
+
+static void exm_adjust_propids(message_content &);
+static void exm_adjust_propids(attachment_content &ac)
+{
+	exm_adjust_staticprops(ac.proplist);
+	exm_adjust_namedprops(ac.proplist);
+	if (ac.pembedded != nullptr)
+		exm_adjust_propids(*ac.pembedded);
+}
+
+static void exm_adjust_propids(message_content &mc)
+{
+	exm_adjust_staticprops(mc.proplist);
+	exm_adjust_namedprops(mc.proplist);
+	if (mc.children.prcpts != nullptr)
+		for (auto &rcpt : *mc.children.prcpts) {
+			exm_adjust_staticprops(rcpt);
+			exm_adjust_namedprops(rcpt);
+		}
+	if (mc.children.pattachments != nullptr)
+		for (auto &at : *mc.children.pattachments)
+			exm_adjust_propids(at);
+}
+
 /**
  * Enter a named property of the stream into the name-to-id map of the PFF
  * and remember the property id it has there.
@@ -539,6 +583,7 @@ static int do_message(archive &file, const ob_desc &obd, message_content &ctnt)
 			LLU{obd.nid}, LLU{obd.parent.folder_id});
 	if (g_show_tree && g_show_props)
 		gi_print(0, ctnt, ee_get_propname);
+	exm_adjust_propids(ctnt);
 
 	auto folder_it = g_folder_map.find(obd.parent.folder_id);
 	if (folder_it == g_folder_map.end()) {
