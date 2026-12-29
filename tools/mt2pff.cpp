@@ -91,6 +91,7 @@ class msg_sink {
 	open_obj &top() { return m_stack.back(); }
 	int write_streamed_value(const TAGGED_PROPVAL &);
 	int write_recipient(const TPROPVAL_ARRAY &);
+	int write_attachment(const attachment_content &);
 	int write_content(const message_content &);
 	int commit_top();
 
@@ -432,6 +433,30 @@ int msg_sink::write_recipient(const TPROPVAL_ARRAY &props)
 	return ret;
 }
 
+int msg_sink::write_attachment(const attachment_content &at)
+{
+	auto &parent = top();
+	if (parent.item == nullptr) {
+		push(nullptr, obj_kind::attachment);
+	} else {
+		libpff_error_ptr err;
+		libpff_witem_ptr att;
+		auto ret = libpff_write_message_add_attachment(parent.item.get(),
+		           &unique_tie(att), &unique_tie(err));
+		if (ret != 1) {
+			fprintf(stderr, "libpff_write_message_add_attachment: %s\n",
+				pff_error(err).c_str());
+			return -1;
+		}
+		push(std::move(att), obj_kind::attachment);
+	}
+	auto cl_0 = HX::make_scope_exit([this]() { pop(); });
+	auto ret = pff_set_props(top(), at.proplist);
+	if (ret == 0)
+		ret = commit_top();
+	return ret;
+}
+
 /* The walk in the order of the stream */
 int msg_sink::write_content(const message_content &ctnt)
 {
@@ -441,6 +466,13 @@ int msg_sink::write_content(const message_content &ctnt)
 	if (ctnt.children.prcpts != nullptr) {
 		for (const auto &rcpt : *ctnt.children.prcpts) {
 			ret = write_recipient(rcpt);
+			if (ret != 0)
+				return ret;
+		}
+	}
+	if (ctnt.children.pattachments != nullptr) {
+		for (const auto &at : *ctnt.children.pattachments) {
+			ret = write_attachment(at);
 			if (ret != 0)
 				return ret;
 		}
