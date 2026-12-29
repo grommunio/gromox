@@ -1710,6 +1710,44 @@ static BOOL oxcmail_copy_message_proplist(
 }
 
 /**
+ * Keep the SUMMARY that oxcical placed in the PR_SUBJECT of @ical. The subject
+ * parts from the header of @mime would otherwise be copied to @ical, and the
+ * store gives them precedence over PR_SUBJECT. A cancellation is marked with
+ * the prefix for @lang, since its SUMMARY is that of the request.
+ */
+static bool oxcmail_keep_ical_subject(MESSAGE_CONTENT &mime,
+    MESSAGE_CONTENT &ical, const char *lang)
+{
+	auto cls  = ical.proplist.get<const char>(PR_MESSAGE_CLASS);
+	auto subj = ical.proplist.get<const char>(PR_SUBJECT);
+	if (cls == nullptr || subj == nullptr || *subj == '\0')
+		return true;
+	bool cancel = class_match_prefix(cls, "IPM.Schedule.Meeting.Canceled") == 0;
+	if (!cancel && class_match_prefix(cls, "IPM.Schedule.Meeting.Request") != 0)
+		return true;
+	static constexpr proptag_t tags[] = {
+		PR_SUBJECT_A, PR_SUBJECT_PREFIX, PR_SUBJECT_PREFIX_A,
+		PR_NORMALIZED_SUBJECT, PR_NORMALIZED_SUBJECT_A,
+	};
+	for (auto tag : tags)
+		mime.proplist.erase(tag);
+	if (!cancel)
+		return true;
+
+	/* Outlook has a prefix in SUMMARY already */
+	std::string pfx = meeting_subject_prefix(lang, "canceled"), norm = subj;
+	for (const auto &p : {pfx, std::string(meeting_subject_prefix("en", "canceled"))}) {
+		if (strncasecmp(norm.c_str(), p.c_str(), p.size()) != 0)
+			continue;
+		norm.erase(0, p.size());
+		break;
+	}
+	return ical.proplist.set(PR_SUBJECT_PREFIX, pfx.c_str()) == ecSuccess &&
+	       ical.proplist.set(PR_NORMALIZED_SUBJECT, norm.c_str()) == ecSuccess &&
+	       ical.proplist.set(PR_SUBJECT, (pfx + norm).c_str()) == ecSuccess;
+}
+
+/**
  * A delegate sends a meeting request as From organizer with Sender
  * delegate. The organizer from the iCal object fills both the
  * PR_SENT_REPRESENTING and PR_SENDER properties of @ical. Like Exchange,
@@ -2731,6 +2769,9 @@ std::unique_ptr<message_content, mc_delete> oxcmail_converter::inet_to_mapi(cons
 			pmsg1.reset();
 		} else {
 			oxcmail_keep_mail_responder(*pmsg, *pmsg1, b_from_hdr);
+			if (ical_subject &&
+			    !oxcmail_keep_ical_subject(*pmsg, *pmsg1, lang))
+				return imp_null;
 			if ((b_sender_hdr &&
 			    !oxcmail_keep_delegate_sender(*pmsg, *pmsg1)) ||
 			    !oxcmail_copy_message_proplist(pmsg.get(), pmsg1.get()) ||
