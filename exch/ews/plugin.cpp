@@ -581,6 +581,44 @@ static std::string_view to_sv(const XMLPrinter &p)
 }
 
 /**
+ * Re-emit a serialized GetStreamingEvents envelope in the exact byte form
+ * Exchange uses on the stream: default-namespaced Envelope, "soap11" Header
+ * and Body, no XML declaration, " />" self-closing tags and a trailing LF.
+ * Outlook for Mac only acts on stream notifications that look like this.
+ */
+static std::string exchange_stream_form(const std::string &src, const SOAP::VersionInfo &ver)
+{
+	static constexpr char open_tag[] = "<m:GetStreamingEventsResponse";
+	static constexpr char close_tag[] = "</m:GetStreamingEventsResponse>";
+	auto b = src.find(open_tag);
+	auto e = src.rfind(close_tag);
+	if (b == src.npos || e == src.npos)
+		return src;
+	auto gt = src.find('>', b);
+	if (gt == src.npos || gt >= e)
+		return src;
+	std::string inner = src.substr(gt + 1, e - gt - 1);
+	for (size_t pos = 0; (pos = inner.find("/>", pos)) != inner.npos; pos += 3)
+		inner.insert(pos, " ");
+	std::string out;
+	out += "<Envelope xmlns=\"http://schemas.xmlsoap.org/soap/envelope/\">";
+	out += "<soap11:Header xmlns:soap11=\"http://schemas.xmlsoap.org/soap/envelope/\">";
+	out += fmt::format("<ServerVersionInfo xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" "
+	       "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" MajorVersion=\"{}\" "
+	       "MinorVersion=\"{}\" MajorBuildNumber=\"{}\" MinorBuildNumber=\"{}\" Version=\"{}\" "
+	       "xmlns=\"http://schemas.microsoft.com/exchange/services/2006/types\" />",
+	       ver.server[0], ver.server[1], ver.server[2], ver.server[3], ver.schema);
+	out += "</soap11:Header><soap11:Body xmlns:soap11=\"http://schemas.xmlsoap.org/soap/envelope/\">";
+	out += "<m:GetStreamingEventsResponse xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" "
+	       "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" "
+	       "xmlns:t=\"http://schemas.microsoft.com/exchange/services/2006/types\" "
+	       "xmlns:m=\"http://schemas.microsoft.com/exchange/services/2006/messages\">";
+	out += inner;
+	out += "</m:GetStreamingEventsResponse></soap11:Body></Envelope>\n";
+	return out;
+}
+
+/**
  * @brief      NotificationContext state management
  *
  * Update the notification context, processing available events, and manage
@@ -611,7 +649,8 @@ int EWSContext::notify()
 		/* First call after initialization -> write context data */
 		m_response.doc.Print(&printer);
 		writeheader(context_id(), m_code, 0, true);
-		writechunk(context_id(), to_sv(printer), logResponse, loglevel);
+		writechunk(context_id(), exchange_stream_form(std::string(to_sv(printer)),
+		           plugin().server_version()), logResponse, loglevel);
 		nctx.state = NS::S_WRITE;
 		return HPM_RETRIEVE_WRITE;
 	}
@@ -625,7 +664,10 @@ int EWSContext::notify()
 	auto flush = [&]() {
 		data.serialize(response);
 		envelope.doc.Print(&printer);
-		writechunk(context_id(), to_sv(printer), logResponse, loglevel);
+		/* Like Exchange: a two-space chunk precedes every message after the first */
+		writechunk(context_id(), "  ", false, loglevel);
+		writechunk(context_id(), exchange_stream_form(std::string(to_sv(printer)),
+		           plugin().server_version()), logResponse, loglevel);
 		return HPM_RETRIEVE_WRITE;
 	};
 
@@ -645,12 +687,14 @@ int EWSContext::notify()
 		try {
 			auto[events, more] = getEvents(subscription);
 			moreAny = moreAny || more;
+			/* Like Exchange: no notification at all when there is nothing to tell */
+			if (events.empty())
+				continue;
 			tNotification& notification = msg.Notifications.emplace_back();
 			notification.SubscriptionId = subscription;
 			notification.events = std::move(events);
-			notification.MoreEvents = more;
-			if (notification.events.empty())
-				notification.events.emplace_back(aStatusEvent());
+			if (more)
+				notification.MoreEvents = true;
 		} catch (...) {
 			msg.ErrorSubscriptionIds.emplace_back(subscription);
 		}
@@ -671,8 +715,14 @@ int EWSContext::notify()
 	 * faulted subscription, instead of only in a later, disconnected
 	 * "goodbye" chunk. A client reading only this chunk still gets an
 	 * immediate, correct signal to resubscribe.
+	 *
+	 * Like Exchange, a message that carries notifications otherwise has no
+	 * ConnectionStatus; it appears on heartbeats and on the final message.
 	 */
-	msg.ConnectionStatus = nctx.state == NS::S_CLOSING ? Enum::Closed : Enum::OK;
+	if (nctx.state == NS::S_CLOSING)
+		msg.ConnectionStatus = Enum::Closed;
+	else if (msg.Notifications.empty() || !msg.ErrorSubscriptionIds.empty())
+		msg.ConnectionStatus = Enum::OK;
 	if (nctx.state == NS::S_SLEEP)
 		plugin().wakeContext(context_id(), plugin().event_stream_interval);
 	return flush();
