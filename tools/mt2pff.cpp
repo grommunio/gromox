@@ -73,10 +73,30 @@ enum class obj_kind {
 };
 
 struct open_obj {
-	libpff_write_item_t *item = nullptr;
+	libpff_witem_ptr item;
 	obj_kind kind = obj_kind::message;
 	bool claims_embedded = false;
-	std::vector<const TAGGED_PROPVAL *> small_props;
+};
+
+class msg_sink {
+	public:
+	msg_sink(libpff_witem_ptr &&t) { push(std::move(t), obj_kind::message); }
+	~msg_sink();
+	NOMOVE(msg_sink);
+	int write(const message_content &);
+
+	protected:
+	void push(libpff_witem_ptr &&t, obj_kind k) { m_stack.emplace_back(std::move(t), k); }
+	void pop() { m_stack.pop_back(); }
+	open_obj &top() { return m_stack.back(); }
+	int write_streamed_value(const TAGGED_PROPVAL &);
+	int write_recipient(const TPROPVAL_ARRAY &);
+	int write_content(const message_content &);
+	int commit_top();
+
+	libpff_write_item_t *m_item = nullptr;
+	std::vector<open_obj> m_stack;
+	bool m_assoc = false;
 };
 
 }
@@ -262,7 +282,7 @@ wpff_value::wpff_value(const TAGGED_PROPVAL &pv)
 /**
  * Return the streaming size and whether streaming is even allowed.
  */
-static uint32_t pff_streaming_size(const TAGGED_PROPVAL &pv)
+static uint32_t pff_streaming_size(obj_kind kind, const TAGGED_PROPVAL &pv)
 {
 	size_t z = 0;
 	auto btyp = base_type(PROP_TYPE(pv.proptag));
@@ -274,10 +294,12 @@ static uint32_t pff_streaming_size(const TAGGED_PROPVAL &pv)
 }
 
 static std::pair<bool, uint32_t>
-pff_should_stream(const TAGGED_PROPVAL &pv)
+pff_should_stream(obj_kind kind, const TAGGED_PROPVAL &pv)
 {
 	auto force_strm = PROP_TYPE(pv.proptag) == PT_OBJECT;
-	auto z = pff_streaming_size(pv);
+	if (kind == obj_kind::recipient && !force_strm)
+		return {false, 0};
+	auto z = pff_streaming_size(kind, pv);
 	return {z >= g_stream_min_threshold || force_strm, z};
 }
 
@@ -367,16 +389,85 @@ static int pff_set_prop_streamed(libpff_write_item_t *item,
  * Write the property list of the object on top. Large values are written
  * when the walk gets to them, the others at the end of the list.
  */
-static int pff_set_props(libpff_write_item_t *item, const TPROPVAL_ARRAY &props)
+static int pff_set_props(const open_obj &o, const TPROPVAL_ARRAY &props)
 {
 	for (const auto &pv : props) {
-		auto ret = pff_should_stream(pv).first > 0 ?
-		           pff_set_prop_streamed(item, pv) :
-		           pff_set_prop(item, pv);
+		auto ret = pff_should_stream(o.kind, pv).first > 0 ?
+		           pff_set_prop_streamed(o.item.get(), pv) :
+		           pff_set_prop(o.item.get(), pv);
 		if (ret != 0)
 			return ret;
 	}
 	return 0;
+}
+
+msg_sink::~msg_sink()
+{
+	while (!m_stack.empty())
+		m_stack.pop_back();
+}
+
+int msg_sink::write_recipient(const TPROPVAL_ARRAY &props)
+{
+	/*
+	 * libpff keeps the recipients of a message in memory until the
+	 * message is committed.
+	 */
+	auto &parent = top();
+	if (parent.item == nullptr) {
+		push(nullptr, obj_kind::recipient);
+	} else {
+		libpff_error_ptr err;
+		libpff_witem_ptr rcpt;
+		auto ret = libpff_write_message_add_recipient(parent.item.get(),
+		           &unique_tie(rcpt), &unique_tie(err));
+		if (ret != 1)
+			throw YError(pff_error("PW-1040", err));
+		push(std::move(rcpt), obj_kind::recipient);
+	}
+	auto cl_0 = HX::make_scope_exit([this]() { pop(); });
+	auto ret = pff_set_props(top(), props);
+	if (ret == 0)
+		ret = commit_top();
+	return ret;
+}
+
+/* The walk in the order of the stream */
+int msg_sink::write_content(const message_content &ctnt)
+{
+	auto ret = pff_set_props(top(), ctnt.proplist);
+	if (ret != 0)
+		return ret;
+	if (ctnt.children.prcpts != nullptr) {
+		for (const auto &rcpt : *ctnt.children.prcpts) {
+			ret = write_recipient(rcpt);
+			if (ret != 0)
+				return ret;
+		}
+	}
+	return 0;
+}
+
+int msg_sink::commit_top()
+{
+	auto &o = top();
+	if (o.item == nullptr)
+		return 0;
+	libpff_error_ptr err;
+	if (libpff_write_item_commit(o.item.get(), &unique_tie(err)) != 1) {
+		fprintf(stderr, "libpff_write_item_commit: %s\n",
+			pff_error(err).c_str());
+		return -1;
+	}
+	return 0;
+}
+
+int msg_sink::write(const message_content &c)
+{
+	auto ret = write_content(c);
+	if (ret == 0)
+		ret = commit_top();
+	return ret;
 }
 
 int archive::open(const char *filename)
@@ -600,7 +691,8 @@ static int do_message(archive &file, const ob_desc &obd, message_content &ctnt)
 	if (libpff_write_folder_add_message(fld.get(), &unique_tie(msg),
 	    &unique_tie(err)) != 1)
 		throw YError(pff_error("PW-1052", err));
-	return pff_set_props(msg.get(), ctnt.proplist);
+	msg_sink sink(std::move(msg));
+	return sink.write(std::move(ctnt));
 }
 
 static int exm_packet(archive &file, std::string &&buf)
