@@ -1840,7 +1840,8 @@ static inline bool ipf_note(const char *c)
 	return c == nullptr || class_match_prefix(c, "IPF.Note") == 0;
 }
 
-static void notif_apply(IDB_ITEM *, const char *dir, const deferred_notif &);
+static void notif_apply(IDB_ITEM *, const char *dir, const deferred_notif &,
+    bool replay = false);
 
 /* More than this during one sync: the store is synced once more instead */
 static constexpr size_t MAX_DEFERRED_NOTIFS = 4096;
@@ -1874,15 +1875,22 @@ static bool me_defer_notif(const char *dir, const deferred_notif &n) try
  */
 static void me_apply_deferred_notifs(IDB_ITEM *pidb, const char *dir)
 {
+	/*
+	 * For all rounds together: changes that keep coming must not keep
+	 * the caller, who holds giant_lock, here.
+	 */
+	size_t budget = MAX_DEFERRED_NOTIFS;
 	while (true) {
 		std::vector<deferred_notif> list;
 		{
 			std::lock_guard dl(pidb->defer_lock);
-			if (pidb->defer_overflow) {
+			if (pidb->defer_overflow || g_midb_stop ||
+			    pidb->deferred.size() > budget) {
 				pidb->deferred.clear();
 				pidb->defer_overflow = pidb->syncing = false;
-				mlog(LV_NOTICE, "sync_mailbox %s: too many changes "
-					"meanwhile, will sync once more", dir);
+				if (!g_midb_stop)
+					mlog(LV_NOTICE, "sync_mailbox %s: too many changes "
+						"meanwhile, will sync once more", dir);
 				midb_notif_rearm(dir);
 				return;
 			}
@@ -1892,9 +1900,13 @@ static void me_apply_deferred_notifs(IDB_ITEM *pidb, const char *dir)
 			}
 			list.swap(pidb->deferred);
 		}
-		for (const auto &n : list)
+		budget -= list.size();
+		for (const auto &n : list) {
+			if (g_midb_stop)
+				break;
 			if (n.sub_id == pidb->sub_id)
-				notif_apply(pidb, dir, n);
+				notif_apply(pidb, dir, n, true);
+		}
 	}
 }
 
@@ -4623,24 +4635,65 @@ static void notif_msg_deleted(IDB_ITEM *pidb,
 	mlog(LV_ERR, "E-2420: ENOMEM");
 }
 
+/* No folder tree is that deep; a chain of parents that long is a loop */
+static constexpr unsigned int MAX_FOLDER_DEPTH = 256;
+
+/**
+ * The start of the path of what is in @parent_id. False if that folder is not
+ * in the index, or is there without a name: the last sync could not tell its
+ * path then, and nothing can be derived from it.
+ */
+static bool me_path_prefix(IDB_ITEM *pidb, uint64_t parent_id,
+    std::string &prefix)
+{
+	prefix.clear();
+	if (parent_id == PRIVATE_FID_IPMSUBTREE)
+		return true;
+	auto qstr = fmt::format("SELECT name FROM folders"
+	            " WHERE folder_id={} AND name IS NOT NULL", parent_id);
+	auto pstmt = gx_sql_prep(pidb->psqlite, qstr.c_str());
+	if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
+		return false;
+	prefix = pstmt.col_text(0);
+	prefix += '/';
+	return true;
+}
+
+/**
+ * Is @ancestor the folder @folder_id or one of its parents in the index?
+ * Also true if that cannot be told.
+ */
+static bool me_is_self_or_ancestor(IDB_ITEM *pidb, uint64_t ancestor,
+    uint64_t folder_id)
+{
+	auto pstmt = gx_sql_prep(pidb->psqlite, "SELECT parent_fid"
+	             " FROM folders WHERE folder_id=?");
+	if (pstmt == nullptr)
+		return true;
+	for (unsigned int depth = 0; depth < MAX_FOLDER_DEPTH; ++depth) {
+		if (folder_id == ancestor)
+			return true;
+		pstmt.reset();
+		pstmt.bind_int64(1, folder_id);
+		if (pstmt.step() != SQLITE_ROW)
+			return false;
+		folder_id = pstmt.col_uint64(0);
+	}
+	return true;
+}
+
+/**
+ * @replay: the notification was kept during a sync and is applied late
+ */
 static BOOL notif_folder_added(IDB_ITEM *pidb,
-    uint64_t parent_id, uint64_t folder_id) try
+    uint64_t parent_id, uint64_t folder_id, bool replay) try
 {
 	std::string decoded_name;
-
-	if (parent_id == PRIVATE_FID_IPMSUBTREE) {
-	} else {
-		auto qstr = fmt::format("SELECT name FROM"
-		           " folders WHERE folder_id={}", parent_id);
-		auto pstmt = gx_sql_prep(pidb->psqlite, qstr.c_str());
-		if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
-			return FALSE;
-		decoded_name = znul(pstmt.col_text(0));
-	}
+	if (!me_path_prefix(pidb, parent_id, decoded_name))
+		return FALSE;
 
 	static constexpr proptag_t tmp_proptags[] =
-		{PR_DISPLAY_NAME, PR_LOCAL_COMMIT_TIME_MAX, PR_CONTAINER_CLASS,
-		PR_ATTR_HIDDEN};
+		{PR_DISPLAY_NAME, PR_CONTAINER_CLASS, PR_ATTR_HIDDEN};
 	bool b_waited = false;
  REQUERY_FOLDER:
 	TPROPVAL_ARRAY propvals{};
@@ -4651,6 +4704,22 @@ static BOOL notif_folder_added(IDB_ITEM *pidb,
 	if (flag != nullptr && *flag != 0)
 		return FALSE;
 	auto cont_class = propvals.get<const char>(PR_CONTAINER_CLASS);
+	auto str = propvals.get<const char>(PR_DISPLAY_NAME);
+	if (str == nullptr)
+		return FALSE;
+	if (cont_class == nullptr && replay) {
+		/*
+		 * The caller holds giant_lock and may have many of these:
+		 * do not wait for the class, let the next sync look at it,
+		 * unless the sync has seen the folder already.
+		 */
+		auto qstr = fmt::format("SELECT folder_id FROM"
+		            " folders WHERE folder_id={}", folder_id);
+		auto pstmt = gx_sql_prep(pidb->psqlite, qstr.c_str());
+		if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
+			midb_notif_rearm(cu_get_maildir());
+		return FALSE;
+	}
 	if (cont_class == nullptr && !b_waited) {
 		/* outlook will set the PR_CONTAINER_CLASS
 			after RopCreateFolder, so try to wait! */
@@ -4660,26 +4729,20 @@ static BOOL notif_folder_added(IDB_ITEM *pidb,
 	}
 	if (!ipf_note(cont_class))
 		return FALSE;
-	auto lnum = propvals.get<const uint64_t>(PR_LOCAL_COMMIT_TIME_MAX);
-	auto commit_max = lnum != nullptr ? *lnum : 0;
-	auto str = propvals.get<const char>(PR_DISPLAY_NAME);
-	if (str == nullptr)
-		return FALSE;
-	std::string temp_name;
-	if (parent_id == PRIVATE_FID_IPMSUBTREE) {
-		temp_name = str;
-		if (strncasecmp(str, "inbox", 5) == 0)
-			temp_name += "." + std::to_string(folder_id);
-	} else {
-		temp_name = std::move(decoded_name) + "/"s + str;
-	}
+	auto temp_name = std::move(decoded_name) + str;
+	if (parent_id == PRIVATE_FID_IPMSUBTREE && strncasecmp(str, "inbox", 5) == 0)
+		temp_name += "." + std::to_string(folder_id);
+	/*
+	 * Not with the commit time of the folder: it may be newer than messages
+	 * whose notifications get lost, and no sync would read the folder.
+	 */
 	auto stm = gx_sql_prep(pidb->psqlite, "INSERT INTO folders (folder_id, parent_fid, "
 	           "commit_max, name, unsub) VALUES (?, ?, ?, ?, ?)");
 	/* Only INBOX gets to be subscribed by default */
 	if (stm == nullptr ||
 	    stm.bind_int64(1, folder_id) != SQLITE_OK ||
 	    stm.bind_int64(2, parent_id) != SQLITE_OK ||
-	    stm.bind_int64(3, commit_max) != SQLITE_OK ||
+	    stm.bind_int64(3, sync_incomplete) != SQLITE_OK ||
 	    stm.bind_text(4, temp_name) != SQLITE_OK ||
 	    stm.bind_int64(5, folder_id == PRIVATE_FID_INBOX ? 0 : 1) != SQLITE_OK ||
 	    stm.step() != SQLITE_DONE)
@@ -4701,8 +4764,11 @@ static void notif_folder_deleted(IDB_ITEM *pidb,
 }
 
 static void me_update_subfolders_name(IDB_ITEM *pidb,
-    uint64_t parent_id, const std::string &parent_name) try
+    uint64_t parent_id, const std::string &parent_name,
+    unsigned int depth = 0) try
 {
+	if (depth >= MAX_FOLDER_DEPTH)
+		return;
 	auto qstr = fmt::format("SELECT folder_id, name"
 	            " FROM folders WHERE parent_fid={}", parent_id);
 	auto pstmt = gx_sql_prep(pidb->psqlite, qstr.c_str());
@@ -4715,21 +4781,23 @@ static void me_update_subfolders_name(IDB_ITEM *pidb,
 			continue;
 		auto temp_name = parent_name + ptoken;
 		auto ust = gx_sql_prep(pidb->psqlite, "UPDATE folders SET name=? WHERE folder_id=?");
-		if (ust != nullptr) {
-			if (ust.bind_text(1, temp_name) != SQLITE_OK ||
-			    ust.bind_int64(2, folder_id) != SQLITE_OK ||
-			    ust.step() != SQLITE_DONE)
-				/* ignore */;
-			ust.finalize();
+		if (ust == nullptr ||
+		    ust.bind_text(1, temp_name) != SQLITE_OK ||
+		    ust.bind_int64(2, folder_id) != SQLITE_OK ||
+		    ust.step() != SQLITE_DONE) {
+			/* Its subfolders keep the path that matches its own */
+			midb_notif_rearm(cu_get_maildir());
+			continue;
 		}
-		me_update_subfolders_name(pidb, folder_id, temp_name);
+		ust.finalize();
+		me_update_subfolders_name(pidb, folder_id, temp_name, depth + 1);
 	}
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "E-2422: ENOMEM");
 }
 
 static void notif_folder_moved(IDB_ITEM *pidb,
-    uint64_t parent_id, uint64_t folder_id) try
+    uint64_t parent_id, uint64_t folder_id, bool replay) try
 {
 	auto qstr = fmt::format("SELECT folder_id "
 	            "FROM folders WHERE folder_id={}", folder_id);
@@ -4738,21 +4806,21 @@ static void notif_folder_moved(IDB_ITEM *pidb,
 		return;	
 	if (pstmt.step() != SQLITE_ROW) {
 		pstmt.finalize();
-		notif_folder_added(pidb, parent_id, folder_id);
+		notif_folder_added(pidb, parent_id, folder_id, replay);
 		return;
 	}
 	pstmt.finalize();
-
-	std::string decoded_name;
-	if (parent_id == PRIVATE_FID_IPMSUBTREE) {
-	} else {
-		qstr = fmt::format("SELECT name FROM folders WHERE folder_id={}", parent_id);
-		pstmt = gx_sql_prep(pidb->psqlite, qstr.c_str());
-		if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
-			return;
-		decoded_name = znul(pstmt.col_text(0));
-		pstmt.finalize();
+	if (me_is_self_or_ancestor(pidb, folder_id, parent_id)) {
+		/*
+		 * A move that was kept during a sync which has read a later
+		 * state of the tree: applying it would make a loop.
+		 */
+		midb_notif_rearm(cu_get_maildir());
+		return;
 	}
+	std::string decoded_name;
+	if (!me_path_prefix(pidb, parent_id, decoded_name))
+		return;
 	static constexpr proptag_t tmp_proptags[] = {PR_DISPLAY_NAME};
 	TPROPVAL_ARRAY propvals;
 	if (!exmdb_client->get_folder_properties(cu_get_maildir(), CP_ACP,
@@ -4765,22 +4833,19 @@ static void notif_folder_moved(IDB_ITEM *pidb,
 	auto tmp_len = strlen(str);
 	if (tmp_len >= 256)
 		return;
-	std::string temp_name;
-	if (parent_id == PRIVATE_FID_IPMSUBTREE) {
-		temp_name.assign(str, tmp_len);
-	} else {
-		temp_name = std::move(decoded_name) + "/"s + str;
-	}
+	auto temp_name = std::move(decoded_name) + str;
 	auto ust = gx_sql_prep(pidb->psqlite,
 	           "UPDATE folders SET parent_fid=?, name=? WHERE folder_id=?");
-	if (ust != nullptr) {
-		if (ust.bind_int64(1, parent_id) != SQLITE_OK ||
-		    ust.bind_text(2, temp_name) != SQLITE_OK ||
-		    ust.bind_int64(3, folder_id) != SQLITE_OK ||
-		    ust.step() != SQLITE_DONE)
-			/* ignore */;
-		ust.finalize();
+	if (ust == nullptr ||
+	    ust.bind_int64(1, parent_id) != SQLITE_OK ||
+	    ust.bind_text(2, temp_name) != SQLITE_OK ||
+	    ust.bind_int64(3, folder_id) != SQLITE_OK ||
+	    ust.step() != SQLITE_DONE) {
+		/* E.g. the path is taken: the index does not match the store */
+		midb_notif_rearm(cu_get_maildir());
+		return;
 	}
+	ust.finalize();
 	me_update_subfolders_name(pidb, folder_id, temp_name);
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "E-1478: ENOMEM");
@@ -4791,11 +4856,13 @@ static void notif_folder_modified(IDB_ITEM *pidb,
 {
 	if (folder_id == PRIVATE_FID_IPMSUBTREE || folder_id == PRIVATE_FID_INBOX)
 		return;
-	auto qstr = fmt::format("SELECT name, parent_fid FROM folders WHERE folder_id={}", folder_id);
+	/* Without a name: the last sync could not tell its path, nor can this */
+	auto qstr = fmt::format("SELECT name, parent_fid FROM folders"
+	            " WHERE folder_id={} AND name IS NOT NULL", folder_id);
 	auto pstmt = gx_sql_prep(pidb->psqlite, qstr.c_str());
 	if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
 		return;
-	std::string decoded_name = znul(pstmt.col_text(0));
+	std::string decoded_name = pstmt.col_text(0);
 	uint64_t parent_fid = pstmt.col_uint64(1);
 	pstmt.finalize();
 
@@ -4828,8 +4895,10 @@ static void notif_folder_modified(IDB_ITEM *pidb,
 	if (ust == nullptr ||
 	    ust.bind_text(1, new_path) != SQLITE_OK ||
 	    ust.bind_int64(2, folder_id) != SQLITE_OK ||
-	    ust.step() != SQLITE_DONE)
-		/* ignore */;
+	    ust.step() != SQLITE_DONE) {
+		midb_notif_rearm(cu_get_maildir());
+		return;
+	}
 	ust.finalize();
 	me_update_subfolders_name(pidb, folder_id, new_path);
 	if (xact.commit() != SQLITE_OK)
@@ -4913,7 +4982,8 @@ static void notif_msg_modified(IDB_ITEM *pidb, uint64_t folder_id,
 	mlog(LV_ERR, "E-2424: ENOMEM");
 }
 
-static void notif_apply(IDB_ITEM *pidb, const char *dir, const deferred_notif &nt) try
+static void notif_apply(IDB_ITEM *pidb, const char *dir,
+    const deferred_notif &nt, bool replay) try
 {
 	uint64_t parent_id = 0, folder_id = 0, message_id = 0;
 	auto n = &nt;
@@ -4925,7 +4995,7 @@ static void notif_apply(IDB_ITEM *pidb, const char *dir, const deferred_notif &n
 		if (g_cmd_debug >= 2)
 			mlog(LV_DEBUG, "midb-async: %s fld-add f%llu",
 				dir, LLU{folder_id});
-		notif_folder_added(pidb, parent_id, folder_id);
+		notif_folder_added(pidb, parent_id, folder_id, replay);
 		break;
 	}
 	case db_notify_type::message_created: {
@@ -4987,7 +5057,7 @@ static void notif_apply(IDB_ITEM *pidb, const char *dir, const deferred_notif &n
 		if (g_cmd_debug >= 2)
 			mlog(LV_DEBUG, "midb-async: %s fld-mov f%llu to new parent f%llu",
 				dir, LLU{folder_id}, LLU{parent_id});
-		notif_folder_moved(pidb, parent_id, folder_id);
+		notif_folder_moved(pidb, parent_id, folder_id, replay);
 		break;
 	}
 	case db_notify_type::message_moved: {
@@ -5016,7 +5086,12 @@ static void notif_apply(IDB_ITEM *pidb, const char *dir, const deferred_notif &n
 		if (g_cmd_debug >= 2)
 			mlog(LV_DEBUG, "midb-async: %s fld-copy f%llu parent=f%llu",
 				dir, LLU{folder_id}, LLU{parent_id});
-		if (notif_folder_added(pidb, parent_id, folder_id))
+		if (!notif_folder_added(pidb, parent_id, folder_id, replay))
+			break;
+		if (replay)
+			/* giant_lock is held: leave the contents to the next sync */
+			midb_notif_rearm(dir);
+		else
 			me_sync_contents(pidb, folder_id);
 		break;
 	}
