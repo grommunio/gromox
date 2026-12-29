@@ -49,8 +49,12 @@ ec_error_t rop_getpropertyidsfromnames(uint8_t flags,
 		return ecNotSupported;
 	}
 	if (flags == MAPI_CREATE)
-		b_create = plogon->is_private() &&
-		           plogon->logon_mode == logon_mode::guest ? false : TRUE;
+		/*
+		 * Everybody who may log on to the store may register names, as
+		 * in zcore and in public stores. If a guest gets propid 0 for a
+		 * name, Outlook without cached mode shows none of the folders.
+		 */
+		b_create = TRUE;
 	else if (flags == MAPI_READONLY)
 		b_create = FALSE;
 	else
