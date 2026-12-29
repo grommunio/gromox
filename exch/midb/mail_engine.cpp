@@ -144,6 +144,14 @@ struct KEYWORD_ENUM {
 	const char *keyword = nullptr;
 };
 
+/* What midb_notif_handler needs of a DB_NOTIFY */
+struct deferred_notif {
+	uint32_t sub_id = 0;
+	db_notify_type type{};
+	uint64_t parent_id = 0, folder_id = 0, message_id = 0;
+	uint64_t old_folder_id = 0, old_message_id = 0;
+};
+
 struct IDB_ITEM {
 	IDB_ITEM() = default;
 	~IDB_ITEM();
@@ -157,6 +165,14 @@ struct IDB_ITEM {
 	/* client reference count, item can be flushed into file system only count is 0 */
 	std::atomic<int> reference{0};
 	std::timed_mutex giant_lock;
+	/*
+	 * Notifications that arrive while me_sync_mailbox runs are kept here
+	 * and applied at its end; the thread that delivers them serves all
+	 * stores and must not wait for giant_lock that long.
+	 */
+	std::mutex defer_lock;
+	std::vector<deferred_notif> deferred;
+	bool syncing = false, defer_overflow = false;
 };
 
 struct idb_item_del {
@@ -1824,12 +1840,80 @@ static inline bool ipf_note(const char *c)
 	return c == nullptr || class_match_prefix(c, "IPF.Note") == 0;
 }
 
+static void notif_apply(IDB_ITEM *, const char *dir, const deferred_notif &);
+
+/* More than this during one sync: the store is synced once more instead */
+static constexpr size_t MAX_DEFERRED_NOTIFS = 4096;
+
+/**
+ * Keep the notification if its store is being synced.
+ */
+static bool me_defer_notif(const char *dir, const deferred_notif &n) try
+{
+	std::lock_guard hhold(g_hash_lock);
+	auto it = g_hash_table.find(dir);
+	if (it == g_hash_table.end())
+		return false;
+	auto &idb = it->second;
+	std::lock_guard dl(idb.defer_lock);
+	if (!idb.syncing)
+		return false;
+	if (idb.deferred.size() < MAX_DEFERRED_NOTIFS)
+		idb.deferred.push_back(n);
+	else
+		idb.defer_overflow = true;
+	return true;
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+	return false;
+}
+
+/**
+ * Apply what me_defer_notif kept. The sync may or may not have seen these
+ * changes; the notif_* functions cope with both. Called with giant_lock held.
+ */
+static void me_apply_deferred_notifs(IDB_ITEM *pidb, const char *dir)
+{
+	while (true) {
+		std::vector<deferred_notif> list;
+		{
+			std::lock_guard dl(pidb->defer_lock);
+			if (pidb->defer_overflow) {
+				pidb->deferred.clear();
+				pidb->defer_overflow = pidb->syncing = false;
+				mlog(LV_NOTICE, "sync_mailbox %s: too many changes "
+					"meanwhile, will sync once more", dir);
+				midb_notif_rearm(dir);
+				return;
+			}
+			if (pidb->deferred.empty()) {
+				pidb->syncing = false;
+				return;
+			}
+			list.swap(pidb->deferred);
+		}
+		for (const auto &n : list)
+			if (n.sub_id == pidb->sub_id)
+				notif_apply(pidb, dir, n);
+	}
+}
+
 static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 {
 	auto dir = cu_get_maildir();
 	mlog(LV_NOTICE, "Running sync_mailbox for %s", dir);
+	{
+		std::lock_guard dl(pidb->defer_lock);
+		pidb->syncing = true;
+	}
 	auto cl_err = HX::make_scope_exit([&]() {
 		mlog(LV_NOTICE, "sync_mailbox aborted for %s", dir);
+		{
+			/* The next sync starts over */
+			std::lock_guard dl(pidb->defer_lock);
+			pidb->deferred.clear();
+			pidb->defer_overflow = pidb->syncing = false;
+		}
 		/* Without a subscription, the scan thread evicts the store */
 		if (pidb->sub_id != 0)
 			exmdb_client->unsubscribe_notification(dir, pidb->sub_id);
@@ -1837,8 +1921,9 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 	});
 	/*
 	 * Subscribe before looking at the contents, or a change made between
-	 * the two is missed. midb_notif_handler waits for giant_lock, i.e.
-	 * for the end of the sync, and then finds the change made already.
+	 * the two is missed. What is notified during the sync is kept by
+	 * me_defer_notif and applied at the end of it; a change the sync has
+	 * seen already is then found made.
 	 *
 	 * Subscribe first, then drop the old id. Ids are scoped to the store.
 	 * An equal id means the peer restarted and reissued it just now.
@@ -2083,6 +2168,7 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 	cl_err.release();
 	pidb->load_time = time(nullptr);
 	mlog(LV_NOTICE, "Ended sync_mailbox for %s", dir);
+	me_apply_deferred_notifs(pidb, dir);
 	return TRUE;
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "E-1206: ENOMEM");
@@ -2103,8 +2189,9 @@ static IDB_REF me_peek_idb(const char *path)
 	/*
 	 * Bound the wait like me_get_idb does. The exmdb notification dispatch
 	 * is serial per connection, so an unbounded lock() here would let one
-	 * store stuck in a long resync stall new-mail notifications for every
-	 * other store on that connection. On timeout the caller (X-RSYM /
+	 * store stuck in a long command stall new-mail notifications for every
+	 * other store on that connection. (During a sync, midb_notif_handler
+	 * does not come here, see me_defer_notif.) On timeout the caller (X-RSYM /
 	 * midb_notif_handler) treats it as "not peekable right now" and a
 	 * later (re)sync reconciles the missed delta.
 	 */
@@ -2252,6 +2339,13 @@ static IDB_REF me_get_idb(const char *path, bool force_resync = false)
 		/* Delete obsolete field (old midb versions cannot use the db then however) */
 		// gx_sql_exec(pidb->psqlite, "DELETE FROM configurations WHERE config_id=1");
 		b_load = TRUE;
+		/*
+		 * Set before g_hash_lock is released, or midb_notif_handler
+		 * could see the new item first and wait for its whole sync.
+		 * The sync that follows, by whichever thread, resets it.
+		 */
+		std::lock_guard dl(pidb->defer_lock);
+		pidb->syncing = true;
 	} else if (pidb->reference > MAX_DB_WAITING_THREADS) {
 		hhold.unlock();
 		mlog(LV_ERR, "E-2402: mail_engine: there are already %u threads waiting on %s",
@@ -4819,25 +4913,10 @@ static void notif_msg_modified(IDB_ITEM *pidb, uint64_t folder_id,
 	mlog(LV_ERR, "E-2424: ENOMEM");
 }
 
-void midb_notif_handler(const char *dir,
-    BOOL b_table, uint32_t notify_id, const DB_NOTIFY *pdb_notify) try
+static void notif_apply(IDB_ITEM *pidb, const char *dir, const deferred_notif &nt) try
 {
-	if (b_table)
-		return;
-	cu_set_maildir(dir);
-	auto pidb = me_peek_idb(dir);
-	if (pidb == nullptr) {
-		/*
-		 * Busy for DB_LOCK_TIMEOUT, e.g. with its first sync: do not
-		 * lose the change. No effect on a store that is not loaded.
-		 */
-		midb_notif_rearm(dir);
-		return;
-	}
-	if (pidb->sub_id != notify_id)
-		return;
 	uint64_t parent_id = 0, folder_id = 0, message_id = 0;
-	auto n = pdb_notify;
+	auto n = &nt;
 
 	switch (n->type) {
 	case db_notify_type::folder_created: {
@@ -4846,7 +4925,7 @@ void midb_notif_handler(const char *dir,
 		if (g_cmd_debug >= 2)
 			mlog(LV_DEBUG, "midb-async: %s fld-add f%llu",
 				dir, LLU{folder_id});
-		notif_folder_added(pidb.get(), parent_id, folder_id);
+		notif_folder_added(pidb, parent_id, folder_id);
 		break;
 	}
 	case db_notify_type::message_created: {
@@ -4855,7 +4934,7 @@ void midb_notif_handler(const char *dir,
 		if (g_cmd_debug >= 2)
 			mlog(LV_DEBUG, "midb-async: %s msg-add f%llu:m%llu",
 				dir, LLU{folder_id}, LLU{message_id});
-		notif_msg_added(pidb.get(), folder_id, message_id);
+		notif_msg_added(pidb, folder_id, message_id);
 		break;
 	}
 	case db_notify_type::folder_deleted: {
@@ -4863,7 +4942,7 @@ void midb_notif_handler(const char *dir,
 		if (g_cmd_debug >= 2)
 			mlog(LV_DEBUG, "midb-async: %s fld-del f%llu",
 				dir, LLU{folder_id});
-		notif_folder_deleted(pidb.get(), folder_id);
+		notif_folder_deleted(pidb, folder_id);
 		break;
 	}
 	case db_notify_type::message_deleted: {
@@ -4881,7 +4960,7 @@ void midb_notif_handler(const char *dir,
 		/* end implicit transaction since we have not attempted to read
 		 * past the last row yet */
 		stm.finalize();
-		notif_msg_deleted(pidb.get(), folder_id,
+		notif_msg_deleted(pidb, folder_id,
 			message_id, pidb->username, name.c_str());
 		folder_id = 0;
 		break;
@@ -4891,7 +4970,7 @@ void midb_notif_handler(const char *dir,
 		if (g_cmd_debug >= 2)
 			mlog(LV_DEBUG, "midb-async: %s fld-mod f%llu",
 				dir, LLU{folder_id});
-		notif_folder_modified(pidb.get(), folder_id);
+		notif_folder_modified(pidb, folder_id);
 		break;
 	}
 	case db_notify_type::message_modified: {
@@ -4908,7 +4987,7 @@ void midb_notif_handler(const char *dir,
 		if (g_cmd_debug >= 2)
 			mlog(LV_DEBUG, "midb-async: %s fld-mov f%llu to new parent f%llu",
 				dir, LLU{folder_id}, LLU{parent_id});
-		notif_folder_moved(pidb.get(), parent_id, folder_id);
+		notif_folder_moved(pidb, parent_id, folder_id);
 		break;
 	}
 	case db_notify_type::message_moved: {
@@ -4924,11 +5003,11 @@ void midb_notif_handler(const char *dir,
 			return;
 		std::string name = znul(stm.col_text(0));
 		stm.finalize();
-		notif_msg_deleted(pidb.get(), folder_id,
+		notif_msg_deleted(pidb, folder_id,
 			message_id, pidb->username, name.c_str());
 		folder_id = n->folder_id;
 		message_id = n->message_id;
-		notif_msg_added(pidb.get(), folder_id, message_id);
+		notif_msg_added(pidb, folder_id, message_id);
 		break;
 	}
 	case db_notify_type::folder_copied: {
@@ -4937,8 +5016,8 @@ void midb_notif_handler(const char *dir,
 		if (g_cmd_debug >= 2)
 			mlog(LV_DEBUG, "midb-async: %s fld-copy f%llu parent=f%llu",
 				dir, LLU{folder_id}, LLU{parent_id});
-		if (notif_folder_added(pidb.get(), parent_id, folder_id))
-			me_sync_contents(pidb.get(), folder_id);
+		if (notif_folder_added(pidb, parent_id, folder_id))
+			me_sync_contents(pidb, folder_id);
 		break;
 	}
 	case db_notify_type::message_copied: {
@@ -4947,7 +5026,7 @@ void midb_notif_handler(const char *dir,
 		if (g_cmd_debug >= 2)
 			mlog(LV_DEBUG, "midb-async: %s msg-copy m%llu to folder f%llu",
 				dir, LLU{message_id}, LLU{folder_id});
-		notif_msg_added(pidb.get(), folder_id, message_id);
+		notif_msg_added(pidb, folder_id, message_id);
 		break;
 	}
 	default:
@@ -4962,9 +5041,9 @@ void midb_notif_handler(const char *dir,
 			folder_name = znul(stm.col_text(0));
 	}
 
-	switch (pdb_notify->type) {
+	switch (n->type) {
 	case db_notify_type::message_modified:
-		notif_msg_modified(pidb.get(), folder_id, folder_name, message_id);
+		notif_msg_modified(pidb, folder_id, folder_name, message_id);
 		break;
 	default:
 		break;
@@ -4973,6 +5052,35 @@ void midb_notif_handler(const char *dir,
 	/* Broadcast a FOLDER-TOUCH event */
 	auto qstr = fmt::format("FOLDER-TOUCH {} {}", pidb->username, base64_encode(folder_name));
 	system_services_broadcast_event(qstr.c_str());
+} catch (const std::bad_alloc &) {
+	mlog(LV_ERR, "%s: ENOMEM", __func__);
+}
+
+void midb_notif_handler(const char *dir,
+    BOOL b_table, uint32_t notify_id, const DB_NOTIFY *pdb_notify) try
+{
+	if (b_table)
+		return;
+	const deferred_notif n = {notify_id, pdb_notify->type,
+		pdb_notify->parent_id, pdb_notify->folder_id,
+		pdb_notify->message_id, pdb_notify->old_folder_id,
+		pdb_notify->old_message_id};
+	/* A sync can take long, and this thread serves all stores */
+	if (me_defer_notif(dir, n))
+		return;
+	cu_set_maildir(dir);
+	auto pidb = me_peek_idb(dir);
+	if (pidb == nullptr) {
+		/*
+		 * Busy for DB_LOCK_TIMEOUT: do not lose the change. No effect
+		 * on a store that is not loaded.
+		 */
+		midb_notif_rearm(dir);
+		return;
+	}
+	if (pidb->sub_id != notify_id)
+		return;
+	notif_apply(pidb.get(), dir, n);
 } catch (const std::bad_alloc &) {
 	mlog(LV_ERR, "E-2346: ENOMEM");
 }
