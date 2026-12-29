@@ -15,6 +15,7 @@ otherwise the utility will just parse the stream (useful with \-t,\-p).
 .PP
 There is no cross-check for already-imported messages at this time. Messages
 from the input stream will always generate new messages in the target mailbox.
+\fB\-\-update\-goid\fP is the exception: see below.
 .PP
 Note that messages are always owned by the store they are in. Note that, when
 importing to a public store, you may need to set some additional permissions on
@@ -81,6 +82,12 @@ only.
 .TP
 \fB\-\-skip\-rules\fP
 Skip executing rules (when \-D is used).
+.TP
+\fB\-\-update\-goid\fP
+When the destination folder is the private calendar, rewrite an existing
+message that already has the same PidLidGlobalObjectId instead of allocating
+a new one. Other folders are unchanged. Without this option every object
+still generates a new message.
 .SH Exit status notes
 All input streams must have at least a valid magic signature (first eight
 bytes) \(em an input stream of length zero is treated as invalid rather than as
