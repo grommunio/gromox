@@ -1882,10 +1882,23 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 	 * and not PR_FOLDER_PATH.
 	 */
 	syncfolder_list syncfolderlist;
+	/*
+	 * A row can lack a property without an error from exmdb. Such a
+	 * folder is not known to be gone: no folder may be deleted from the
+	 * index then.
+	 */
+	bool whole_list = true;
+	auto incomplete = [&](size_t row, const char *what) {
+		mlog(LV_WARN, "sync_mailbox %s: folder row %zu has no %s, "
+			"no folder is deleted from the index", dir, row, what);
+		whole_list = false;
+	};
 	for (size_t i = 0; i < rows.count; ++i) {
 		auto lnum = rows.pparray[i]->get<const eid_t>(PidTagFolderId);
-		if (lnum == nullptr)
+		if (lnum == nullptr) {
+			incomplete(i, "ID");
 			continue;
+		}
 		auto folder_id = lnum->gcv();
 		auto flag = rows.pparray[i]->get<const uint8_t>(PR_ATTR_HIDDEN);
 		if (flag != nullptr && *flag != 0) {
@@ -1899,8 +1912,10 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 			continue;
 		}
 		lnum = rows.pparray[i]->get<const eid_t>(PidTagParentFolderId);
-		if (lnum == nullptr)
+		if (lnum == nullptr) {
+			incomplete(i, "parent ID");
 			continue;
+		}
 		auto parent_fid = lnum->gcv();
 		auto num = rows.pparray[i]->get<uint64_t>(PR_LOCAL_COMMIT_TIME_MAX);
 		syncfolder_entry entry = {parent_fid, num != nullptr ? *num : 0};
@@ -1908,7 +1923,11 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 			entry.display_name = "INBOX";
 		} else {
 			auto str = rows.pparray[i]->get<char>(PR_DISPLAY_NAME);
-			if (str == nullptr || strlen(str) >= 256)
+			if (str == nullptr) {
+				incomplete(i, "name");
+				continue;
+			}
+			if (strlen(str) >= 256)
 				continue;
 			entry.display_name = str;
 			if (parent_fid == PRIVATE_FID_IPMSUBTREE &&
@@ -2034,7 +2053,7 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 		return false;
 
 	std::vector<uint64_t> temp_list;
-	while (pstmt.step() == SQLITE_ROW) {
+	while (whole_list && pstmt.step() == SQLITE_ROW) {
 		uint64_t folder_id = sqlite3_column_int64(pstmt, 0);
 		if (syncfolderlist.find(folder_id) == syncfolderlist.cend())
 			temp_list.emplace_back(folder_id);
