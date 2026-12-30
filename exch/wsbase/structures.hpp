@@ -4020,6 +4020,8 @@ struct GX_EXPORT mGetEventsRequest {
  * Messages.xsd:2016
  */
 struct GX_EXPORT mGetEventsResponseMessage : public mResponseMessageType {
+	static constexpr char NAME[] = "GetEventsResponseMessage";
+
 	using mResponseMessageType::mResponseMessageType;
 
 	std::optional<tNotification> Notification; // Only optional in case of error message
