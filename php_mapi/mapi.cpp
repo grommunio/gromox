@@ -1071,7 +1071,7 @@ static ZEND_FUNCTION(mapi_ab_resolvename)
 	if (err != ecSuccess)
 		pthrow(err);
 	auto result = zclient_resolvename(
-		psession->hsession, &cond_set,
+		psession->hsession, &cond_set, flags,
 		&result_set);
 	if (result != ecSuccess)
 		pthrow(result);

@@ -1293,7 +1293,7 @@ static ec_error_t zs_openab_zcsab(USER_INFO_REF &&info, BINARY entryid,
 }
 
 ec_error_t zs_resolvename(GUID hsession,
-	const TARRAY_SET *pcond_set, TARRAY_SET *presult_set)
+	const TARRAY_SET *pcond_set, uint32_t flags, TARRAY_SET *presult_set)
 {
 	PROPTAG_ARRAY proptags;
 	
@@ -1315,7 +1315,8 @@ ec_error_t zs_resolvename(GUID hsession,
 		std::string idn_deco = gx_utf8_to_punycode(pstring);
 		pstring = idn_deco.c_str();
 		std::vector<ab_tree::minid> temp_list;
-		if (!ab_tree::resolvename(*pbase, pstring, temp_list))
+		if (!ab_tree::resolvename(*pbase, pstring, temp_list,
+		    flags & EMS_AB_ADDRESS_LOOKUP))
 			return ecError;
 		switch (temp_list.size()) {
 		case 0:

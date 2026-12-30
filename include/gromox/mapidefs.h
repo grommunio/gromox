@@ -491,6 +491,10 @@ enum {
 	MSGFLAG_OUTLOOK_NON_EMS_XP = 0x10000U,
 };
 
+enum { /* flags for IAddrBook::ResolveName */
+	EMS_AB_ADDRESS_LOOKUP = 0x1U, /* only exact matches */
+};
+
 enum ndr_diag_code { /* for PR_NDR_DIAG_CODE */
 	MAPI_DIAG_NO_DIAGNOSTIC = 0xFFFFFFFFU,
 	MAPI_DIAG_OR_NAME_UNRECOGNIZED = 0U,

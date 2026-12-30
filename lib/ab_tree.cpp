@@ -892,6 +892,33 @@ minid ab_node::operator[](uint32_t idx) const
 	return domain && idx < domain->userref.size() ? domain->userref[idx] : minid();
 }
 
+static bool resolve_node_exact(const ab_node &node, const char *needle)
+{
+	std::string str = node.displayname();
+	if (strcasecmp(str.c_str(), needle) == 0)
+		return true;
+	if (node.dn(str) && strcasecmp(str.c_str(), needle) == 0)
+		return true;
+
+	switch (node.type()) {
+	case abnode_type::user: {
+		auto s = node.user_info(userinfo::mail_address);
+		if (s != nullptr && strcasecmp(s, needle) == 0)
+			return true;
+		for (const auto &a : node.aliases())
+			if (strcasecmp(a.c_str(), needle) == 0)
+				return true;
+		break;
+	}
+	case abnode_type::mlist:
+		node.mlist_info(&str, nullptr, nullptr);
+		return strcasecmp(str.c_str(), needle) == 0;
+	default:
+		break;
+	}
+	return false;
+}
+
 static bool resolve_node(const ab_node &node, const char *needle)
 {
 	std::string dn = node.displayname();
@@ -934,20 +961,23 @@ static bool resolve_node(const ab_node &node, const char *needle)
  * @base:   Address book base to search
  * @needle: Search string
  * @result: Receives the minids of all matches
+ * @exact:  Only match a complete display name, address or DN
  *
- * Matches substrings of the display name, addresses and a few textual
- * attributes, and the complete DN. Objects hidden from name resolution
+ * By default, matches substrings of the display name, addresses and a few
+ * textual attributes, and the complete DN. Objects hidden from name resolution
  * are skipped.
  * Returns false on memory exhaustion, and true otherwise.
  */
 bool resolvename(const ab_base &base, const char *needle,
-    std::vector<minid> &result) try
+    std::vector<minid> &result, bool exact) try
 {
 	result.clear();
+	if (exact && *needle == '\0')
+		return true;
 	for (auto it = base.ubegin(); it != base.uend(); ++it) {
 		ab_node node(it);
 		if (node.hidden() & AB_HIDE_RESOLVE ||
-		    !resolve_node(node, needle))
+		    !(exact ? resolve_node_exact(node, needle) : resolve_node(node, needle)))
 			continue;
 		result.emplace_back(*it);
 	}

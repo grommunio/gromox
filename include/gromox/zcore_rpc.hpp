@@ -88,6 +88,7 @@ struct zcreq_resolvename final : public zcreq {
 	using view_t = zcreq_resolvename;
 	GUID hsession{};
 	TARRAY_SET *pcond_set = nullptr;
+	uint32_t flags = 0;
 };
 
 struct zcreq_getpermissions final : public zcreq {

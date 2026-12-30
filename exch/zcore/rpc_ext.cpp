@@ -505,6 +505,7 @@ static pack_result zrpc_pull(EXT_PULL &x, zcreq_resolvename &d)
 	if (d.pcond_set == nullptr)
 		return pack_result::alloc;
 	QRF(x.g_tarray_set(d.pcond_set));
+	QRF(x.g_uint32(&d.flags));
 	return pack_result::ok;
 }
 
