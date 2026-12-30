@@ -150,6 +150,8 @@ function mapi_folder_setsearchcriteria($fld, array $restriction, array $folderli
 function mapi_folder_getsearchcriteria($fld, ?int $flags = 0) : mixed {}
 /** @param resource $fld */
 function mapi_folder_modifyrules($fld, array $rows, ?int $flags = 0) : bool {}
+/** @param resource $fld */
+function mapi_folder_rulesexecute($fld, array $entryids, int $flags = 0) : array|bool {}
 /**
  * @param resource $msg
  * @return resource|bool
