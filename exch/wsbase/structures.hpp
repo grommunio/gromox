@@ -2637,6 +2637,7 @@ struct GX_EXPORT tItemResponseShape {
 	void tags(sShape&) const;
 
 	Enum::DefaultShapeNamesType BaseShape;
+	bool pre2010 = false; ///< Not in XML: leave newer elements out of the base shape
 	std::optional<bool> IncludeMimeContent;
 	std::optional<Enum::BodyTypeResponseType> BodyType;
 	//std::optional<Enum::BodyTypeResponseType> UniqueBodyType;

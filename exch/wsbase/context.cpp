@@ -866,7 +866,8 @@ context::context(detail::ContextKey id, const identity &who, const backend &b,
 	m_tz_context(std::move(opts.tz_context)),
 	m_defer_send(opts.defer_send),
 	m_exception_attendees(opts.exception_attendees),
-	m_live_only(opts.live_only), m_body_text(opts.body_text)
+	m_live_only(opts.live_only), m_body_text(opts.body_text),
+	m_pre2010(opts.pre2010)
 {}
 
 /**

@@ -5185,7 +5185,9 @@ void tItemResponseShape::tags(sShape& shape) const
 		shape.special |= sShape::AssociatedCalendarItemId;
 		shape.add(PR_MESSAGE_CLASS, sShape::FL_FIELD);
 		for (auto tag : tagsDefault)
-			shape.add(tag, sShape::FL_FIELD);
+			/* The EWS Managed API throws on item:IsAssociated here */
+			if (!pre2010 || tag != PR_ASSOCIATED)
+				shape.add(tag, sShape::FL_FIELD);
 		for (const auto& named : namedTagsDefault)
 			shape.add(*named.first, named.second, sShape::FL_FIELD);
 	}

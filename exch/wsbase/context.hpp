@@ -33,6 +33,7 @@ struct GX_EXPORT identity {
  * @exception_attendees: An exception of a series has attendees of its own
  * @live_only: validate() takes a soft-deleted message as absent
  * @body_text: A new HTML body is also stored as text
+ * @pre2010: The client asked for a schema older than Exchange 2010
  */
 struct GX_EXPORT context_opts {
 	std::string culture; ///< Language for server text, empty for the language of the user
@@ -40,6 +41,7 @@ struct GX_EXPORT context_opts {
 	std::optional<Structures::tSerializableTimeZone> tz_context; ///< Time zone the caller asks for
 	bool defer_send = false, exception_attendees = false;
 	bool live_only = false, body_text = false;
+	bool pre2010 = false;
 };
 
 /**
@@ -53,6 +55,7 @@ struct GX_EXPORT context_opts {
  * @m_exception_attendees: Whether exceptions have attendees of their own
  * @m_live_only:   Whether validate refuses soft-deleted messages
  * @m_body_text:   Whether a new HTML body is also stored as text
+ * @m_pre2010:     Whether the client asked for a schema older than Exchange 2010
  */
 class GX_EXPORT context {
 	public:
@@ -182,6 +185,7 @@ class GX_EXPORT context {
 	bool sendMeetingResponse(const Structures::tItemId&, MESSAGE_CONTENT&, bool) const;
 	BINARY serialize(const XID&) const;
 	const char *culture() const;
+	bool pre2010() const { return m_pre2010; }
 	void rcpt_add_unique(TARRAY_SET *, gromox::wsbase::Structures::tEmailAddressType, uint32_t) const;
 	message_content_ptr toContent(const std::string &, std::string &) const;
 	message_content_ptr toContent(const std::string &, const Structures::sFolderSpec &, Structures::sCreateItem &, bool) const;
@@ -307,6 +311,7 @@ class GX_EXPORT context {
 	std::optional<Structures::tSerializableTimeZone> m_tz_context;
 	bool m_defer_send = false, m_exception_attendees = false;
 	bool m_live_only = false, m_body_text = false;
+	bool m_pre2010 = false;
 	mutable std::unordered_map<std::string, bool> m_seesPrivateItems; ///< Whether the user sees private items, per store
 };
 

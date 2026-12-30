@@ -170,6 +170,10 @@ context_opts request_opts(const SOAP::Envelope &req, detail::ContextKey id)
 	opts.recurrence_frame = make_recurrence_frame(req, get_request(id)->f_user_agent);
 	opts.culture = context_to_culture(req);
 	opts.tz_context = context_to_timezone(req);
+	auto ver = req.header != nullptr ?
+	           req.header->FirstChildElement("RequestServerVersion") : nullptr;
+	opts.pre2010 = ver != nullptr &&
+	               strncmp(znul(ver->Attribute("Version")), "Exchange2007", 12) == 0;
 	return opts;
 }
 

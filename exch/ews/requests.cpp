@@ -810,6 +810,7 @@ void process(mFindItemRequest &&request, XMLElement *response, const EWSContext 
 {
 	response->SetName("m:FindItemResponse");
 
+	request.ItemShape.pre2010 = ctx.pre2010();
 	sShape shape(request.ItemShape);
 	mFindItemResponse data;
 	data.ResponseMessages.reserve(request.ParentFolderIds.size());
@@ -1731,6 +1732,7 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
 	syncState.convert();
 
 	mSyncFolderItemsResponse data;
+	request.ItemShape.pre2010 = ctx.pre2010();
 	sShape shape(request.ItemShape);
 	sync_extra soap;
 	soap.fai = request.SyncScope && *request.SyncScope == Enum::NormalAndAssociatedItems;
