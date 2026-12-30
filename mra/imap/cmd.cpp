@@ -1806,7 +1806,15 @@ int content_array::refresh(imap_context &ctx, const std::string &folder,
 	XARRAY xa;
 	int errnum = 0;
 	imap_seq_list all_seq;
-	all_seq.insert(1, SEQ_STAR);
+	/*
+	 * Without expunges, only messages not known yet are merged below, and
+	 * those have UIDs above the last known one (midb hands out UIDs in
+	 * ascending order, m_vec is sorted by UID): do not relist the folder.
+	 */
+	uint32_t first = 1;
+	if (!fresh_numbers && !m_vec.empty())
+		first = m_vec.back().uid + 1;
+	all_seq.insert(first, SEQ_STAR);
 	auto ssr = midb_agent::fetch_simple_uid(ctx.maildir, folder,
 	           all_seq, &xa, &errnum);
 	auto ret = m2icode(ssr, errnum);
