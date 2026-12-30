@@ -70,7 +70,7 @@ ec_error_t php_to_binary_array(zval *pzval, BINARY_ARRAY *pbins)
 		pbins->pbin = NULL;
 		return ecSuccess;
 	}
-	pbins->pbin = sta_malloc<BINARY>(pbins->count);
+	pbins->pbin = pack_malloc<BINARY>(pbins->count);
 	if (NULL == pbins->pbin) {
 		pbins->count = 0;
 		return ecMAPIOOM;
@@ -84,7 +84,7 @@ ec_error_t php_to_binary_array(zval *pzval, BINARY_ARRAY *pbins)
 		if (str->len == 0) {
 			pbins->pbin[i].pb = NULL;
 		} else {
-			pbins->pbin[i].pb = sta_malloc<uint8_t>(pbins->pbin[i].cb);
+			pbins->pbin[i].pb = pack_malloc<uint8_t>(pbins->pbin[i].cb);
 			if (NULL == pbins->pbin[i].pb) {
 				pbins->pbin[i].cb = 0;
 				return ecMAPIOOM;
@@ -151,7 +151,7 @@ ec_error_t php_to_sortorder_set(zval *pzval, SORTORDER_SET *pset)
 		pset->psort = NULL;
 		return ecSuccess;
 	}
-	pset->psort = sta_malloc<SORT_ORDER>(pset->count);
+	pset->psort = pack_malloc<SORT_ORDER>(pset->count);
 	if (NULL == pset->psort) {
 		pset->count = 0;
 		return ecMAPIOOM;
@@ -185,7 +185,7 @@ ec_error_t php_to_proptag_array(zval *pzval, PROPTAG_ARRAY *pproptags)
 		pproptags->pproptag = NULL;
 		return ecSuccess;
 	}
-	pproptags->pproptag = sta_malloc<uint32_t>(pproptags->count);
+	pproptags->pproptag = pack_malloc<uint32_t>(pproptags->count);
 	if (pproptags->pproptag == nullptr) {
 		pproptags->count = 0;
 		return ecMAPIOOM;
@@ -250,54 +250,54 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		return nullptr;
 	switch(proptype)	{
 	case PT_SHORT:
-		pvalue = emalloc(sizeof(uint16_t));
+		pvalue = ext_pack_alloc(sizeof(uint16_t));
 		if (pvalue == nullptr)
 			return NULL;
 		*static_cast<uint16_t *>(pvalue) = zval_get_long(entry);
 		break;
 	case PT_LONG:
 	case PT_ERROR:
-		pvalue = emalloc(sizeof(uint32_t));
+		pvalue = ext_pack_alloc(sizeof(uint32_t));
 		if (pvalue == nullptr)
 			return NULL;
 		*static_cast<uint32_t *>(pvalue) = zval_get_long(entry);
 		break;
 	case PT_FLOAT:
-		pvalue = emalloc(sizeof(float));
+		pvalue = ext_pack_alloc(sizeof(float));
 		if (pvalue == nullptr)
 			return NULL;
 		*static_cast<float *>(pvalue) = zval_get_double(entry);
 		break;
 	case PT_DOUBLE:
 	case PT_APPTIME:
-		pvalue = emalloc(sizeof(double));
+		pvalue = ext_pack_alloc(sizeof(double));
 		if (pvalue == nullptr)
 			return NULL;
 		*static_cast<double *>(pvalue) = zval_get_double(entry);
 		break;
 	case PT_CURRENCY:
 	case PT_I8:
-		pvalue = emalloc(sizeof(uint64_t));
+		pvalue = ext_pack_alloc(sizeof(uint64_t));
 		if (pvalue == nullptr)
 			return NULL;
 		*static_cast<uint64_t *>(pvalue) = zval_get_double(entry);
 		break;
 	case PT_BOOLEAN:
-		pvalue = emalloc(sizeof(uint8_t));
+		pvalue = ext_pack_alloc(sizeof(uint8_t));
 		if (pvalue == nullptr)
 			return NULL;
 		*static_cast<uint8_t *>(pvalue) = zend_is_true(entry);
 		break;
 	case PT_SYSTIME:
 		/* convert unix timestamp to nt timestamp */
-		pvalue = emalloc(sizeof(uint64_t));
+		pvalue = ext_pack_alloc(sizeof(uint64_t));
 		if (pvalue == nullptr)
 			return NULL;
 		*static_cast<uint64_t *>(pvalue) = rop_util_unix_to_nttime(zval_get_long(entry));
 		break;
 	case PT_BINARY: {
 		zstrplus str(zval_get_string(entry));
-		pvalue = emalloc(sizeof(BINARY));
+		pvalue = ext_pack_alloc(sizeof(BINARY));
 		auto bin = static_cast<BINARY *>(pvalue);
 		if (bin == nullptr)
 			return NULL;
@@ -305,7 +305,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		if (str->len == 0) {
 			bin->pb = nullptr;
 		} else {
-			bin->pb = sta_malloc<uint8_t>(str->len);
+			bin->pb = pack_malloc<uint8_t>(str->len);
 			if (bin->pb == nullptr) {
 				bin->cb = 0;
 				return NULL;
@@ -317,7 +317,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 	case PT_STRING8:
 	case PT_UNICODE: {
 		zstrplus str(zval_get_string(entry));
-		pvalue = emalloc(str->len + 1);
+		pvalue = ext_pack_alloc(str->len + 1);
 		if (pvalue == nullptr)
 			return NULL;
 		memcpy(pvalue, str->val, str->len);
@@ -328,7 +328,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		zstrplus str(zval_get_string(entry));
 		if (str->len != sizeof(GUID))
 			return NULL;
-		pvalue = emalloc(sizeof(GUID));
+		pvalue = ext_pack_alloc(sizeof(GUID));
 		if (pvalue == nullptr)
 			return NULL;
 		memcpy(pvalue, str->val, sizeof(GUID));
@@ -339,7 +339,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		pdata_hash = HASH_OF(entry);
 		if (pdata_hash == nullptr)
 			return NULL;
-		pvalue = emalloc(sizeof(SHORT_ARRAY));
+		pvalue = ext_pack_alloc(sizeof(SHORT_ARRAY));
 		auto xs = static_cast<SHORT_ARRAY *>(pvalue);
 		if (xs == nullptr)
 			return NULL;
@@ -348,7 +348,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			xs->ps = nullptr;
 			break;
 		}
-		xs->ps = sta_malloc<uint16_t>(xs->count);
+		xs->ps = pack_malloc<uint16_t>(xs->count);
 		if (xs->ps == nullptr) {
 			xs->count = 0;
 			return NULL;
@@ -363,7 +363,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		pdata_hash = HASH_OF(entry);
 		if (pdata_hash == nullptr)
 			return NULL;
-		pvalue = emalloc(sizeof(LONG_ARRAY));
+		pvalue = ext_pack_alloc(sizeof(LONG_ARRAY));
 		auto xl = static_cast<LONG_ARRAY *>(pvalue);
 		if (xl == nullptr)
 			return NULL;
@@ -372,7 +372,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			xl->pl = nullptr;
 			break;
 		}
-		xl->pl = sta_malloc<uint32_t>(xl->count);
+		xl->pl = pack_malloc<uint32_t>(xl->count);
 		if (xl->pl == nullptr) {
 			xl->count = 0;
 			return NULL;
@@ -388,7 +388,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		pdata_hash = HASH_OF(entry);
 		if (pdata_hash == nullptr)
 			return NULL;
-		pvalue = emalloc(sizeof(LONGLONG_ARRAY));
+		pvalue = ext_pack_alloc(sizeof(LONGLONG_ARRAY));
 		auto xl = static_cast<LONGLONG_ARRAY *>(pvalue);
 		if (xl == nullptr)
 			return NULL;
@@ -397,7 +397,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			xl->pll = nullptr;
 			break;
 		}
-		xl->pll = sta_malloc<uint64_t>(xl->count);
+		xl->pll = pack_malloc<uint64_t>(xl->count);
 		if (xl->pll == nullptr) {
 			xl->count = 0;
 			return NULL;
@@ -412,7 +412,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		pdata_hash = HASH_OF(entry);
 		if (pdata_hash == nullptr)
 			return NULL;
-		pvalue = emalloc(sizeof(FLOAT_ARRAY));
+		pvalue = ext_pack_alloc(sizeof(FLOAT_ARRAY));
 		auto xl = static_cast<FLOAT_ARRAY *>(pvalue);
 		if (xl == nullptr)
 			return NULL;
@@ -421,7 +421,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			xl->mval = nullptr;
 			break;
 		}
-		xl->mval = sta_malloc<float>(xl->count);
+		xl->mval = pack_malloc<float>(xl->count);
 		if (xl->mval == nullptr) {
 			xl->count = 0;
 			return NULL;
@@ -437,7 +437,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		pdata_hash = HASH_OF(entry);
 		if (pdata_hash == nullptr)
 			return NULL;
-		pvalue = emalloc(sizeof(DOUBLE_ARRAY));
+		pvalue = ext_pack_alloc(sizeof(DOUBLE_ARRAY));
 		auto xl = static_cast<DOUBLE_ARRAY *>(pvalue);
 		if (xl == nullptr)
 			return NULL;
@@ -446,7 +446,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			xl->mval = nullptr;
 			break;
 		}
-		xl->mval = sta_malloc<double>(xl->count);
+		xl->mval = pack_malloc<double>(xl->count);
 		if (xl->mval == nullptr) {
 			xl->count = 0;
 			return NULL;
@@ -462,7 +462,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		pdata_hash = HASH_OF(entry);
 		if (pdata_hash == nullptr)
 			return NULL;
-		pvalue = emalloc(sizeof(STRING_ARRAY));
+		pvalue = ext_pack_alloc(sizeof(STRING_ARRAY));
 		auto xs = static_cast<STRING_ARRAY *>(pvalue);
 		if (xs == nullptr)
 			return NULL;
@@ -471,14 +471,14 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			xs->ppstr = nullptr;
 			break;
 		}
-		xs->ppstr = sta_malloc<char *>(xs->count);
+		xs->ppstr = pack_malloc<char *>(xs->count);
 		if (xs->ppstr == nullptr) {
 			xs->count = 0;
 			return NULL;
 		}
 		ZEND_HASH_FOREACH_VAL(pdata_hash, data_entry) {
 			zstrplus str(zval_get_string(data_entry));
-			pstring = sta_malloc<char>(str->len + 1);
+			pstring = pack_malloc<char>(str->len + 1);
 			if (pstring == nullptr)
 				return NULL;
 			xs->ppstr[j++] = pstring;
@@ -492,7 +492,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		pdata_hash = HASH_OF(entry);
 		if (pdata_hash == nullptr)
 			return nullptr;
-		pvalue = emalloc(sizeof(LONGLONG_ARRAY));
+		pvalue = ext_pack_alloc(sizeof(LONGLONG_ARRAY));
 		auto xl = static_cast<LONGLONG_ARRAY *>(pvalue);
 		if (xl == nullptr)
 			return nullptr;
@@ -501,7 +501,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			xl->pll = nullptr;
 			break;
 		}
-		xl->pll = sta_malloc<uint64_t>(xl->count);
+		xl->pll = pack_malloc<uint64_t>(xl->count);
 		if (xl->pll == nullptr) {
 			xl->count = 0;
 			return NULL;
@@ -516,7 +516,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		pdata_hash = HASH_OF(entry);
 		if (pdata_hash == nullptr)
 			return NULL;
-		pvalue = emalloc(sizeof(BINARY_ARRAY));
+		pvalue = ext_pack_alloc(sizeof(BINARY_ARRAY));
 		auto xb = static_cast<BINARY_ARRAY *>(pvalue);
 		if (xb == nullptr)
 			return NULL;
@@ -525,7 +525,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			xb->pbin = nullptr;
 			break;
 		}
-		xb->pbin = sta_malloc<BINARY>(xb->count);
+		xb->pbin = pack_malloc<BINARY>(xb->count);
 		if (xb->pbin == nullptr) {
 			xb->count = 0;
 			return NULL;
@@ -536,7 +536,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			if (str->len == 0) {
 				xb->pbin[j].pb = NULL;
 			} else {
-				xb->pbin[j].pb = sta_malloc<uint8_t>(str->len);
+				xb->pbin[j].pb = pack_malloc<uint8_t>(str->len);
 				if (xb->pbin[j].pb == nullptr)
 					return NULL;
 				memcpy(xb->pbin[j].pb, str->val, str->len);
@@ -550,7 +550,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		pdata_hash = HASH_OF(entry);
 		if (pdata_hash == nullptr)
 			return NULL;
-		pvalue = emalloc(sizeof(GUID_ARRAY));
+		pvalue = ext_pack_alloc(sizeof(GUID_ARRAY));
 		auto xb = static_cast<GUID_ARRAY *>(pvalue);
 		if (xb == nullptr)
 			return NULL;
@@ -559,7 +559,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			xb->pguid = nullptr;
 			break;
 		}
-		xb->pguid = sta_malloc<GUID>(xb->count);
+		xb->pguid = pack_malloc<GUID>(xb->count);
 		if (xb->pguid == nullptr) {
 			xb->count = 0;
 			return NULL;
@@ -573,7 +573,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		break;
 	}
 	case PT_ACTIONS: {
-		pvalue = emalloc(sizeof(RULE_ACTIONS));
+		pvalue = ext_pack_alloc(sizeof(RULE_ACTIONS));
 		auto xr = static_cast<RULE_ACTIONS *>(pvalue);
 		if (xr == nullptr)
 			return NULL;
@@ -589,7 +589,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			xr->pblock = nullptr;
 			break;
 		}
-		xr->pblock = sta_malloc<ACTION_BLOCK>(xr->count);
+		xr->pblock = pack_malloc<ACTION_BLOCK>(xr->count);
 		if (xr->pblock == nullptr) {
 			xr->count = 0;
 			return NULL;
@@ -613,7 +613,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 			switch (pblock->type) {
 			case OP_MOVE:
 			case OP_COPY: {
-				pblock->pdata = emalloc(sizeof(ZMOVECOPY_ACTION));
+				pblock->pdata = ext_pack_alloc(sizeof(ZMOVECOPY_ACTION));
 				auto xq = static_cast<ZMOVECOPY_ACTION *>(pblock->pdata);
 				if (xq == nullptr)
 					return NULL;
@@ -623,7 +623,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 					return NULL;
 				zstrplus str1(zval_get_string(data_entry));
 				xq->store_eid.cb = str1->len;
-				xq->store_eid.pb = sta_malloc<uint8_t>(str1->len);
+				xq->store_eid.pb = pack_malloc<uint8_t>(str1->len);
 				if (xq->store_eid.pb == nullptr) {
 					xq->store_eid.cb = 0;
 					return NULL;
@@ -635,7 +635,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 					return NULL;
 				zstrplus str2(zval_get_string(data_entry));
 				xq->folder_eid.cb = str2->len;
-				xq->folder_eid.pb = sta_malloc<uint8_t>(str2->len);
+				xq->folder_eid.pb = pack_malloc<uint8_t>(str2->len);
 				if (xq->folder_eid.pb == nullptr)
 					return NULL;
 				memcpy(xq->folder_eid.pb, str2->val, str2->len);
@@ -647,12 +647,12 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 				if (data_entry == nullptr)
 					return NULL;
 				zstrplus str1(zval_get_string(data_entry));
-				pblock->pdata = emalloc(sizeof(ZREPLY_ACTION));
+				pblock->pdata = ext_pack_alloc(sizeof(ZREPLY_ACTION));
 				auto xq = static_cast<ZREPLY_ACTION *>(pblock->pdata);
 				if (xq == nullptr)
 					return NULL;
 				xq->message_eid.cb = str1->len;
-				xq->message_eid.pb = sta_malloc<uint8_t>(str1->len);
+				xq->message_eid.pb = pack_malloc<uint8_t>(str1->len);
 				if (xq->message_eid.pb == nullptr) {
 					xq->message_eid.cb = 0;
 					return NULL;
@@ -678,7 +678,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 				if (str1->len == 0)
 					return NULL;
 				pblock->length = str1->len + sizeof(uint8_t) + 2 * sizeof(uint32_t);
-				pblock->pdata = emalloc(str1->len);
+				pblock->pdata = ext_pack_alloc(str1->len);
 				if (pblock->pdata == nullptr)
 					return NULL;
 				memcpy(pblock->pdata, str1->val, str1->len);
@@ -688,7 +688,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 				data_entry = zend_hash_find(paction_hash, str_code.get());
 				if (data_entry == nullptr)
 					return NULL;
-				pblock->pdata = emalloc(sizeof(uint32_t));
+				pblock->pdata = ext_pack_alloc(sizeof(uint32_t));
 				if (pblock->pdata == nullptr)
 					return NULL;
 				*static_cast<uint32_t *>(pblock->pdata) = zval_get_long(data_entry);
@@ -698,7 +698,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 				data_entry = zend_hash_find(paction_hash, str_adrlist.get());
 				if (data_entry == nullptr || Z_TYPE_P(data_entry) != IS_ARRAY)
 					return NULL;
-				pblock->pdata = emalloc(sizeof(FORWARDDELEGATE_ACTION));
+				pblock->pdata = ext_pack_alloc(sizeof(FORWARDDELEGATE_ACTION));
 				auto xq = static_cast<FORWARDDELEGATE_ACTION *>(pblock->pdata);
 				if (xq == nullptr)
 					return NULL;
@@ -707,7 +707,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 				xq->count = zend_hash_num_elements(precipient_hash);
 				if (xq->count == 0)
 					return NULL;
-				xq->pblock = sta_malloc<RECIPIENT_BLOCK>(xq->count);
+				xq->pblock = pack_malloc<RECIPIENT_BLOCK>(xq->count);
 				if (xq->pblock == nullptr) {
 					xq->count = 0;
 					return NULL;
@@ -748,7 +748,7 @@ static void *php_to_propval(zval *entry, proptype_t proptype)
 		break;
 	}
 	case PT_SRESTRICTION: {
-		pvalue = emalloc(sizeof(RESTRICTION));
+		pvalue = ext_pack_alloc(sizeof(RESTRICTION));
 		if (pvalue == nullptr)
 			return NULL;
 		auto err = php_to_restriction(entry, static_cast<RESTRICTION *>(pvalue));
@@ -779,7 +779,7 @@ ec_error_t php_to_tpropval_array(zval *pzval, TPROPVAL_ARRAY *ppropvals)
 	   ppropvals->ppropval = NULL;
 		return ecSuccess;
 	}
-	ppropvals->ppropval = sta_malloc<TAGGED_PROPVAL>(ppropvals->count);
+	ppropvals->ppropval = pack_malloc<TAGGED_PROPVAL>(ppropvals->count);
 	if (NULL == ppropvals->ppropval) {
 		ppropvals->count = 0;
 		return ecMAPIOOM;
@@ -815,7 +815,7 @@ ec_error_t php_to_tarray_set(zval *pzval, TARRAY_SET *pset)
 		pset->pparray = NULL;
 		return ecSuccess;
 	}
-	pset->pparray = sta_malloc<TPROPVAL_ARRAY *>(pset->count);
+	pset->pparray = pack_malloc<TPROPVAL_ARRAY *>(pset->count);
 	if (NULL == pset->pparray) {
 		pset->count = 0;
 		return ecMAPIOOM;
@@ -826,7 +826,7 @@ ec_error_t php_to_tarray_set(zval *pzval, TARRAY_SET *pset)
 	ZEND_HASH_FOREACH_VAL(ptarget_hash, entry) {
 		if (Z_TYPE_P(entry) != IS_ARRAY)
 			return ecInvalidParam;
-		pset->pparray[i] = st_malloc<TPROPVAL_ARRAY>();
+		pset->pparray[i] = pack_malloc<TPROPVAL_ARRAY>(1);
 		if (pset->pparray[i] == nullptr)
 			return ecMAPIOOM;
 		auto err = php_to_tpropval_array(entry, pset->pparray[i]);
@@ -856,7 +856,7 @@ ec_error_t php_to_rule_list(zval *pzval, RULE_LIST *plist)
 		plist->prule = NULL;
 		return ecSuccess;
 	}
-	plist->prule = sta_malloc<RULE_DATA>(plist->count);
+	plist->prule = pack_malloc<RULE_DATA>(plist->count);
 	if (NULL == plist->prule) {
 		plist->count = 0;
 		return ecMAPIOOM;
@@ -923,12 +923,12 @@ ec_error_t php_to_restriction(zval *pzval, RESTRICTION *pres)
 	switch(pres->rt) {
 	case RES_AND:
 	case RES_OR: {
-		pres->pres = emalloc(sizeof(RESTRICTION_AND_OR));
+		pres->pres = ext_pack_alloc(sizeof(RESTRICTION_AND_OR));
 		auto andor = pres->andor;
 		if (andor == nullptr)
 			return ecMAPIOOM;
 		andor->count = zend_hash_num_elements(pdata_hash);
-		andor->pres = sta_malloc<RESTRICTION>(andor->count);
+		andor->pres = pack_malloc<RESTRICTION>(andor->count);
 		if (andor->pres == nullptr) {
 			andor->count = 0;
 			return ecMAPIOOM;
@@ -942,7 +942,7 @@ ec_error_t php_to_restriction(zval *pzval, RESTRICTION *pres)
 		break;
 	}
 	case RES_NOT: {
-		pres->pres = emalloc(sizeof(RESTRICTION_NOT));
+		pres->pres = ext_pack_alloc(sizeof(RESTRICTION_NOT));
 		auto rnot = pres->xnot;
 		if (rnot == nullptr)
 			return ecMAPIOOM;
@@ -955,7 +955,7 @@ ec_error_t php_to_restriction(zval *pzval, RESTRICTION *pres)
 		break;
 	}
 	case RES_SUBRESTRICTION: {
-		pres->pres = emalloc(sizeof(RESTRICTION_SUBOBJ));
+		pres->pres = ext_pack_alloc(sizeof(RESTRICTION_SUBOBJ));
 		auto rsub = pres->sub;
 		if (rsub == nullptr)
 			return ecMAPIOOM;
@@ -973,11 +973,11 @@ ec_error_t php_to_restriction(zval *pzval, RESTRICTION *pres)
 	}
 	case RES_COMMENT:
 	case RES_ANNOTATION: {
-		pres->pres = emalloc(sizeof(RESTRICTION_COMMENT));
+		pres->pres = ext_pack_alloc(sizeof(RESTRICTION_COMMENT));
 		auto rcom = pres->comment;
 		if (rcom == nullptr)
 			return ecMAPIOOM;
-		rcom->pres = st_malloc<RESTRICTION>();
+		rcom->pres = pack_malloc<RESTRICTION>(1);
 		if (rcom->pres == nullptr)
 			/* memory leak */
 			return ecMAPIOOM;
@@ -998,7 +998,7 @@ ec_error_t php_to_restriction(zval *pzval, RESTRICTION *pres)
 		break;
 	}
 	case RES_CONTENT: {
-		pres->pres = emalloc(sizeof(RESTRICTION_CONTENT));
+		pres->pres = ext_pack_alloc(sizeof(RESTRICTION_CONTENT));
 		auto rcon = pres->cont;
 		if (rcon == nullptr)
 			return ecMAPIOOM;
@@ -1029,7 +1029,7 @@ ec_error_t php_to_restriction(zval *pzval, RESTRICTION *pres)
 		break;
 	}
 	case RES_PROPERTY: {
-		pres->pres = emalloc(sizeof(RESTRICTION_PROPERTY));
+		pres->pres = ext_pack_alloc(sizeof(RESTRICTION_PROPERTY));
 		auto rprop = pres->prop;
 		if (rprop == nullptr)
 			return ecMAPIOOM;
@@ -1060,7 +1060,7 @@ ec_error_t php_to_restriction(zval *pzval, RESTRICTION *pres)
 		break;
 	}
 	case RES_PROPCOMPARE: {
-		pres->pres = emalloc(sizeof(RESTRICTION_PROPCOMPARE));
+		pres->pres = ext_pack_alloc(sizeof(RESTRICTION_PROPCOMPARE));
 		auto rprop = pres->pcmp;
 		if (rprop == nullptr)
 			return ecMAPIOOM;
@@ -1080,7 +1080,7 @@ ec_error_t php_to_restriction(zval *pzval, RESTRICTION *pres)
 		break;
 	}
 	case RES_BITMASK: {
-		pres->pres = emalloc(sizeof(RESTRICTION_BITMASK));
+		pres->pres = ext_pack_alloc(sizeof(RESTRICTION_BITMASK));
 		auto rbm = pres->bm;
 		if (rbm == nullptr)
 			return ecMAPIOOM;
@@ -1100,7 +1100,7 @@ ec_error_t php_to_restriction(zval *pzval, RESTRICTION *pres)
 		break;
 	}
 	case RES_SIZE: {
-		pres->pres = emalloc(sizeof(RESTRICTION_SIZE));
+		pres->pres = ext_pack_alloc(sizeof(RESTRICTION_SIZE));
 		auto rsize = pres->size;
 		if (rsize == nullptr)
 			return ecMAPIOOM;
@@ -1120,7 +1120,7 @@ ec_error_t php_to_restriction(zval *pzval, RESTRICTION *pres)
 		break;
 	}
 	case RES_EXIST: {
-		pres->pres = emalloc(sizeof(RESTRICTION_EXIST));
+		pres->pres = ext_pack_alloc(sizeof(RESTRICTION_EXIST));
 		auto rex = pres->exist;
 		if (rex == nullptr)
 			return ecMAPIOOM;
@@ -1530,7 +1530,7 @@ ec_error_t php_to_state_array(zval *pzval, STATE_ARRAY *pstates)
 		pstates->pstate = NULL;
 		return ecSuccess;
 	}
-	pstates->pstate = sta_malloc<MESSAGE_STATE>(pstates->count);
+	pstates->pstate = pack_malloc<MESSAGE_STATE>(pstates->count);
 	if (NULL == pstates->pstate) {
 		pstates->count = 0;
 		return ecMAPIOOM;
@@ -1543,7 +1543,7 @@ ec_error_t php_to_state_array(zval *pzval, STATE_ARRAY *pstates)
 			return ecInvalidParam;
 		zstrplus str(zval_get_string(value_entry));
 		pstates->pstate[i].source_key.cb = str->len;
-		pstates->pstate[i].source_key.pb = sta_malloc<uint8_t>(str->len);
+		pstates->pstate[i].source_key.pb = pack_malloc<uint8_t>(str->len);
 		if (NULL == pstates->pstate[i].source_key.pb) {
 			pstates->pstate[i].source_key.cb = 0;
 			return ecMAPIOOM;

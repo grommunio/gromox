@@ -71,5 +71,7 @@ extern pack_result rpc_ext_pull_response(std::string_view, zcresp *);
 
 template<typename T> T *st_malloc() { return static_cast<T *>(emalloc(sizeof(T))); }
 template<typename T> T *sta_malloc(size_t elem) { return static_cast<T *>(emalloc(sizeof(T) * elem)); }
+/* like sta_malloc, but released at the end of the ZCL_MEMORY scope of the calling PHP function */
+template<typename T> T *pack_malloc(size_t elem) { return static_cast<T *>(ext_pack_alloc(sizeof(T) * elem)); }
 template<typename T> T *sta_realloc(T *orig, size_t elem) { return static_cast<T *>(erealloc(orig, sizeof(T) * elem)); }
 template<typename T> T *st_calloc() { return static_cast<T *>(ecalloc(1, sizeof(T))); }
