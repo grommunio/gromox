@@ -44,7 +44,10 @@ HTTPS endpoint can select an external bridge. The challenge's client_id
 defaults to Exchange's resource application identifier,
 00000002-0000-0ff1-ce00-000000000000. It is not Outlook's native client
 identifier. Optional \fBoauth2_trusted_issuers\fP is copied into the challenge
-when configured.
+when configured. Set \fBoauth2_issuer_kind=ADFS\fP for classic Outlook from
+Microsoft 365. When several host names serve Outlook, also set a fixed
+\fBauthority\fP in oidc_bridge.json, because Office keeps one AD FS account per
+authority.
 .PP
 Configure the actual issuer, fixed resource audiences such as gromox-mapi, and
 protected mailbox identity claim in gromox.cfg. See \fBoidc_adaptor\fP(4gx).

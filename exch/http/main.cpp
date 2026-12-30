@@ -90,6 +90,7 @@ static constexpr cfg_directive gromox_cfg_defaults[] = {
 	{"malloc_trim_interval", "10min", CFG_TIME},
 	{"oauth2_authorization_uri", "auto"},
 	{"oauth2_client_id", "00000002-0000-0ff1-ce00-000000000000"},
+	{"oauth2_issuer_kind", ""},
 	{"oauth2_trusted_issuers", ""},
 	CFG_TABLE_END,
 };
