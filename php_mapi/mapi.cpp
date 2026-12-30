@@ -3076,7 +3076,7 @@ static ZEND_FUNCTION(mapi_zarafa_setpermissionrules)
 	if (NULL == ptarget_hash)
 		pthrow(ecInvalidParam);
 	perm_set.count = 0;
-	perm_set.prows = sta_malloc<PERMISSION_ROW>(zend_hash_num_elements(ptarget_hash));
+	perm_set.prows = pack_malloc<PERMISSION_ROW>(zend_hash_num_elements(ptarget_hash));
 	if (NULL == perm_set.prows)
 		pthrow(ecMAPIOOM);
 

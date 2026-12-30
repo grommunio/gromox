@@ -84,7 +84,7 @@ pack_result PULL_CTX::g_perm_set(PERMISSION_SET *r)
 	
 	TRY(g_uint16(&r->count));
 	r->count = std::min(r->count, static_cast<uint16_t>(UINT16_MAX));
-	r->prows = sta_malloc<PERMISSION_ROW>(r->count);
+	r->prows = pack_malloc<PERMISSION_ROW>(r->count);
 	if (NULL == r->prows) {
 		r->count = 0;
 		return pack_result::alloc;
@@ -109,7 +109,7 @@ pack_result PULL_CTX::g_state_a(STATE_ARRAY *r)
 		return pack_result::ok;
 	}
 	r->count = std::min(r->count, static_cast<uint32_t>(UINT32_MAX));
-	r->pstate = sta_malloc<MESSAGE_STATE>(r->count);
+	r->pstate = pack_malloc<MESSAGE_STATE>(r->count);
 	if (NULL == r->pstate) {
 		r->count = 0;
 		return pack_result::alloc;
