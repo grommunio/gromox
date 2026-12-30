@@ -95,7 +95,7 @@ static std::unordered_map<int, USER_INFO> g_session_table;
 
 USER_INFO::USER_INFO(USER_INFO &&o) noexcept :
 	hsession(o.hsession), user_id(o.user_id), domain_id(o.domain_id),
-	org_id(o.org_id), privbits(o.privbits),
+	org_id(o.org_id.load()), privbits(o.privbits.load()),
 	username(std::move(o.username)),
 	lang(std::move(o.lang)), maildir(std::move(o.maildir)),
 	homedir(std::move(o.homedir)), last_query_at(o.last_query_at),
@@ -673,6 +673,13 @@ static ec_error_t zs_logon_phase2(sql_meta_result &&mres, GUID *phsession)
 			 */
 			if (pinfo->username == login_name ||
 			    pinfo->reference != 0) {
+				/*
+				 * The domain may have been assigned to another
+				 * organization, or the privileges may have been
+				 * edited, since the session was created.
+				 */
+				pinfo->org_id   = mres.org_id;
+				pinfo->privbits = mres.privbits;
 				pinfo->last_query_at = tp_now();
 				*phsession = pinfo->hsession;
 				return ecSuccess;
@@ -1136,7 +1143,8 @@ ec_error_t zs_openabentry(GUID hsession,
 	auto pinfo = zs_query_session(hsession);
 	if (pinfo == nullptr)
 		return ecError;
-	int base_id = pinfo->org_id == 0 ? -pinfo->domain_id : pinfo->org_id;
+	int org_id = pinfo->org_id;
+	int base_id = org_id == 0 ? -pinfo->domain_id : org_id;
 	if (0 == entryid.cb) {
 		CONTAINER_ID container_id;
 		container_id.abtree_id.base_id = base_id;
@@ -1300,7 +1308,8 @@ ec_error_t zs_resolvename(GUID hsession,
 	auto pinfo = zs_query_session(hsession);
 	if (pinfo == nullptr)
 		return ecError;
-	int base_id = pinfo->org_id == 0 ? -pinfo->domain_id : pinfo->org_id;
+	int org_id = pinfo->org_id;
+	int base_id = org_id == 0 ? -pinfo->domain_id : org_id;
 	auto pbase = ab_tree::AB.get(base_id);
 	if (!pbase)
 		return ecError;
