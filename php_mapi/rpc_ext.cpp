@@ -140,6 +140,7 @@ static pack_result zrpc_push(PUSH_CTX &x, const zcreq_resolvename::view_t &d)
 {
 	TRY(x.p_guid(d.hsession));
 	TRY(x.p_tarray_set(*d.pcond_set));
+	TRY(x.p_uint32(d.flags));
 	return pack_result::ok;
 }
 
