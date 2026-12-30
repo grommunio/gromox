@@ -4674,9 +4674,13 @@ static bool me_is_self_or_ancestor(IDB_ITEM *pidb, uint64_t ancestor,
 		if (folder_id == ancestor)
 			return true;
 		pstmt.reset();
-		pstmt.bind_int64(1, folder_id);
-		if (pstmt.step() != SQLITE_ROW)
+		if (pstmt.bind_int64(1, folder_id) != SQLITE_OK)
+			return true;
+		auto ret = pstmt.step();
+		if (ret == SQLITE_DONE)
 			return false;
+		if (ret != SQLITE_ROW)
+			return true;
 		folder_id = pstmt.col_uint64(0);
 	}
 	return true;
