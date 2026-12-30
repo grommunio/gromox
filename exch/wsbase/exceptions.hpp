@@ -100,6 +100,7 @@ class GX_EXPORT mb_error : public DispatchError {
 	ERR(ItemSave)  ///< Failed to set item properties
 	ERR(ItemSavePropertyError) ///< Properties would make the item inconsistent
 	ERR(MailRecipientNotFound) ///< Username could not be resolved internally
+	ERR(MimeContentConversionFailed) ///< MIME content could not be generated
 	ERR(MissingRecipients) ///< Failed to send item because no recipients were specified
 	ERR(MoveCopyFailed) ///< Exmdb `movecopy_message` operation failed
 	ERR(NameResolutionNoResults) ///< Name resolution failed / no results
