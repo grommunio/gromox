@@ -225,6 +225,55 @@ void authorization_policy()
 	rejected([&] { f.app.translate(p, true); }, "Explicit resources match exactly");
 }
 
+/* Office WAM broker with an AD FS authority (issuer_kind="ADFS" challenge) */
+parameters wam_adfs_authorize()
+{
+	auto p = native_authorize();
+	p.erase("resource");
+	p.erase("nonce");
+	p["wam_compat"] = "2.0";
+	p["mkt"] = "fr-FR";
+	p["scope"] = "https://mail.example.com//openid offline_access openid profile";
+	return p;
+}
+
+void wam_adfs_policy()
+{
+	fixture strict, f(configuration(true));
+	auto p = wam_adfs_authorize();
+	rejected([&] { strict.app.translate(p, true); }, "WAM AD FS shape is opt-in");
+	auto translated = f.app.translate(p, true);
+	check(translated["scope"] == "offline_access openid profile gromox_mapi", "Qualified openid selects resource");
+	check(!translated.count("wam_compat") && !translated.count("mkt") && !translated.count("nonce"),
+	      "WAM metadata not forwarded");
+	p["scope"] = "https://autodiscover.example.com/openid openid";
+	check(f.app.translate(p, true)["scope"] == "openid gromox_mapi", "Single-slash qualifier");
+	for (auto scope : {"https://mail.example.com.evil//openid openid", "https://mail.example.com///openid openid",
+	     "//openid openid", "openid profile", "https://mail.example.com//openid https://autodiscover.example.com//openid openid"}) {
+		p = wam_adfs_authorize();
+		p["scope"] = scope;
+		rejected([&] { f.app.translate(p, true); }, "Qualified openid narrowly gated");
+	}
+	p = wam_adfs_authorize();
+	p.erase("wam_compat");
+	rejected([&] { f.app.translate(p, true); }, "Nonce-less shape requires wam_compat");
+	p = wam_adfs_authorize();
+	p["resource"] = "https://mail.example.com/";
+	rejected([&] { f.app.translate(p, true); }, "Nonce-less shape excludes resource parameter");
+	p = wam_adfs_authorize();
+	p["wam_compat"] = "a b";
+	rejected([&] { f.app.translate(p, true); }, "Bounded wam_compat value");
+	p = wam_adfs_authorize();
+	p["client_id"] = "other";
+	rejected([&] { f.app.translate(p, true); }, "Qualified openid only for Outlook");
+	auto x = native_exchange();
+	x["wam_compat"] = "2.0";
+	x["mkt"] = "fr-FR";
+	x["scope"] = "https://mail.example.com//openid offline_access openid profile";
+	translated = f.app.translate(x);
+	check(!translated.count("wam_compat") && !translated.count("mkt"), "WAM token metadata not forwarded");
+}
+
 void native_policy()
 {
 	fixture strict, f(configuration(true));
@@ -260,6 +309,7 @@ void native_policy()
 	p["code_challenge"] = std::string(43, 'X');
 	p["code_challenge_method"] = "S256";
 	check(f.app.translate(p, true)["code_challenge"] == p["code_challenge"], "Optional valid PKCE preserved");
+	wam_adfs_policy();
 	p["code_challenge_method"] = "plain";
 	rejected([&] { f.app.translate(p, true); }, "Native PKCE cannot downgrade");
 	for (auto value : {"10.0.12345.1234", "2.0.1"}) {
