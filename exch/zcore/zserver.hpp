@@ -34,8 +34,10 @@ struct USER_INFO {
 
 	GUID hsession{};
 	std::atomic<int> reference{0};
-	int user_id = 0, domain_id = 0, org_id = 0;
-	uint32_t privbits = 0;
+	int user_id = 0, domain_id = 0;
+	/* refreshed by later logons while other requests may be reading */
+	std::atomic<int> org_id{0};
+	std::atomic<uint32_t> privbits{0};
 	std::string username, lang, maildir, homedir;
 	gromox::time_point last_query_at{};
 	std::unique_ptr<OBJECT_TREE> ptree;
