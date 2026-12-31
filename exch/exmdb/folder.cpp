@@ -955,7 +955,7 @@ BOOL exmdb_server::delete_folder(const char *dir, cpid_t cpid,
 	if (!b_search) {
 		/* Ensure that the folder has no subordinate folders and no messages. */
 		snprintf(sql_string, std::size(sql_string), "SELECT count(*) FROM "
-		          "folders WHERE parent_id=%llu", LLU{fid_val});
+		          "folders WHERE parent_id=%llu AND is_deleted=0", LLU{fid_val});
 		auto pstmt = pdb->prep(sql_string);
 		if (pstmt == nullptr || pstmt.step() != SQLITE_ROW)
 			return FALSE;
