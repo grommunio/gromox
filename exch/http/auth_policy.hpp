@@ -57,11 +57,13 @@ inline bool http_auth_config_valid(const config_file &cfg)
 	auto uri = cfg.get_value("oauth2_authorization_uri");
 	auto client = cfg.get_value("oauth2_client_id");
 	auto issuers = cfg.get_value("oauth2_trusted_issuers");
+	auto kind = cfg.get_value("oauth2_issuer_kind");
 	return http_auth_quoted_value(uri) &&
 	       (strcmp(uri, "auto") == 0 || (strncmp(uri, "https://", 8) == 0 &&
 	       uri[8] != '\0' && strchr(uri, ' ') == nullptr)) &&
 	       http_auth_quoted_value(client) && *client != '\0' &&
-	       http_auth_quoted_value(issuers);
+	       http_auth_quoted_value(issuers) &&
+	       (kind == nullptr || *kind == '\0' || strcmp(kind, "ADFS") == 0);
 }
 
 inline std::string http_bearer_challenge(const config_file &cfg, bool invalid,
@@ -78,6 +80,10 @@ inline std::string http_bearer_challenge(const config_file &cfg, bool invalid,
 	out += "\", authorization_uri=\"";
 	out += uri;
 	out += '"';
+	/* Microsoft 365 Outlook needs this hint for its AD FS sign-in path. */
+	auto kind = cfg.get_value("oauth2_issuer_kind");
+	if (kind != nullptr && strcmp(kind, "ADFS") == 0)
+		out += ", issuer_kind=\"ADFS\"";
 	auto issuers = cfg.get_value("oauth2_trusted_issuers");
 	if (issuers != nullptr && *issuers != '\0') {
 		out += ", trusted_issuers=\"";

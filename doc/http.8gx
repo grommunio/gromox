@@ -140,6 +140,14 @@ audiences.
 .br
 Default: \fI00000002-0000-0ff1-ce00-000000000000\fP
 .TP
+\fBoauth2_issuer_kind\fP
+Optional issuer_kind value in the Bearer challenge. The only accepted value is
+\fIADFS\fP. Microsoft 365 Outlook uses its on-premises AD FS sign-in path only
+when the challenge carries this value. Otherwise it takes the built-in bridge
+for an Entra authority and its sign-in fails. See \fBgromox-oidc\fP(7gx).
+.br
+Default: (empty)
+.TP
 \fBoauth2_trusted_issuers\fP
 Optional trusted_issuers value in the Bearer challenge. This is a client hint.
 Server-side issuer validation is controlled by oidc_issuer.

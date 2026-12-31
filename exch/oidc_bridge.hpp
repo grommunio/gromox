@@ -80,6 +80,7 @@ private:
 	};
 	const client_profile &client(const parameters &) const;
 	std::string scopes(const parameters &, bool) const;
+	bool qualified_openid(const parameters &) const;
 	std::pair<unsigned int, Json::Value> fetch(const std::string &, const std::string * = nullptr) const;
 	std::shared_ptr<const Json::Value> metadata() const;
 	std::shared_ptr<const Json::Value> fetch_metadata() const;

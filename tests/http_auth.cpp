@@ -52,6 +52,15 @@ int main()
 	      "MS-XOAUTH resource identifier and empty probe challenge");
 	check(http_bearer_challenge(cfg, true).find(", error=\"invalid_token\"\r\n") != std::string::npos,
 	      "failed token challenge");
+	cfg.set_value("oauth2_issuer_kind", "ADFS");
+	check(http_auth_config_valid(cfg), "AD FS issuer kind");
+	check(http_bearer_challenge(cfg, true) == "WWW-Authenticate: Bearer client_id=\"00000002-0000-0ff1-ce00-000000000000\", authorization_uri=\"https://login.example.test/adfs/oauth2/authorize\", issuer_kind=\"ADFS\", error=\"invalid_token\"\r\n",
+	      "issuer kind follows authority");
+	for (auto bad : {"adfs", "AAD", "ADFS\"", "ADFS\r\nInjected: value"}) {
+		cfg.set_value("oauth2_issuer_kind", bad);
+		check(!http_auth_config_valid(cfg), "reject unknown issuer kind");
+	}
+	cfg.set_value("oauth2_issuer_kind", "");
 	cfg.set_value("oauth2_trusted_issuers", "issuer-one,issuer-two");
 	check(http_bearer_challenge(cfg, false).find("trusted_issuers=\"issuer-one,issuer-two\"") != std::string::npos,
 	      "optional trusted issuers");
