@@ -4827,12 +4827,23 @@ void midb_notif_handler(const char *dir,
 
 		auto qstr = fmt::format("SELECT name FROM folders WHERE folder_id={}", folder_id);
 		auto stm = gx_sql_prep(pidb->psqlite, qstr.c_str());
-		if (stm == nullptr || stm.step() != SQLITE_ROW)
+		auto ret = stm != nullptr ? stm.step() : SQLITE_ERROR;
+		if (ret == SQLITE_ROW) {
+			std::string name = znul(stm.col_text(0));
+			stm.finalize();
+			notif_msg_deleted(pidb.get(), folder_id,
+				message_id, pidb->username, name.c_str());
+		} else if (ret == SQLITE_DONE) {
+			/*
+			 * The index does not have all folders (e.g. not the
+			 * Outbox). A message coming from such a folder is
+			 * still new in its destination.
+			 */
+			stm.finalize();
+		} else {
+			midb_notif_rearm(dir);
 			return;
-		std::string name = znul(stm.col_text(0));
-		stm.finalize();
-		notif_msg_deleted(pidb.get(), folder_id,
-			message_id, pidb->username, name.c_str());
+		}
 		folder_id = n->folder_id;
 		message_id = n->message_id;
 		notif_msg_added(pidb.get(), folder_id, message_id);
