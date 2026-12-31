@@ -866,7 +866,8 @@ context::context(detail::ContextKey id, const identity &who, const backend &b,
 	m_tz_context(std::move(opts.tz_context)),
 	m_defer_send(opts.defer_send),
 	m_exception_attendees(opts.exception_attendees),
-	m_live_only(opts.live_only), m_body_text(opts.body_text)
+	m_live_only(opts.live_only), m_body_text(opts.body_text),
+	m_pre2010(opts.pre2010)
 {}
 
 /**
@@ -8468,6 +8469,19 @@ void context::toContent(const std::string &dir, tCalendarItem &item,
 	time_t startTime = 0, endTime = 0;
 	bool calcStartOffset = false, calcEndOffset = false;
 
+	/*
+	 * Some clients save an empty appointment first and fill it with
+	 * UpdateItem. Take the next half hour then, but still insist on times
+	 * for a series, an all-day event, MIME content or a meeting.
+	 */
+	if (!item.Start && !item.End && !item.Recurrence && !item.MimeContent &&
+	    !(item.IsAllDayEvent && *item.IsAllDayEvent) &&
+	    !item.RequiredAttendees && !item.OptionalAttendees && !item.Resources) {
+		using halfhour = std::chrono::duration<int, std::ratio<1800>>;
+		auto start = std::chrono::floor<halfhour>(clock::now()) + halfhour(1);
+		item.Start.emplace(start);
+		item.End.emplace(start + halfhour(1));
+	}
 	if (item.Recurrence && item.Start)
 		item.Start->time = std::chrono::floor<std::chrono::minutes>(item.Start->time);
 	if (item.Recurrence && item.End)

@@ -3330,6 +3330,7 @@ mGetItemResponse execute(mGetItemRequest &&request, const context &ctx)
 {
 	mGetItemResponse data;
 	data.ResponseMessages.reserve(request.ItemIds.size());
+	request.ItemShape.pre2010 = ctx.pre2010();
 	sShape shape(request.ItemShape);
 	shape.add(PR_SUBJECT);
 	/* Like Exchange, unlike FindItem */

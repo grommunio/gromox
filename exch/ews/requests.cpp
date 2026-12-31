@@ -810,6 +810,7 @@ void process(mFindItemRequest &&request, XMLElement *response, const EWSContext 
 {
 	response->SetName("m:FindItemResponse");
 
+	request.ItemShape.pre2010 = ctx.pre2010();
 	sShape shape(request.ItemShape);
 	mFindItemResponse data;
 	data.ResponseMessages.reserve(request.ParentFolderIds.size());
@@ -921,6 +922,13 @@ void process(mGetAttachmentRequest &&request, XMLElement *response, const EWSCon
 	execute(std::move(request), ctx).serialize(response);
 }
 
+/*
+ * The position in the event stream is kept with the subscription, so the
+ * watermark carries no information. Clients like the EWS Managed API require
+ * the element for pull and push subscriptions though, and send the value back.
+ */
+static constexpr char pull_watermark[] = "Z3JvbW94";
+
 /**
  * @brief      Process GetEvents
  *
@@ -942,6 +950,9 @@ void process(mGetEventsRequest &&request, XMLElement *response, const EWSContext
 		notification.MoreEvents = more;
 		if (notification.events.empty())
 			notification.events.emplace_back(aStatusEvent());
+		notification.PreviousWatermark = pull_watermark;
+		for (auto &event : notification.events)
+			std::visit([](auto &e) { e.Watermark = pull_watermark; }, event);
 		msg.success();
 	} catch (const EWSError &err) {
 		data.ResponseMessages.emplace_back(err);
@@ -1731,6 +1742,7 @@ void process(mSyncFolderItemsRequest &&request, XMLElement *response, const EWSC
 	syncState.convert();
 
 	mSyncFolderItemsResponse data;
+	request.ItemShape.pre2010 = ctx.pre2010();
 	sShape shape(request.ItemShape);
 	sync_extra soap;
 	soap.fai = request.SyncScope && *request.SyncScope == Enum::NormalAndAssociatedItems;
@@ -2003,6 +2015,8 @@ void process(mSubscribeRequest &&request, XMLElement *response, const EWSContext
 	mSubscribeResponse data;
 	mSubscribeResponseMessage& msg = data.ResponseMessages.emplace_back();
 	msg.SubscriptionId = std::visit([&](const auto& sub){return ctx.subscribe(sub);}, request.subscription);
+	if (!std::holds_alternative<tStreamingSubscriptionRequest>(request.subscription))
+		msg.Watermark = pull_watermark;
 	msg.success();
 
 	data.serialize(response);

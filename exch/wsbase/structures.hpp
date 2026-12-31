@@ -686,9 +686,9 @@ struct GX_EXPORT tBaseItemId : public NS_Types {
  * Types.xsd:6022
  */
 struct GX_EXPORT tBaseNotificationEvent : public NS_Types {
-	//<xs:element name="Watermark" type="t:WatermarkType" minOccurs="0" />
+	std::optional<std::string> Watermark;
 
-	inline void serialize(tinyxml2::XMLElement *) const {}
+	void serialize(tinyxml2::XMLElement *) const;
 };
 
 ALIAS(tBaseNotificationEvent, StatusEvent);
@@ -1642,6 +1642,7 @@ ALIAS(tItemId, OldItemId);
 struct GX_EXPORT tBaseObjectChangedEvent : public NS_Types {
 	tBaseObjectChangedEvent(const sTimePoint&, std::variant<tFolderId, tItemId>&&, tFolderId&&);
 
+	std::optional<std::string> Watermark;
 	sTimePoint TimeStamp;
 	std::variant<tFolderId, tItemId> objectId;
 	tFolderId ParentFolderId;
@@ -2637,6 +2638,7 @@ struct GX_EXPORT tItemResponseShape {
 	void tags(sShape&) const;
 
 	Enum::DefaultShapeNamesType BaseShape;
+	bool pre2010 = false; ///< Not in XML: leave newer elements out of the base shape
 	std::optional<bool> IncludeMimeContent;
 	std::optional<Enum::BodyTypeResponseType> BodyType;
 	//std::optional<Enum::BodyTypeResponseType> UniqueBodyType;
@@ -3404,7 +3406,7 @@ struct GX_EXPORT tNotification : public NS_Messages {
 	static constexpr char NAME[] = "Notification";
 
 	tSubscriptionId SubscriptionId;
-	//<xs:element name="PreviousWatermark" type="t:WatermarkType" minOccurs="0" />
+	std::optional<std::string> PreviousWatermark;
 	std::optional<bool> MoreEvents;
 	std::list<sNotificationEvent> events;
 
@@ -4018,6 +4020,8 @@ struct GX_EXPORT mGetEventsRequest {
  * Messages.xsd:2016
  */
 struct GX_EXPORT mGetEventsResponseMessage : public mResponseMessageType {
+	static constexpr char NAME[] = "GetEventsResponseMessage";
+
 	using mResponseMessageType::mResponseMessageType;
 
 	std::optional<tNotification> Notification; // Only optional in case of error message
@@ -4976,7 +4980,7 @@ struct GX_EXPORT mSubscribeResponseMessage : public mResponseMessageType {
 	static constexpr char NAME[] = "SubscribeResponseMessage";
 
 	std::optional<tSubscriptionId> SubscriptionId;
-	//<xs:element name="Watermark" type="t:WatermarkType"  minOccurs="0"/>
+	std::optional<std::string> Watermark;
 
 	void serialize(tinyxml2::XMLElement *) const;
 };

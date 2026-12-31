@@ -312,8 +312,14 @@ void tBaseItemId::serialize(XMLElement *xml) const
 	XMLDUMPA(ChangeKey);
 }
 
+void tBaseNotificationEvent::serialize(tinyxml2::XMLElement *xml) const
+{
+	XMLDUMPT(Watermark);
+}
+
 void tBaseObjectChangedEvent::serialize(tinyxml2::XMLElement *xml) const
 {
+	XMLDUMPT(Watermark);
 	XMLDUMPT(TimeStamp);
 	XMLDUMPT(objectId);
 	XMLDUMPT(ParentFolderId);
@@ -652,6 +658,7 @@ void tTaskRecurrence::serialize(tinyxml2::XMLElement *xml) const
 void tNotification::serialize(tinyxml2::XMLElement *xml) const
 {
 	XMLDUMPT(SubscriptionId);
+	XMLDUMPT(PreviousWatermark);
 	XMLDUMPT(MoreEvents);
 	for (const auto &event : events)
 		XMLDUMPT(event);
@@ -2959,6 +2966,7 @@ void mSubscribeResponseMessage::serialize(tinyxml2::XMLElement *xml) const
 {
 	mResponseMessageType::serialize(xml);
 	XMLDUMPM(SubscriptionId);
+	XMLDUMPM(Watermark);
 }
 
 mUnsubscribeRequest::mUnsubscribeRequest(const tinyxml2::XMLElement *xml) :
