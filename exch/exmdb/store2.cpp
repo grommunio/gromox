@@ -322,13 +322,15 @@ static bool folder_purge_softdel(db_conn &db, cpid_t cpid,
 		return true;
 
 	/* Collect subfolder IDs so the cursor is closed before recursion. */
-	char qstr[80];
-	snprintf(qstr, sizeof(qstr), "SELECT folder_id,"
-	         " is_deleted FROM folders WHERE parent_id=%llu", LLU{folder_id});
+	char qstr[214];
+	snprintf(qstr, sizeof(qstr), "SELECT f.folder_id, f.is_deleted, fp.propval "
+	         "FROM folders AS f LEFT JOIN folder_properties AS fp "
+	         "ON f.folder_id=fp.folder_id AND fp.proptag=%u "
+	         "WHERE f.parent_id=%llu", PR_LAST_MODIFICATION_TIME, LLU{folder_id});
 	auto stm = gx_sql_prep(db.psqlite, qstr);
 	if (stm == nullptr)
 		return FALSE;
-	struct subfld_info { uint64_t id = 0; bool is_del = false; };
+	struct subfld_info { uint64_t id = 0; bool expired = false; };
 	std::vector<subfld_info> subfolders;
 	while (true) {
 		ret = stm.step();
@@ -336,7 +338,8 @@ static bool folder_purge_softdel(db_conn &db, cpid_t cpid,
 			break;
 		else if (ret != SQLITE_ROW)
 			return false;
-		subfolders.emplace_back(stm.col_uint64(0), stm.col_uint64(1) != 0);
+		subfolders.emplace_back(stm.col_uint64(0), stm.col_uint64(1) != 0 &&
+			stm.col_uint64(2) <= cutoff);
 	}
 	stm.finalize();
 
@@ -355,7 +358,7 @@ static bool folder_purge_softdel(db_conn &db, cpid_t cpid,
 		 * just like Unix permissions act in a filesystem (deep
 		 * directory with no perms can block toplevel dir deletion).
 		 */
-		if (!sf.is_del)
+		if (!sf.expired)
 			continue;
 		ret = have_delete_perm(db, username, sf.id);
 		if (ret < 0)
