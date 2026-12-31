@@ -688,6 +688,34 @@ static bool folder_empty_sf(db_conn &db, cpid_t cpid, const char *username,
 }
 
 /**
+ * Record the time of deletion on those messages selected by @cond which are
+ * about to be soft-deleted. purge_softdelete goes by PR_LAST_MODIFICATION_TIME.
+ */
+static bool softdel_stamp_messages(db_conn &db, const std::string &cond)
+{
+	auto now = rop_util_current_nttime();
+	for (uint32_t tag : {PR_LAST_MODIFICATION_TIME, PR_DELETED_ON}) {
+		auto q = fmt::format("REPLACE INTO message_properties "
+		         "(message_id, proptag, propval) SELECT message_id, {}, {} "
+		         "FROM messages WHERE {} AND is_deleted=0", tag, now, cond);
+		if (db.exec(q) != SQLITE_OK)
+			return false;
+	}
+	return true;
+}
+
+/* Likewise, for one folder */
+static bool softdel_stamp_folder(db_conn &db, uint64_t folder_id)
+{
+	auto now = rop_util_current_nttime();
+	auto q = fmt::format("REPLACE INTO folder_properties "
+	         "(folder_id, proptag, propval) VALUES ({0}, {1}, {3}), ({0}, {2}, {3})",
+	         folder_id, uint32_t{PR_LAST_MODIFICATION_TIME},
+	         uint32_t{PR_DELETED_ON}, now);
+	return db.exec(q) == SQLITE_OK;
+}
+
+/**
  * @username:       Used for SFOD permission checks and for adjusting readstates
  * @pb_partial:     Indicator for the immediate caller that operation was not
  *                  fully carried out.
@@ -779,6 +807,9 @@ static bool folder_empty_folder(db_conn &db, cpid_t cpid,
 					snprintf(sql_string, std::size(sql_string), "DELETE FROM messages "
 						"WHERE message_id=%llu", LLU{message_id});
 				} else {
+					if (!softdel_stamp_messages(db,
+					    fmt::format("message_id={}", message_id)))
+						return false;
 					snprintf(sql_string, std::size(sql_string), "UPDATE messages SET "
 						"is_deleted=1 WHERE message_id=%llu",
 						LLU{message_id});
@@ -802,6 +833,10 @@ static bool folder_empty_folder(db_conn &db, cpid_t cpid,
 				         " parent_fid=%llu AND is_associated IN (%s,%s)",
 				         LLU{folder_id}, s_normal, s_fai);
 			} else {
+				if (!softdel_stamp_messages(db,
+				    fmt::format("parent_fid={} AND is_associated IN ({},{})",
+				    folder_id, s_normal, s_fai)))
+					return false;
 				snprintf(sql_string, std::size(sql_string), "UPDATE messages SET is_deleted=1"
 				         " WHERE parent_fid=%llu AND is_associated IN (%s,%s)",
 				         LLU{folder_id}, s_normal, s_fai);
@@ -862,6 +897,8 @@ static bool folder_empty_folder(db_conn &db, cpid_t cpid,
 			snprintf(sql_string, std::size(sql_string), "DELETE FROM folders "
 				"WHERE folder_id=%llu", LLU{fid_val});
 		} else {
+			if (!softdel_stamp_folder(db, fid_val))
+				return false;
 			snprintf(sql_string, std::size(sql_string), "UPDATE folders SET "
 				"is_deleted=1 WHERE folder_id=%llu",
 				LLU{fid_val});
