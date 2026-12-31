@@ -22,5 +22,6 @@ extern bool fts_mark_dirty(const db_conn &, const char *dir, uint64_t mid);
 extern bool fts_invalidate(const char *dir);
 extern void fts_read_failed();
 extern bool fts_affects_text(gromox::proptag_t);
+extern bool fts_worthwhile(const db_conn &, uint64_t fid_val, const SRestriction &);
 extern std::optional<fts_candidates> fts_narrow(const db_conn &, const char *dir, cpid_t, const SRestriction *);
 extern bool fts_eval_all_indexed(const db_conn &, uint64_t msgid, const SContentRestriction &);

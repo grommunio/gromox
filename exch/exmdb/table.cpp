@@ -1018,7 +1018,8 @@ static bool table_load_content_table(db_conn &db, db_base_wr_ptr &dbase,
 
 	std::optional<fts_candidates> fts_cand;
 	if (prestriction != nullptr && conv_id == nullptr &&
-	    !(table_flags & TABLE_FLAG_ASSOCIATED))
+	    !(table_flags & TABLE_FLAG_ASSOCIATED) &&
+	    (b_search || fts_worthwhile(db, fid_val, *prestriction)))
 		fts_cand = fts_narrow(db, exmdb_server::get_dir(), cpid, prestriction);
 
 	/*
