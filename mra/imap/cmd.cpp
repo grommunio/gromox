@@ -2701,22 +2701,23 @@ int icp_append(std::span<std::string> argv, imap_context &ctx) try
 	auto imap_reply_str = resource_get_imap_code(1715, 1);
 	auto imap_reply_str1 = resource_get_imap_code(1715, 2);
 	std::string buf;
-	for (i = 0; i < 10; ++i) {
+	for (i = 0; i < 15; ++i) {
 		// wait for midb's actions showing up... woah terrible
 		uint32_t uidvalid = 0;
-		if (midb_agent::summary_folder(pcontext->maildir,
+		if (midb_agent::get_uid(pcontext->maildir, sys_name,
+		    mid_string.c_str(), &uid) == MIDB_RESULT_OK &&
+		    midb_agent::summary_folder(pcontext->maildir,
 		    sys_name, nullptr, nullptr, nullptr, &uidvalid, nullptr,
-		    &errnum) == MIDB_RESULT_OK &&
-		    midb_agent::get_uid(pcontext->maildir, sys_name,
-		    mid_string.c_str(), &uid) == MIDB_RESULT_OK) {
+		    &errnum) == MIDB_RESULT_OK) {
 			buf = fmt::format("{} {}[APPENDUID {} {}]{}",
 			      argv[0], imap_reply_str, uidvalid,
 			      uid, imap_reply_str1);
 			break;
 		}
-		usleep(50000);
+		/* 1, 2, 4, ... 32, then 50 ms; 0.5 s altogether */
+		usleep(std::min(1000U << i, 50000U));
 	}
-	if (i == 10)
+	if (i == 15)
 		buf = fmt::format("{} {}{}", argv[0], imap_reply_str,
 		      imap_reply_str1);
 	else if (pcontext->proto_stat == iproto_stat::select &&
@@ -2845,22 +2846,23 @@ static int icp_long_append_end2(imap_context &ctx) try
 	auto imap_reply_str1 = resource_get_imap_code(1715, 2);
 	std::string buf;
 	unsigned int i;
-	for (i=0; i<10; i++) {
+	for (i = 0; i < 15; ++i) {
 		uint32_t uidvalid = 0;
 		unsigned int uid = 0;
-		if (midb_agent::summary_folder(pcontext->maildir,
+		if (midb_agent::get_uid(pcontext->maildir, sys_name,
+		    cmid.c_str(), &uid) == MIDB_RESULT_OK &&
+		    midb_agent::summary_folder(pcontext->maildir,
 		    sys_name, nullptr, nullptr, nullptr, &uidvalid,
-		    nullptr, &errnum) == MIDB_RESULT_OK &&
-		    midb_agent::get_uid(pcontext->maildir, sys_name,
-		    cmid.c_str(), &uid) == MIDB_RESULT_OK) {
+		    nullptr, &errnum) == MIDB_RESULT_OK) {
 			buf = fmt::format("{} {}[APPENDUID {} {}]{}",
 			      pcontext->tag_string, imap_reply_str, uidvalid,
 			      uid, imap_reply_str1);
 			break;
 		}
-		usleep(50000);
+		/* 1, 2, 4, ... 32, then 50 ms; 0.5 s altogether */
+		usleep(std::min(1000U << i, 50000U));
 	}
-	if (i == 10)
+	if (i == 15)
 		buf = fmt::format("{} {}{}", pcontext->tag_string,
 		      imap_reply_str, imap_reply_str1);
 	imap_parser_safe_write(pcontext, buf.c_str(), buf.size());

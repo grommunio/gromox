@@ -2730,7 +2730,7 @@ static int me_mcopy(std::span<char *> argv, int sockd) try
 
 	pidb.reset(); /* release giant lock, let event get processed */
 	std::string mid_string;
-	for (unsigned int i = 0; i < 10; ++i) {
+	for (unsigned int i = 0; i < 16; ++i) {
 		pidb = me_get_idb(argv[1]);
 		if (pidb == nullptr)
 			return MIDB_E_HASHTABLE_FULL;
@@ -2745,7 +2745,8 @@ static int me_mcopy(std::span<char *> argv, int sockd) try
 		}
 		pstmt.reset();
 		pidb.reset();
-		usleep(100000);
+		/* 1, 2, 4, ... 64, then 100 ms; 1 s altogether */
+		usleep(std::min(1000U << i, 100000U));
 	}
 	if (mid_string.empty())
 		mid_string = "FALSE\r\n";
