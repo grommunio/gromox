@@ -1475,10 +1475,17 @@ static ec_error_t rx_fwd_new(rxparam &par,
 		return ecError;
 	}
 	auto &vhead = *vmail->getHeader();
-	for (auto &&entry : orig_head->findAllFields(vmime::fields::DELIVERED_TO))
-		vhead.appendField(std::move(entry));
-	for (auto &&entry : orig_head->findAllFields(rx_loop_hdr))
-		vhead.appendField(std::move(entry));
+	if (orig_head != nullptr) {
+		for (auto &&entry : orig_head->findAllFields(vmime::fields::DELIVERED_TO))
+			vhead.appendField(std::move(entry));
+		for (auto &&entry : orig_head->findAllFields(rx_loop_hdr))
+			vhead.appendField(std::move(entry));
+	}
+	/* Name this mailbox, so that its rules stop when the message returns */
+	auto trace = vmime::headerFieldFactory::getInstance()->create(rx_loop_hdr);
+	/* As text, a long address would become an encoded-word */
+	trace->setValue(vmime::mailbox(par.ev_to));
+	vhead.appendField(std::move(trace));
 	err = cu_send_vmail(std::move(vmail), rp_smtp_url.c_str(), par.ev_to,
 	      rcpt_list);
 	if (err != ecSuccess)
