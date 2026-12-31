@@ -673,6 +673,73 @@ static bool fts_store_guid(const db_conn &db, std::string &guid,
 	return true;
 }
 
+/*
+ * Whether a restriction on @tag can be evaluated without opening the texts
+ * and the recipients of a message
+ */
+static bool fts_plain_prop(proptag_t tag)
+{
+	switch (PROP_ID(tag)) {
+	case PROP_ID(PR_BODY):
+	case PROP_ID(PR_HTML):
+	case PROP_ID(PR_RTF_COMPRESSED):
+	case PROP_ID(PR_TRANSPORT_MESSAGE_HEADERS):
+	case PROP_ID(PR_DISPLAY_TO):
+	case PROP_ID(PR_DISPLAY_CC):
+	case PROP_ID(PR_DISPLAY_BCC):
+	case PROP_ID(PR_SEARCH_ALL_INDEXED_PROPS):
+		return false;
+	default:
+		return true;
+	}
+}
+
+static bool fts_plain_props(const SRestriction &res)
+{
+	switch (res.rt) {
+	case RES_AND:
+	case RES_OR:
+		for (const auto &sub : *res.andor)
+			if (!fts_plain_props(sub))
+				return false;
+		return true;
+	case RES_NOT:
+		return fts_plain_props(res.xnot->res);
+	case RES_CONTENT:
+		return fts_plain_prop(res.cont->proptag);
+	case RES_PROPERTY:
+		return fts_plain_prop(res.prop->proptag);
+	case RES_BITMASK:
+	case RES_EXIST:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/**
+ * Whether a table of the (non-search) folder @fid_val should ask the index
+ * about @res.
+ *
+ * A query reads the lists of up to 24 trigrams, which cover the entire store.
+ * With common ones (e.g. "com" of a Message-ID) that can take seconds in a
+ * large store with a cold cache, and every needle needs other pages.
+ * Comparing plain properties of the few messages in a small folder is cheaper.
+ */
+bool fts_worthwhile(const db_conn &db, uint64_t fid_val, const SRestriction &res)
+{
+	static constexpr unsigned int small_folder = 500;
+	if (!fts_plain_props(res))
+		return true;
+	auto stm = db.prep("SELECT COUNT(*) FROM (SELECT 1 FROM messages "
+	           "WHERE parent_fid=? LIMIT ?)");
+	if (stm == nullptr)
+		return true;
+	stm.bind_int64(1, fid_val);
+	stm.bind_int64(2, small_folder + 1);
+	return stm.step() != SQLITE_ROW || stm.col_uint64(0) > small_folder;
+}
+
 /**
  * Look up the messages that can match @res.
  *
