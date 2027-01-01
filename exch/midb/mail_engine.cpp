@@ -4637,7 +4637,7 @@ static void notif_folder_modified(IDB_ITEM *pidb,
 	} else {
 		if (strcmp(pdisplayname + 1, str) == 0)
 			return;
-		new_path = std::string(decoded_name, pdisplayname - decoded_name.c_str() + 1) + str;
+		new_path = decoded_name.substr(0, pdisplayname - decoded_name.c_str() + 1) + str;
 	}
 	if (parent_fid == PRIVATE_FID_IPMSUBTREE && strncasecmp(str, "inbox", 5) == 0)
 		new_path += "." + std::to_string(folder_id);
