@@ -2276,7 +2276,7 @@ static bool message_write_message(bool b_internal, const db_conn &db,
 	 * indexer may be past it already.
 	 */
 	if (!b_embedded && b_cn &&
-	    !fts_mark_dirty(db, exmdb_server::get_dir(), *pmessage_id))
+	    !fts_mark_dirty(db, exmdb_server::get_dir(), *pmessage_id, change_num))
 		return false;
 	if (!cu_set_properties(MAPI_MESSAGE, *pmessage_id, cpid,
 	    psqlite, &pmsgctnt->proplist, &tmp_problems))

@@ -1722,7 +1722,7 @@ static int fts_mark_wait(void *deadline, int)
  *
  * Returns false if the index could not be written.
  */
-static bool fts_mark(const char *dir, uint64_t mid, bool all) try
+static bool fts_mark(const char *dir, uint64_t mid, bool all, uint64_t cn = 0) try
 {
 	if (g_fts_off) {
 		/*
@@ -1748,8 +1748,18 @@ static bool fts_mark(const char *dir, uint64_t mid, bool all) try
 		/* Leave the checkpoint to the indexer. */
 		sqlite3_db_config(idx.get(), SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
 			1, nullptr);
-		/* The mark has to be on disk before the store commits. */
-		ret = gx_sql_exec(idx.get(), "PRAGMA synchronous=FULL");
+		/*
+		 * The mark has to be on disk before the store commits.
+		 *
+		 * The exception is an index that has not come to the change
+		 * number (@cn) yet, as is so for nearly every message that a
+		 * client saves. A later watermark is behind the mark in the WAL
+		 * then, and a crash of the system takes away both or the
+		 * watermark only. Without the watermark, the message is found by
+		 * its change number.
+		 */
+		ret = gx_sql_exec(idx.get(), cn == 0 ? "PRAGMA synchronous=FULL" :
+		      "PRAGMA synchronous=NORMAL");
 		if (ret == SQLITE_OK)
 			ret = fts_has_meta(idx.get());
 		if (ret == SQLITE_DONE)
@@ -1767,6 +1777,24 @@ static bool fts_mark(const char *dir, uint64_t mid, bool all) try
 			stm.bind_int64(2, DOC_DIRTY);
 		}
 		ret = stm != nullptr ? stm.step() : sqlite3_errcode(idx.get());
+		stm.finalize();
+		int64_t wm = 0;
+		if (ret == SQLITE_DONE && cn != 0 &&
+		    (!fts_meta_get(idx.get(), "watermark", wm) ||
+		    static_cast<uint64_t>(wm) >= cn)) {
+			/* The index was past it: sync the WAL with the mark. */
+			ret = gx_sql_exec(idx.get(), "PRAGMA synchronous=FULL");
+			if (ret == SQLITE_OK) {
+				auto again = gx_sql_prep(idx.get(), "UPDATE docs "
+				             "SET flags=flags|?2 WHERE mid=?1");
+				if (again != nullptr) {
+					again.bind_int64(1, mid);
+					again.bind_int64(2, DOC_DIRTY);
+				}
+				ret = again != nullptr ? again.step() :
+				      sqlite3_errcode(idx.get());
+			}
+		}
 	}
 	/*
 	 * SQLITE_ERROR means that another thread emptied the index after
@@ -1774,7 +1802,9 @@ static bool fts_mark(const char *dir, uint64_t mid, bool all) try
 	 */
 	bool ok = ret == SQLITE_DONE;
 	if (!ok && (ret == SQLITE_ROW || ret == SQLITE_ERROR || fts_damaged(ret))) {
-		ok = fts_reset(idx.get());
+		ok = (cn == 0 || gx_sql_exec(idx.get(),
+		     "PRAGMA synchronous=FULL") == SQLITE_OK) &&
+		     fts_reset(idx.get());
 		if (!ok)
 			ret = sqlite3_errcode(idx.get());
 	}
@@ -1802,10 +1832,13 @@ static bool fts_mark(const char *dir, uint64_t mid, bool all) try
  * The caller is inside its write transaction on the store and has not
  * changed the message yet, or it has and will not commit before this
  * returns. It must not commit if the result is false.
+ *
+ * @cn: change number that the message gets with this transaction; 0 if it
+ *      keeps the one it has
  */
-bool fts_mark_dirty(const db_conn &db, const char *dir, uint64_t mid)
+bool fts_mark_dirty(const db_conn &db, const char *dir, uint64_t mid, uint64_t cn)
 {
-	return cu_msg_is_fai(db, mid) || fts_mark(dir, mid, false);
+	return cu_msg_is_fai(db, mid) || fts_mark(dir, mid, false, cn);
 }
 
 /**
