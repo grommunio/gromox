@@ -244,7 +244,7 @@ mapi_la_LDFLAGS += -Wl,--allow-shlib-undefined
 endif
 EXTRA_mapi_la_DEPENDENCIES = default.sym
 
-noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/dnsbl_check tests/ewsaqs tests/ewsrules tests/ewssearch tests/exrpctest tests/gxl-383 tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tests/xoauth2 tests/zcore_oidc tools/tzdump
+noinst_PROGRAMS = dldcheck tests/bodyconv tests/compress tests/delivery_stop tests/dnsbl_check tests/ewsaqs tests/ewsrules tests/ewssearch tests/exrpctest tests/gxl-383 tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/ucvttest tests/udb tests/utf8filter tests/utiltest tests/vcard tests/xoauth2 tests/zcore_oidc tools/tzdump
 if HAVE_ESEDB
 noinst_PROGRAMS += tests/epv_unpack
 endif
@@ -253,11 +253,14 @@ noinst_PROGRAMS += tests/gssauth
 endif
 dldcheck_SOURCES = tools/dldcheck.cpp
 dldcheck_LDADD = ${dl_LIBS} ${libHX_LIBS}
-TESTS = tests/bodyconv tests/ewsaqs tests/ewsrules tests/ewssearch tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/utiltest tests/xoauth2 tests/zcore_oidc
+TESTS = tests/bodyconv tests/delivery_stop tests/ewsaqs tests/ewsrules tests/ewssearch tests/http_auth tests/imap_auth tests/imapargs tests/jsontest tests/mdigest tests/oidc tests/oidc_bridge tests/oidc_https tests/oidc_provision tests/oxcmail_ie tests/utiltest tests/xoauth2 tests/zcore_oidc
 tests_bodyconv_SOURCES = tests/bodyconv.cpp
 tests_bodyconv_LDADD = ${libHX_LIBS} libgromox_common.la libgromox_mapi.la
 tests_compress_SOURCES = tests/compress.cpp
 tests_compress_LDADD = libgromox_common.la
+tests_delivery_stop_SOURCES = tests/delivery_stop.cpp lib/bounce_mda.cpp mda/delivery_app/delivery.hpp mda/delivery_app/message_dequeue.cpp mda/delivery_app/transporter.cpp mda/exmdb_local/auto_response.cpp mda/exmdb_local/bounce_audit.cpp mda/exmdb_local/bounce_producer.cpp mda/exmdb_local/bounce_producer.hpp mda/exmdb_local/cache_queue.cpp mda/exmdb_local/exmdb_local.cpp mda/exmdb_local/exmdb_local.hpp
+tests_delivery_stop_LDADD = -lpthread ${fmt_LIBS} ${jsoncpp_LIBS} ${libHX_LIBS} ${vmime_LIBS} libgromox_common.la libgromox_exrpc.la libgromox_mapi.la libgxs_mysql_adaptor.la libgxs_ruleproc.la
+tests_delivery_stop_CXXFLAGS = ${AM_CXXFLAGS}
 tests_dnsbl_check_SOURCES = tests/dnsbl_check.cpp
 tests_dnsbl_check_LDADD = libgromox_authz.la libgromox_common.la
 tests_epv_unpack_SOURCES = tests/epv_unpack.cpp tools/edb_pack.cpp tools/edb_pack.hpp
