@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <gromox/mapi_types.hpp>
 
@@ -61,6 +62,12 @@ struct table_object {
 	zcore_tbltype table_type{};
 	bool m_loaded = false, m_colset = false;
 	tarray_set *fixed_data = nullptr;
+	/*
+	 * rows of a store table, as (is_private, account id). The
+	 * properties are read when rows are queried, for the requested
+	 * columns only (not every property of every store at load time).
+	 */
+	std::vector<std::pair<bool, unsigned int>> m_stores;
 	proptag_vector m_columns;
 	SORTORDER_SET *psorts = nullptr;
 	RESTRICTION *prestriction = nullptr;

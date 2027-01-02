@@ -115,6 +115,8 @@ struct syncmessage_entry {
 	bool answered = false, forwarded = false, flagged = false;
 	bool delmarked = false;
 	std::string keywords;
+	/* exmdb's change stamp (PidTagMessageChangeSeq) read with the row, 0 = none */
+	uint64_t seq = 0;
 };
 
 using syncfolder_list = std::unordered_map<uint64_t /* folder_id */, syncfolder_entry>;
@@ -1542,8 +1544,20 @@ static bool me_sync_checkpoint(sqlite3 *db, xtransaction &xact, const char *dir)
 	return true;
 }
 
+/*
+ * Incremental contents sync. exmdb
+ * stamps every message whenever its properties or read state change
+ * (PidTagMessageChangeSeq); midb keeps the stamp it synced in msg_changeseq.
+ * A sync first reads only message ids and stamps (cheap), then the full rows
+ * of the messages whose stamp differs or that midb does not have, one by one;
+ * before, it read eight properties of every message of the folder, which for a
+ * 66k-message Inbox held the mailbox lock past the IMAP timeout (E-2403,
+ * "Unable to read midb.sqlite"). Falls back to reading every row when exmdb
+ * has no stamps, when more than a quarter of the folder (and over 2000
+ * messages) changed, and for @full (X-RSYM, X-RSYF).
+ */
 static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
-    xtransaction *xact = nullptr) try
+    xtransaction *xact = nullptr, bool full = false) try
 {
 	TARRAY_SET rows;
 	uint32_t uidnext;
@@ -1562,6 +1576,9 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 	};
 	if (!me_add_kw_proptag(pidb, dir, proptags, kw_tag))
 		return false;
+	proptags.push_back(PidTagMessageChangeSeq);
+	bool incremental = false;
+	std::unordered_map<uint64_t, uint64_t> stamps; /* every message of the folder, incremental only */
 	{
 		uint32_t table_id = 0, row_count = 0;
 		if (!exmdb_client->load_content_table(dir, CP_ACP,
@@ -1569,9 +1586,66 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 		    nullptr, nullptr, &table_id, &row_count))
 			return false;
 		auto cl_0 = HX::make_scope_exit([&]() { exmdb_client->unload_table(dir, table_id); });
-		if (!exmdb_client->query_table(dir, nullptr, CP_ACP, table_id,
-		    proptags, 0, row_count, &rows))
-			return false;
+		std::vector<uint64_t> todo;
+		if (!full) {
+			static constexpr proptag_t stags[] = {PidTagMid, PidTagMessageChangeSeq};
+			TARRAY_SET srows{};
+			if (!exmdb_client->query_table(dir, nullptr, CP_ACP, table_id,
+			    stags, 0, row_count, &srows))
+				return false;
+			bool stamped = true;
+			for (size_t i = 0; i < srows.count; ++i) {
+				auto mid = srows.pparray[i]->get<const eid_t>(PidTagMid);
+				auto seq = srows.pparray[i]->get<const uint64_t>(PidTagMessageChangeSeq);
+				if (mid == nullptr)
+					continue;
+				if (seq == nullptr) {
+					stamped = false;
+					break;
+				}
+				stamps.emplace(mid->gcv(), *seq);
+			}
+			auto st = stamped ? gx_sql_prep(pidb->psqlite, "SELECT m.message_id, s.seq FROM"
+			          " messages AS m LEFT JOIN msg_changeseq AS s ON s.message_id=m.message_id"
+			          " WHERE m.folder_id=?") : xstmt();
+			if (st != nullptr) {
+				std::unordered_map<uint64_t, uint64_t> have;
+				st.bind_int64(1, folder_id);
+				while (st.step() == SQLITE_ROW)
+					if (sqlite3_column_type(st, 1) != SQLITE_NULL)
+						have.emplace(st.col_uint64(0), st.col_uint64(1));
+				for (const auto &[mid, seq] : stamps) {
+					auto it = have.find(mid);
+					if (it == have.end() || it->second != seq)
+						todo.push_back(mid);
+				}
+				incremental = todo.size() <= std::max<size_t>(2000, stamps.size() / 4);
+			}
+		}
+		if (incremental) {
+			rows.count = 0;
+			rows.pparray = cu_alloc<TPROPVAL_ARRAY *>(std::max<size_t>(todo.size(), 1));
+			if (rows.pparray == nullptr)
+				return false;
+			for (auto mid : todo) {
+				auto pv = cu_alloc<TPROPVAL_ARRAY>();
+				if (pv == nullptr)
+					return false;
+				if (!exmdb_client->get_message_properties(dir, nullptr,
+				    CP_ACP, eid_t(1, mid), proptags, pv))
+					continue; /* gone meanwhile, or retried next time */
+				if (pv->get<const eid_t>(PidTagMid) == nullptr)
+					continue;
+				rows.pparray[rows.count++] = pv;
+			}
+			mlog(LV_NOTICE, "sync_contents %s fld %llu: %zu of %zu messages changed",
+			        dir, LLU{folder_id}, todo.size(), stamps.size());
+		} else {
+			stamps.clear();
+			if (!exmdb_client->query_table(dir, nullptr, CP_ACP, table_id,
+			    proptags, 0, row_count, &rows))
+				return false;
+		}
 	}
 
 	snprintf(sql_string, std::size(sql_string), "SELECT uidnext FROM"
@@ -1612,11 +1686,12 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 		                (msgstatus != nullptr && *msgstatus & MSGSTATUS_ANSWERED);
 		bool forwarded = num != nullptr && *num == MAIL_ICON_FORWARDED;
 		auto sa = rows.pparray[i]->get<const STRING_ARRAY>(kw_tag);
+		auto seq = rows.pparray[i]->get<const uint64_t>(PidTagMessageChangeSeq);
 		syncmessagelist.emplace(message_id, syncmessage_entry{
 			mod_time != nullptr ? *mod_time : 0,
 			recv_time != nullptr ? *recv_time : 0,
 			*flags, znul(midstr), answered, forwarded, flagged,
-			delmarked, me_join_categories(sa)});
+			delmarked, me_join_categories(sa), seq != nullptr ? *seq : 0});
 	}
 
 	size_t totalmsgs = syncmessagelist.size(), procmsgs = 0;
@@ -1636,23 +1711,40 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 	              " SET unsent=?, read=?, keywords=? WHERE message_id=?");
 	if (stm_upd_msg == nullptr)
 		return FALSE;
+	/* the stamp a message was synced at (no table: stamps not kept, harmless) */
+	sqlite3_stmt *stm_seq = nullptr;
+	if (sqlite3_prepare_v2(pidb->psqlite, "INSERT OR REPLACE INTO msg_changeseq"
+	    " (message_id, seq) VALUES (?, ?)", -1, &stm_seq, nullptr) != SQLITE_OK) {
+		sqlite3_finalize(stm_seq);
+		stm_seq = nullptr;
+	}
+	auto cl_seq = HX::make_scope_exit([&]() { sqlite3_finalize(stm_seq); });
 	for (const auto &[message_id, entry] : syncmessagelist) {
 		if (g_midb_stop)
 			break;
 		stm_select_msg.reset();
 		stm_select_msg.bind_int64(1, message_id);
+		bool synced;
 		if (stm_select_msg.step() != SQLITE_ROW) {
-			if (!me_insert_message(stm_insert_msg, &uidnext,
-			    message_id, pidb->psqlite, entry))
-				/* ignore (retry will be attempted another time) */;
+			synced = me_insert_message(stm_insert_msg, &uidnext,
+			         message_id, pidb->psqlite, entry);
+			/* else: ignore (retry will be attempted another time) */
 		} else {
 			auto old_mtime  = stm_select_msg.col_int64(2);
 			bool old_unsent = stm_select_msg.col_int64(3);
 			bool old_read   = stm_select_msg.col_int64(4);
-			if (!me_sync_message(pidb, stm_insert_msg, stm_upd_msg,
-			    &uidnext, message_id, entry, old_mtime, old_unsent,
-			    old_read, stm_select_msg.col_text(5)))
-				/* ignore (retry later) */;
+			synced = me_sync_message(pidb, stm_insert_msg, stm_upd_msg,
+			         &uidnext, message_id, entry, old_mtime, old_unsent,
+			         old_read, stm_select_msg.col_text(5));
+			/* else: ignore (retry later) */
+		}
+		stm_select_msg.reset();
+		if (synced && entry.seq != 0 && stm_seq != nullptr) {
+			sqlite3_reset(stm_seq);
+			sqlite3_bind_int64(stm_seq, 1, message_id);
+			sqlite3_bind_int64(stm_seq, 2, entry.seq);
+			sqlite3_step(stm_seq);
+			sqlite3_reset(stm_seq);
 		}
 		if (++procmsgs % 512 == 0)
 			mlog(LV_NOTICE, "sync_contents %s fld %llu progress: %zu/%zu",
@@ -1717,7 +1809,9 @@ static bool me_sync_contents(IDB_ITEM *pidb, uint64_t folder_id,
 	std::vector<uint64_t> temp_list;
 	while (pstmt.step() == SQLITE_ROW) {
 		uint64_t message_id = sqlite3_column_int64(pstmt, 0);
-		if (syncmessagelist.find(message_id) == syncmessagelist.cend())
+		/* incremental: syncmessagelist holds only the changed ones */
+		if (incremental ? stamps.find(message_id) == stamps.cend() :
+		    syncmessagelist.find(message_id) == syncmessagelist.cend())
 			temp_list.emplace_back(message_id);
 	}
 	pstmt.finalize();
@@ -1950,7 +2044,7 @@ static BOOL me_sync_mailbox(IDB_ITEM *pidb, bool force_resync = false) try
 		}
 		/* Cleanup so me_sync_contents can end the transaction */
 		stm_select.reset();
-		if (!me_sync_contents(pidb, folder_id, &pidb_transact))
+		if (!me_sync_contents(pidb, folder_id, &pidb_transact, force_resync))
 			return false;
 		if (!b_new) {
 			auto qstr = fmt::format("UPDATE folders SET commit_max={}"
@@ -2181,6 +2275,16 @@ static IDB_REF me_get_idb(const char *path, bool force_resync = false)
 			/* keep going with existing mode */;
 		if (gx_sql_exec(pidb->psqlite, "DELETE FROM mapping") != SQLITE_OK)
 			return {};
+		/*
+		 * the exmdb change stamp each message was synced at
+		 * (me_sync_contents); outside midb's schema versions. Without
+		 * it, syncs read whole folders as before.
+		 */
+		if (gx_sql_exec(pidb->psqlite, "CREATE TABLE IF NOT EXISTS msg_changeseq"
+		    " (message_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);"
+		    " CREATE TRIGGER IF NOT EXISTS msg_changeseq_del AFTER DELETE ON messages"
+		    " BEGIN DELETE FROM msg_changeseq WHERE message_id=OLD.message_id; END;") != SQLITE_OK)
+			mlog(LV_WARN, "W-5912: %s: no msg_changeseq, midb syncs read whole folders", midb_path.c_str());
 		/* Delete obsolete field (old midb versions cannot use the db then however) */
 		// gx_sql_exec(pidb->psqlite, "DELETE FROM configurations WHERE config_id=1");
 		b_load = TRUE;
@@ -4317,7 +4421,7 @@ static int me_xrsyf(std::span<char *> argv, int sockd)
 	auto idb = me_get_idb(argv[1]);
 	if (idb == nullptr)
 		return MIDB_E_HASHTABLE_FULL;
-	if (!me_sync_contents(idb.get(), strtoul(argv[2], nullptr, 0)))
+	if (!me_sync_contents(idb.get(), strtoul(argv[2], nullptr, 0), nullptr, true))
 		return cmd_write(sockd, "FALSE 1\r\n");
 	else
 		return cmd_write(sockd, "TRUE 1\r\n");
