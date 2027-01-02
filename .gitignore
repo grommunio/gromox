@@ -78,6 +78,7 @@ Makefile.in
 /system/*.service
 /tests/bodyconv
 /tests/compress
+/tests/delivery_stop
 /tests/dnsbl_check
 /tests/epv_unpack
 /tests/ewsaqs

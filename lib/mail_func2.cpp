@@ -9,6 +9,7 @@
 #include <vmime/contentDispositionField.hpp>
 #include <vmime/contentTypeField.hpp>
 #include <vmime/generationContext.hpp>
+#include <vmime/platform.hpp>
 #include <vmime/utility/outputStreamStringAdapter.hpp>
 #include <gromox/fileio.h>
 #include <gromox/mail.hpp>
@@ -149,8 +150,18 @@ std::string vmail_param_utf8(const vmime::word &w)
 	return out;
 }
 
+/*
+ * vmime creates its platform handler on first use and takes no lock for that.
+ * Two threads starting with a message each would free the handler of the other.
+ */
+static void vmail_init_platform()
+{
+	[[maybe_unused]] static const auto handler = vmime::platform::getHandler();
+}
+
 vmime::parsingContext vmail_default_parsectx()
 {
+	vmail_init_platform();
 	vmime::parsingContext c;
 	c.setInternationalizedEmailSupport(true); /* RFC 6532 */
 	return c;
@@ -158,6 +169,7 @@ vmime::parsingContext vmail_default_parsectx()
 
 vmime::generationContext vmail_default_genctx()
 {
+	vmail_init_platform();
 	vmime::generationContext c;
 	/*
 	 * RFC 1049: First spec for Content-Type.

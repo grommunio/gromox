@@ -648,9 +648,13 @@ bool HOOK_exmdb_local(enum plugin_op reason, const struct dlfuncs &ppdata)
 		}
 		return TRUE;
 	}
-	case PLUGIN_FREE:
-		exmdb_client.reset();
+	case PLUGIN_QUENCH_ASYNC:
 		cache_queue_stop();
+		return TRUE;
+	case PLUGIN_FREE:
+		/* The cache queue uses exmdb_client. */
+		cache_queue_stop();
+		exmdb_client.reset();
 		cache_queue_free();
 		return TRUE;
 	default:

@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <climits>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -39,6 +41,11 @@ static int g_retrying_times;
 static pthread_t g_thread_id;
 static std::mutex g_id_lock;
 static gromox::atomic_bool g_cachequeue_stop{true};
+/* together with transporter_stop, stay below TimeoutStopSec of the service */
+static constexpr std::chrono::seconds STOP_GRACE_TIME{15};
+static std::mutex g_delivery_lock;
+static std::condition_variable g_delivery_cond;
+static bool g_delivering, g_interrupted; /* protected by g_delivery_lock */
 
 static unsigned long cache_queue_retrieve_mess_ID();
 static void *mdl_thrwork(void *);
@@ -79,6 +86,7 @@ int cache_queue_run()
 		std::lock_guard lk(g_id_lock);
 		g_mess_id = cache_queue_retrieve_mess_ID();
 	}
+	g_interrupted = false;
 	g_cachequeue_stop = false;
 	auto ret = pthread_create4(&g_thread_id, nullptr, mdl_thrwork, nullptr);
 	if (ret != 0) {
@@ -93,7 +101,14 @@ int cache_queue_run()
 void cache_queue_stop()
 {
 	if (!g_cachequeue_stop) {
-		g_cachequeue_stop = true;
+		{
+			/* The signal interrupts the exchange with the mailbox store. */
+			std::unique_lock lk(g_delivery_lock);
+			g_cachequeue_stop = true;
+			if (!g_delivery_cond.wait_for(lk, STOP_GRACE_TIME,
+			    []() STATIC_IN_CXX23 { return !g_delivering; }))
+				g_interrupted = true;
+		}
 		if (!pthread_equal(g_thread_id, {})) {
 			pthread_kill(g_thread_id, SIGALRM);
 			pthread_join(g_thread_id, NULL);
@@ -406,7 +421,24 @@ static void *mdl_thrwork(void *arg)
 					need_bounce = FALSE;
 					need_remove = FALSE;
 				}
+				{
+					std::lock_guard lk(g_delivery_lock);
+					if (g_cachequeue_stop) {
+						free(pbuff);
+						break;
+					}
+					g_delivering = true;
+				}
 				deliv_ret = exmdb_local_deliverquota(pcontext, ptr);
+				std::lock_guard lk(g_delivery_lock);
+				g_delivering = false;
+				g_delivery_cond.notify_all();
+				if (g_interrupted && deliv_ret != delivery_status::ok &&
+				    deliv_ret != delivery_status::bounce_sent) {
+					/* Outcome unknown. Keep the file for the next start. */
+					free(pbuff);
+					break;
+				}
 			}
 			switch (deliv_ret) {
 			case delivery_status::ok:
