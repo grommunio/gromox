@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2021–2026 grommunio GmbH
 // This file is part of Gromox.
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <csignal>
 #include <cstdarg>
@@ -37,6 +38,9 @@
 #define MAX_THROWING_NUM		16
 #define SCAN_INTERVAL			1
 #define MAX_TIMES_NOT_SERVED	5
+
+/* must stay below TimeoutStopSec of the service (systemd default: 90s) */
+static constexpr std::chrono::seconds STOP_GRACE_TIME{60};
 
 using namespace gromox;
 
@@ -77,6 +81,18 @@ struct THREAD_DATA {
 	HOOK_FUNCTION last_hook = nullptr, last_thrower = nullptr;
 };
 
+/* Counts a thread as processing a message, until done() or destruction. */
+class active_mark {
+	public:
+	active_mark() = default; /* g_active_num already raised by the caller */
+	~active_mark() { done(); }
+	NOMOVE(active_mark);
+	void done();
+
+	private:
+	bool m_counted = true;
+};
+
 }
 
 static char				g_path[256];
@@ -92,9 +108,11 @@ static std::vector<MESSAGE_CONTEXT *> g_queue_list; /* protected by g_workitem_m
 static std::list<hook_plug_entity> g_lib_list;
 static std::vector<const hook_entry *> g_hook_list;
 static std::mutex g_free_threads_mutex, g_threads_list_mutex, g_context_lock;
-static std::mutex g_cond_mutex;
 std::condition_variable g_waken_cond;
 std::mutex g_workitem_mutex;
+static unsigned int g_active_num; /* protected by g_workitem_mutex */
+static bool g_stop_expired; /* protected by g_workitem_mutex */
+static std::condition_variable g_idle_cond; /* g_active_num became 0 */
 static thread_local THREAD_DATA *g_tls_key;
 static pthread_t		 g_scan_id;
 static std::unique_ptr<THREAD_DATA[]> g_data_ptr;
@@ -113,6 +131,16 @@ static bool transporter_throw_context(MESSAGE_CONTEXT *);
 static void transporter_enqueue_context(MESSAGE_CONTEXT *pcontext);
 static MESSAGE_CONTEXT *transporter_dequeue_context();
 static void transporter_log_info(const CONTROL_INFO &, int level, const char *format, ...);
+
+void active_mark::done()
+{
+	if (!m_counted)
+		return;
+	m_counted = false;
+	std::lock_guard lk(g_workitem_mutex);
+	if (--g_active_num == 0)
+		g_idle_cond.notify_all();
+}
 
 hook_plug_entity::hook_plug_entity(hook_plug_entity &&o) noexcept :
 	lib_main(std::move(o.lib_main)), file_name(std::move(o.file_name)),
@@ -175,6 +203,7 @@ void transporter_init(const char *path, const std::span<const generic_module> &n
 	g_plugin_names = names;
 	g_local_path.clear();
 	g_transporter_stop = false;
+	g_stop_expired = false;
 	g_threads_min = threads_min;
 	g_threads_max = threads_max;
 	g_free_num = free_num;
@@ -251,11 +280,34 @@ void transporter_stop()
 {
 	DOUBLE_LIST_NODE *pnode;
 
-	g_transporter_stop = true;
+	/* These may still hand over messages, so the workers stay for now. */
+	transporter_trigger_all(PLUGIN_QUENCH_ASYNC);
+	{
+		/*
+		 * The signal below interrupts the exchange with the mailbox
+		 * store. Let the messages in progress finish first, or nobody
+		 * knows whether they were stored. The others stay in the queue,
+		 * except g_queue_list (bounces and such), which has no copy on
+		 * disk.
+		 */
+		std::unique_lock lk(g_workitem_mutex);
+		g_transporter_stop = true;
+		g_waken_cond.notify_all();
+		if (!g_idle_cond.wait_for(lk, STOP_GRACE_TIME,
+		    []() STATIC_IN_CXX23 { return g_active_num == 0 && g_queue_list.empty(); })) {
+			g_stop_expired = true;
+			mlog(LV_WARN, "transporter: interrupting %u message(s) still in progress, dropping %zu notification(s)",
+				g_active_num, g_queue_list.size());
+		}
+	}
+	/* before the workers, because it may add one */
+	if (!pthread_equal(g_scan_id, {})) {
+		pthread_kill(g_scan_id, SIGALRM);
+		pthread_join(g_scan_id, nullptr);
+	}
 
 	{
 		std::unique_lock tl_hold(g_threads_list_mutex);
-		g_waken_cond.notify_all();
 		while ((pnode = double_list_pop_front(&g_threads_list)) != nullptr) {
 			auto pthr = static_cast<THREAD_DATA *>(pnode->pdata);
 			auto id = pthr->id;
@@ -264,10 +316,6 @@ void transporter_stop()
 		}
 	}
 
-	if (!pthread_equal(g_scan_id, {})) {
-		pthread_kill(g_scan_id, SIGALRM);
-		pthread_join(g_scan_id, nullptr);
-	}
 	g_lib_list.clear();
 	g_data_ptr.reset();
 	g_free_ptr.reset();
@@ -339,27 +387,37 @@ static void *dxp_thrwork(void *arg)
 		plug.lib_main(PLUGIN_THREAD_CREATE, mda_funcs);
 	cannot_served_times = 0;
 	
-	while (!g_transporter_stop) {
+	while (true) {
+		bool stopping;
 		{
 			std::unique_lock lk(g_workitem_mutex);
 			g_waken_cond.wait(lk, []() STATIC_IN_CXX23 {
 				return g_transporter_stop || g_queue_list.size() > 0 ||
 				       message_dequeue_avail_unlocked();
 			});
+			stopping = g_transporter_stop;
+			if (stopping && (g_queue_list.empty() || g_stop_expired))
+				break;
+			++g_active_num;
 		}
-		if (g_transporter_stop)
-			break;
+		active_mark active;
 
-		pmessage = message_dequeue_get();
+		pmessage = stopping ? nullptr : message_dequeue_get();
 		if (NULL == pmessage) {
 			pcontext = transporter_dequeue_context();	
 			if (NULL == pcontext) {
+				active.done();
+				if (stopping)
+					continue;
 				cannot_served_times ++;
 				if (cannot_served_times < MAX_TIMES_NOT_SERVED) {
 					sleep(1);
 				/* decrease threads pool */
 				} else {
-					std::unique_lock tl_hold(g_threads_list_mutex);
+					/* transporter_stop holds this while it joins us */
+					std::unique_lock tl_hold(g_threads_list_mutex, std::try_to_lock);
+					if (!tl_hold.owns_lock())
+						continue;
 					if (double_list_get_nodes_num(&g_threads_list) >
 						g_threads_min) {
 						double_list_remove(&g_threads_list, &pthr_data->node);
@@ -378,8 +436,9 @@ static void *dxp_thrwork(void *arg)
 					}
 					tl_hold.unlock();
 					{
-						std::unique_lock cm_hold(g_cond_mutex);
-						g_waken_cond.wait(cm_hold);
+						std::unique_lock lk(g_workitem_mutex);
+						if (!g_transporter_stop)
+							g_waken_cond.wait(lk);
 					}
 					cov_retake(tl_hold);
 				}
